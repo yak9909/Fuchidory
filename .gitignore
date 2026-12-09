@@ -1,0 +1,7 @@
+# build output (CMake / MSBuild) and built plugin
+/build/
+/dist/
+# debug logs written by AE runs
+/logs/
+# empty folder left by an AE run
+/invalidParam/

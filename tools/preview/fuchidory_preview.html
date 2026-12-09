@@ -1,0 +1,1692 @@
+<title>Fuchidory Preview</title>
+<meta charset="utf-8">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans+JP:wght@400;500;700&family=Zen+Kaku+Gothic+New:wght@700;900&display=swap">
+<style>
+/* Layout: a viewer (comp canvas + readouts) beside an AE-style effect-controls column; stacks on narrow screens */
+:root{
+  --bg:#e9ecf2; --surface:#f6f7fa; --panel:#ffffff; --line:#d3d8e3; --line-strong:#b7bfd0;
+  --fg:#181c27; --muted:#596277; --accent:#2a52cf; --accent-weak:#dfe5fa; --accent-fg:#ffffff;
+  --stage:#cfd4de; --warn:#a85400; --guide-a:#0a9bb5; --guide-b:#c2188f; --guide-c:#6d7590;
+  --font-display:"Zen Kaku Gothic New","IBM Plex Sans JP",system-ui,sans-serif;
+  --font-body:"IBM Plex Sans JP",system-ui,"Yu Gothic UI","Hiragino Sans",sans-serif;
+  --font-mono:"IBM Plex Mono",ui-monospace,Consolas,monospace;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --bg:#12141a; --surface:#191c24; --panel:#1e222b; --line:#2e3441; --line-strong:#454d5f;
+  --fg:#e4e8f1; --muted:#97a0b4; --accent:#86a0ff; --accent-weak:#252f52; --accent-fg:#0d1020;
+  --stage:#0c0e12; --warn:#f0a050; --guide-a:#3fd6ef; --guide-b:#ff5fc8; --guide-c:#c3c9da; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#12141a; --surface:#191c24; --panel:#1e222b; --line:#2e3441; --line-strong:#454d5f;
+  --fg:#e4e8f1; --muted:#97a0b4; --accent:#86a0ff; --accent-weak:#252f52; --accent-fg:#0d1020;
+  --stage:#0c0e12; --warn:#f0a050; --guide-a:#3fd6ef; --guide-b:#ff5fc8; --guide-c:#c3c9da; color-scheme:dark}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--fg);font-family:var(--font-body);font-size:13px;line-height:1.5}
+.app{display:grid;grid-template-rows:auto 1fr;height:100%;padding-inline:16px;padding-block:12px;gap:12px}
+header.top{display:flex;flex-wrap:wrap;align-items:center;gap:10px 18px}
+.brand{display:flex;align-items:baseline;gap:10px;margin-right:auto}
+.brand h1{font-family:var(--font-display);font-weight:900;font-size:22px;letter-spacing:.02em;margin:0}
+.brand span{color:var(--muted);font-size:12px}
+.tools{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center}
+.tools label{display:flex;gap:6px;align-items:center;color:var(--muted);font-size:12px}
+main.work{display:grid;grid-template-columns:minmax(0,1fr) 380px;gap:12px;min-height:0}
+.viewer{display:flex;flex-direction:column;gap:8px;min-width:0;min-height:0}
+.stage{position:relative;flex:1;min-height:260px;background:var(--stage);border-radius:6px;overflow:hidden;display:grid;place-items:center}
+#view{display:block;max-width:100%;max-height:100%}
+.msg{position:absolute;inset:auto 12px 12px 12px;padding:8px 10px;border-radius:4px;background:var(--panel);color:var(--warn);border:1px solid var(--line);font-size:12px;white-space:pre-wrap}
+.timeline{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center}
+.timeline input[type=range]{flex:1;min-width:140px}
+.readout{display:flex;flex-wrap:wrap;gap:4px 16px;font-family:var(--font-mono);font-size:11.5px;color:var(--muted);font-variant-numeric:tabular-nums}
+.readout b{color:var(--fg);font-weight:500}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:6px;overflow-y:auto;min-height:0}
+.panel-head{position:sticky;top:0;z-index:2;display:flex;justify-content:space-between;align-items:center;padding:8px 12px;background:var(--panel);border-bottom:1px solid var(--line)}
+.panel-head strong{font-family:var(--font-display);font-size:14px}
+details.grp{border-bottom:1px solid var(--line)}
+details.grp>summary{list-style:none;cursor:pointer;padding:7px 12px;display:flex;align-items:center;gap:8px;font-weight:700;user-select:none}
+details.grp>summary::-webkit-details-marker{display:none}
+details.grp>summary::before{content:"";width:0;height:0;border-left:5px solid var(--muted);border-top:4px solid transparent;border-bottom:4px solid transparent;transition:transform .12s}
+details.grp[open]>summary::before{transform:rotate(90deg)}
+details.grp>summary .tag{margin-left:auto;font-weight:400;font-size:11px;color:var(--muted)}
+details.grp.sim>summary{background:var(--surface)}
+.grp-body{display:grid;gap:6px;padding:4px 12px 12px 28px}
+.note{color:var(--muted);font-size:11.5px}
+.row{display:grid;grid-template-columns:118px minmax(0,1fr);gap:8px;align-items:center}
+.row>.lbl{color:var(--fg);font-size:12px;line-height:1.3}
+.ctl{display:flex;gap:6px;align-items:center;min-width:0}
+.ctl input[type=range]{flex:1;min-width:0;accent-color:var(--accent)}
+.ctl input[type=number]{width:64px;font-family:var(--font-mono);font-size:12px;font-variant-numeric:tabular-nums}
+.ctl select{flex:1;min-width:0}
+.ctl .unit{color:var(--muted);font-size:11px;min-width:18px}
+input[type=number],select,input[type=text]{background:var(--surface);color:var(--fg);border:1px solid var(--line-strong);border-radius:3px;padding:2px 5px;font:inherit;font-size:12px}
+input[type=color]{width:42px;height:24px;padding:0 2px;border:1px solid var(--line-strong);border-radius:3px;background:var(--surface)}
+input[type=checkbox]{accent-color:var(--accent);width:15px;height:15px}
+button{font:inherit;font-size:12px;border:1px solid var(--line-strong);background:var(--surface);color:var(--fg);border-radius:3px;padding:3px 10px;cursor:pointer}
+button.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-fg)}
+button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.grad{display:grid;gap:6px}
+.grad canvas{width:100%;height:64px;display:block;cursor:pointer;touch-action:none}
+.grad .sel{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.grad .sel input[type=number]{width:56px}
+.legend{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:11.5px;color:var(--muted)}
+.legend i{display:inline-block;width:14px;height:0;border-top:2px solid;vertical-align:middle;margin-right:4px}
+@media (max-width:900px){
+  .app{height:auto}
+  main.work{grid-template-columns:minmax(0,1fr)}
+  .stage{min-height:240px;aspect-ratio:16/10;flex:none}
+  .panel{max-height:none}
+}
+@media (prefers-reduced-motion:reduce){details.grp>summary::before{transition:none}}
+</style>
+
+<div class="app">
+  <header class="top">
+    <div class="brand"><h1>Fuchidory</h1><span>縁取りエフェクト 挙動確認用プレビュー（ブラウザ試作）</span></div>
+    <div class="tools">
+      <label>素材 <select id="srcKind">
+        <option value="text">テキスト</option><option value="shapes">図形（穴・離れた島）</option>
+        <option value="blob">ぼやけた形（半透明）</option><option value="upload">画像を読み込む（PNG）</option></select></label>
+      <label id="txtWrap">文字 <input type="text" id="srcText" value="ふちドリ" size="9" title="「/」で改行"></label>
+      <label id="fileWrap" hidden>ファイル <input type="file" id="srcFile" accept="image/*"></label>
+      <label>背景 <select id="bgKind"><option value="checker">透明（市松）</option><option value="dark">黒</option><option value="gray">グレー</option><option value="light">白</option></select></label>
+      <label>解像度 <select id="res"><option value="1">フル</option><option value="0.5">1/2</option><option value="0.25">1/4</option></select></label>
+      <label>表示 <select id="viewMode"><option value="comp">合成結果</option><option value="guides">合成結果＋ガイド線</option><option value="alpha">縁取りのアルファのみ</option></select></label>
+    </div>
+  </header>
+
+  <main class="work">
+    <section class="viewer">
+      <div class="stage" id="stage"><canvas id="view" width="960" height="600" aria-label="プレビュー"></canvas><div class="msg" id="msg" hidden></div></div>
+      <div class="timeline">
+        <label class="note" for="demo">デモ</label>
+        <select id="demo">
+          <option value="none">なし（静止）</option>
+          <option value="trim">トリミング：終了点 0→100%</option>
+          <option value="trimoff">トリミング：オフセット回転</option>
+          <option value="dash">破線：オフセット</option>
+          <option value="loop">グラデ（パスに沿って）：オフセット</option>
+          <option value="rot">レイヤー：回転</option>
+          <option value="scale">レイヤー：スケール</option>
+          <option value="nudge">レイヤー：小刻みに動かす（安定性の確認）</option>
+          <option value="rough">ポリゴン化：粗さの動き</option>
+          <option value="width">縁取り：サイズ 4→80</option>
+        </select>
+        <button id="play" class="primary">再生</button>
+        <input type="range" id="frame" min="0" max="119" value="0" aria-label="フレーム">
+        <span class="readout"><span>フレーム <b id="frameNo">0</b>/119</span></span>
+      </div>
+      <div class="readout" id="stats"></div>
+      <div class="legend" id="legend" hidden>
+        <span><i style="border-color:var(--guide-a)"></i>検出した輪郭</span>
+        <span><i style="border-color:var(--guide-c)"></i>縁取りの内縁・外縁</span>
+        <span><i style="border-color:var(--guide-b);border-top-style:dashed"></i>基準のパス（ポリゴン化時は多角形）</span>
+        <span>● 開始点　→ 進む向き　◆ ポリゴンの頂点</span>
+      </div>
+    </section>
+
+    <aside class="panel" id="panel" aria-label="エフェクトコントロール">
+      <div class="panel-head"><strong>エフェクトコントロール</strong><button id="reset">初期値に戻す</button></div>
+      <div id="groups"></div>
+    </aside>
+  </main>
+</div>
+
+<script id="shared">
+// ---------------------------------------------------------------------------
+// Shared by the page and the render worker: math, matrices, colors, gradient LUT.
+// ---------------------------------------------------------------------------
+'use strict';
+const CW = 960, CH = 600, LW = 640, LH = 400; // comp and layer size (full-res px)
+const clamp = (x, a, b) => (x < a ? a : x > b ? b : x);
+const hyp = (x, y) => Math.sqrt(x * x + y * y); // Math.hypot is much slower in V8
+
+// affine 2x3 [a,b,c,d,e,f]: x' = a x + c y + e, y' = b x + d y + f (same layout as canvas setTransform)
+const mMul = (m, n) => [m[0]*n[0]+m[2]*n[1], m[1]*n[0]+m[3]*n[1], m[0]*n[2]+m[2]*n[3], m[1]*n[2]+m[3]*n[3], m[0]*n[4]+m[2]*n[5]+m[4], m[1]*n[4]+m[3]*n[5]+m[5]];
+const mInv = (m) => { const d = m[0]*m[3]-m[1]*m[2]; return [m[3]/d, -m[1]/d, -m[2]/d, m[0]/d, (m[2]*m[5]-m[3]*m[4])/d, (m[1]*m[4]-m[0]*m[5])/d]; };
+const mT = (x, y) => [1, 0, 0, 1, x, y];
+const mS = (x, y) => [x, 0, 0, y, 0, 0];
+const mR = (deg) => { const r = deg * Math.PI / 180, c = Math.cos(r), s = Math.sin(r); return [c, s, -s, c, 0, 0]; };
+const mDet = (m) => Math.sqrt(Math.abs(m[0]*m[3]-m[1]*m[2]));
+const layerMatrix = (A) => mMul(mT(A.posX, A.posY), mMul(mR(A.rot), mMul(mS(A.scale / 100, A.scale / 100), mT(-LW / 2, -LH / 2))));
+
+const s2l = (c) => (c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4));
+const l2s = (c) => (c <= 0.0031308 ? 12.92 * c : 1.055 * Math.pow(Math.max(c, 0), 1 / 2.4) - 0.055);
+function hex2rgb(h) { const n = parseInt(h.slice(1), 16); return [(n >> 16 & 255) / 255, (n >> 8 & 255) / 255, (n & 255) / 255]; }
+function lin2oklab(r, g, b) {
+  const l = Math.cbrt(0.4122214708*r + 0.5363325363*g + 0.0514459929*b), m = Math.cbrt(0.2119034982*r + 0.6806995451*g + 0.1073969566*b), s = Math.cbrt(0.0883024619*r + 0.2817188376*g + 0.6299787005*b);
+  return [0.2104542553*l + 0.7936177850*m - 0.0040720468*s, 1.9779984951*l - 2.4285922050*m + 0.4505937099*s, 0.0259040371*l + 0.7827717662*m - 0.8086757660*s];
+}
+function oklab2lin(L, a, b) {
+  const l = (L + 0.3963377774*a + 0.2158037573*b) ** 3, m = (L - 0.1055613458*a - 0.0638541728*b) ** 3, s = (L - 0.0894841775*a - 1.2914855480*b) ** 3;
+  return [4.0767416621*l - 3.3077115913*m + 0.2309699292*s, -1.2684380046*l + 2.6097574011*m - 0.3413193965*s, -0.0041960863*l - 0.7034186147*m + 1.7076147010*s];
+}
+function rgb2hsv(r, g, b) { const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn; let h = 0;
+  if (d > 0) h = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4; return [(h * 60 + 360) % 360, mx ? d / mx : 0, mx]; }
+function hsv2rgb(h, s, v) { const c = v * s, x = c * (1 - Math.abs((h / 60) % 2 - 1)), m = v - c; const k = Math.floor(h / 60) % 6;
+  const t = [[c, x, 0], [x, c, 0], [0, c, x], [0, x, c], [x, 0, c], [c, 0, x]][k]; return [t[0] + m, t[1] + m, t[2] + m]; }
+const lerpHue = (a, b, t) => { const d = ((b - a + 540) % 360) - 180; return (a + d * t + 360) % 360; };
+function mixColor(c0, c1, t, mode) {
+  if (mode === 'rgb') return [c0[0] + (c1[0] - c0[0]) * t, c0[1] + (c1[1] - c0[1]) * t, c0[2] + (c1[2] - c0[2]) * t];
+  if (mode === 'linear') { const a = c0.map(s2l), b = c1.map(s2l); return [0, 1, 2].map((i) => l2s(a[i] + (b[i] - a[i]) * t)); }
+  if (mode === 'hsv') { const a = rgb2hsv(...c0), b = rgb2hsv(...c1); return hsv2rgb(lerpHue(a[0], b[0], t), a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t); }
+  const A = lin2oklab(...c0.map(s2l)), B = lin2oklab(...c1.map(s2l)); let L, a, b;
+  if (mode === 'oklch') { const ha = Math.atan2(A[2], A[1]) * 180 / Math.PI, hb = Math.atan2(B[2], B[1]) * 180 / Math.PI, ca = hyp(A[1], A[2]), cb = hyp(B[1], B[2]);
+    const hh = lerpHue((ha + 360) % 360, (hb + 360) % 360, t) * Math.PI / 180, cc = ca + (cb - ca) * t; L = A[0] + (B[0] - A[0]) * t; a = cc * Math.cos(hh); b = cc * Math.sin(hh); }
+  else { L = A[0] + (B[0] - A[0]) * t; a = A[1] + (B[1] - A[1]) * t; b = A[2] + (B[2] - A[2]) * t; }
+  return oklab2lin(L, a, b).map((v) => clamp(l2s(v), 0, 1));
+}
+function buildLUT(stops, mode, n) {
+  const so = [...stops].sort((a, b) => a.pos - b.pos); const out = new Float32Array(n * 4);
+  for (let i = 0; i < n; i++) {
+    const t = i / (n - 1); let j = 0; while (j < so.length - 1 && so[j + 1].pos < t) j++;
+    let rgb, a;
+    if (t <= so[0].pos) { rgb = hex2rgb(so[0].col); a = so[0].a; }
+    else if (j >= so.length - 1) { rgb = hex2rgb(so[so.length - 1].col); a = so[so.length - 1].a; }
+    else {
+      const s0 = so[j], s1 = so[j + 1]; let u = (t - s0.pos) / Math.max(1e-6, s1.pos - s0.pos);
+      if (mode === 'step') { rgb = hex2rgb(s0.col); a = s0.a; }
+      else { const m = s0.mid ?? 0.5; u = u < m ? 0.5 * u / m : 0.5 + 0.5 * (u - m) / (1 - m);
+        rgb = mixColor(hex2rgb(s0.col), hex2rgb(s1.col), u, mode); a = s0.a + (s1.a - s0.a) * u; }
+    }
+    out[i * 4] = rgb[0]; out[i * 4 + 1] = rgb[1]; out[i * 4 + 2] = rgb[2]; out[i * 4 + 3] = a;
+  }
+  return out;
+}
+</script>
+
+<script id="pipeline" type="text/js-worker">
+// ---------------------------------------------------------------------------
+// Render worker, following docs/03_algorithms.md (A-2 .. A-11).
+// ---------------------------------------------------------------------------
+importScripts('https://cdn.jsdelivr.net/npm/clipper-lib@6.4.2/clipper.js');
+const CL = self.ClipperLib;
+const KSC = 64; // Clipper works on integers: 1/64 px precision
+
+// ===== A-2 contour tracing (marching squares) =====
+let msBuf = null;
+function extractContours(alpha, w, h, T) {
+  const PW = w + 2, PH = h + 2, N = PW * PH;
+  if (!msBuf || msBuf.N !== N) msBuf = { N, v: new Float32Array(N), next: new Int32Array(N * 2), px: new Float32Array(N * 2), py: new Float32Array(N * 2) };
+  const { v, next, px, py } = msBuf; v.fill(0); next.fill(-1);
+  for (let y = 0; y < h; y++) v.set(alpha.subarray(y * w, y * w + w), (y + 1) * PW + 1);
+  const rowState = new Uint8Array(PH); // 0 all outside, 1 all inside, 2 mixed
+  for (let Y = 0; Y < PH; Y++) { let any = false, all = true; const o = Y * PW; for (let X = 0; X < PW; X++) { const b = v[o + X] >= T; any = any || b; all = all && b; if (any && !all) break; } rowState[Y] = any ? (all ? 1 : 2) : 0; }
+  const ept = (id, X, Y, horiz) => { const i0 = Y * PW + X, i1 = horiz ? i0 + 1 : i0 + PW; const t = clamp((T - v[i0]) / (v[i1] - v[i0]), 0, 1);
+    px[id] = X - 0.5 + (horiz ? t : 0); py[id] = Y - 0.5 + (horiz ? 0 : t); };
+  const CASES = [[], [[3, 0]], [[0, 1]], [[3, 1]], [[1, 2]], null, [[0, 2]], [[3, 2]], [[3, 2]], [[0, 2]], null, [[1, 2]], [[3, 1]], [[0, 1]], [[3, 0]], []];
+  for (let Y = 0; Y < PH - 1; Y++) {
+    if (rowState[Y] !== 2 && rowState[Y] === rowState[Y + 1]) continue;
+    const r0 = Y * PW, r1 = r0 + PW;
+    for (let X = 0; X < PW - 1; X++) {
+      const tl = v[r0 + X], tr = v[r0 + X + 1], br = v[r1 + X + 1], bl = v[r1 + X];
+      const c = (tl >= T ? 1 : 0) | (tr >= T ? 2 : 0) | (br >= T ? 4 : 0) | (bl >= T ? 8 : 0);
+      if (c === 0 || c === 15) continue;
+      let segs = CASES[c];
+      if (!segs) { const center = (tl + tr + br + bl) * 0.25 >= T;
+        segs = c === 5 ? (center ? [[0, 1], [3, 2]] : [[3, 0], [1, 2]]) : (center ? [[3, 0], [1, 2]] : [[0, 1], [3, 2]]); }
+      for (const [e1, e2] of segs) {
+        const ids = [e1, e2].map((e) => { let id;
+          if (e === 0) { id = (Y * PW + X) * 2; ept(id, X, Y, true); } else if (e === 2) { id = ((Y + 1) * PW + X) * 2; ept(id, X, Y + 1, true); }
+          else if (e === 3) { id = (Y * PW + X) * 2 + 1; ept(id, X, Y, false); } else { id = (Y * PW + X + 1) * 2 + 1; ept(id, X + 1, Y, false); }
+          return id; });
+        let a = ids[0], b = ids[1];
+        // filled side on the left: against the gradient of the inside / outside field (corners 1 / 0) between the edges'
+        // middles - only the case decides, so neighbouring cells agree even where samples equal T (D-68)
+        const EU = [1, 2, 1, 0], EW = [0, 1, 2, 1], btl = c & 1, btr = (c >> 1) & 1, bbr = (c >> 2) & 1, bbl = (c >> 3) & 1;
+        const dx = EU[e2] - EU[e1], dy = EW[e2] - EW[e1], u4 = EU[e1] + EU[e2], w4 = EW[e1] + EW[e2];
+        const gu = (btr - btl) * (4 - w4) + (bbr - bbl) * w4, gw = (bbl - btl) * (4 - u4) + (bbr - btr) * u4;
+        if (dx * gw - dy * gu < 0) { const t = a; a = b; b = t; }
+        next[a] = b;
+      }
+    }
+  }
+  const loops = [];
+  for (let id = 0; id < N * 2; id++) {
+    if (next[id] < 0) continue;
+    const pts = []; let cur = id, guard = 0;
+    while (cur >= 0 && guard++ < 4e6) { pts.push(px[cur], py[cur]); const nx = next[cur]; next[cur] = -1; cur = nx; if (cur === id) break; }
+    if (pts.length >= 6) loops.push(pts);
+  }
+  return loops;
+}
+
+// ===== polyline helpers (flat arrays [x0,y0,x1,y1,...]; loops are implicitly closed) =====
+function area(p) { let a = 0; const n = p.length; for (let i = 0; i < n; i += 2) { const j = (i + 2) % n; a += p[i] * p[j + 1] - p[j] * p[i + 1]; } return a / 2; }
+function mapPts(p, m) { const o = new Array(p.length); for (let i = 0; i < p.length; i += 2) { o[i] = m[0] * p[i] + m[2] * p[i + 1] + m[4]; o[i + 1] = m[1] * p[i] + m[3] * p[i + 1] + m[5]; } return o; }
+function revPts(p) { const o = []; for (let i = p.length - 2; i >= 0; i -= 2) o.push(p[i], p[i + 1]); return o; }
+function rdpClosed(p, eps) {
+  const n = p.length / 2; if (n < 4 || eps <= 0) return p;
+  let far = 0, fd = -1; for (let i = 1; i < n; i++) { const d = (p[2 * i] - p[0]) ** 2 + (p[2 * i + 1] - p[1]) ** 2; if (d > fd) { fd = d; far = i; } }
+  const keep = new Uint8Array(n); keep[0] = keep[far] = 1; const stack = [[0, far], [far, n]];
+  while (stack.length) {
+    const [a, b] = stack.pop(); const ax = p[2 * (a % n)], ay = p[2 * (a % n) + 1], bx = p[2 * (b % n)], by = p[2 * (b % n) + 1];
+    const dx = bx - ax, dy = by - ay, L = hyp(dx, dy); let md = -1, mi = -1;
+    for (let k = a + 1; k < b; k++) { const i = k % n; const qx = p[2 * i] - ax, qy = p[2 * i + 1] - ay; const d = L > 0 ? Math.abs(qx * dy - qy * dx) / L : hyp(qx, qy); if (d > md) { md = d; mi = k; } }
+    if (md > eps) { keep[mi % n] = 1; stack.push([a, mi], [mi, b]); }
+  }
+  const o = []; for (let i = 0; i < n; i++) if (keep[i]) o.push(p[2 * i], p[2 * i + 1]); return o.length >= 6 ? o : p;
+}
+function smoothClosed(p, sigma) {
+  if (sigma <= 0) return p;
+  const n = p.length / 2; let L = 0; for (let i = 0; i < n; i++) { const j = (i + 1) % n; L += hyp(p[2 * j] - p[2 * i], p[2 * j + 1] - p[2 * i + 1]); }
+  const m = Math.max(8, Math.round(L / Math.max(0.5, sigma / 3))); const step = L / m;
+  const rs = new Float64Array(m * 2); let seg = 0, acc = 0;
+  const sl = (i) => { const j = (i + 1) % n; return hyp(p[2 * j] - p[2 * i], p[2 * j + 1] - p[2 * i + 1]); };
+  let segLen = sl(0);
+  for (let k = 0; k < m; k++) { const target = k * step; while (acc + segLen < target && seg < n - 1) { acc += segLen; seg++; segLen = sl(seg); }
+    const t = segLen > 0 ? (target - acc) / segLen : 0, j = (seg + 1) % n; rs[2 * k] = p[2 * seg] + (p[2 * j] - p[2 * seg]) * t; rs[2 * k + 1] = p[2 * seg + 1] + (p[2 * j + 1] - p[2 * seg + 1]) * t; }
+  const K = Math.min(Math.ceil(3 * sigma / step), Math.floor(m / 2) - 1); const wts = []; let ws = 0;
+  for (let k = -K; k <= K; k++) { const w = Math.exp(-0.5 * (k * step / sigma) ** 2); wts.push(w); ws += w; }
+  const o = new Array(m * 2);
+  for (let i = 0; i < m; i++) { let x = 0, y = 0; for (let k = -K; k <= K; k++) { const q = ((i + k) % m + m) % m; x += rs[2 * q] * wts[k + K]; y += rs[2 * q + 1] * wts[k + K]; } o[2 * i] = x / ws; o[2 * i + 1] = y / ws; }
+  return rdpClosed(o, 0.05);
+}
+function centroidOf(p) {
+  const n = p.length / 2; let cx = 0, cy = 0, a = 0;
+  for (let i = 0; i < n; i++) { const j = (i + 1) % n; const cr = p[2 * i] * p[2 * j + 1] - p[2 * j] * p[2 * i + 1]; a += cr; cx += (p[2 * i] + p[2 * j]) * cr; cy += (p[2 * i + 1] + p[2 * j + 1]) * cr; }
+  if (Math.abs(a) < 1e-9) { let sx = 0, sy = 0; for (let i = 0; i < n; i++) { sx += p[2 * i]; sy += p[2 * i + 1]; } return [sx / n, sy / n]; }
+  return [cx / (3 * a), cy / (3 * a)];
+}
+// start point: the middle of the outline's topmost part (deg: 0 = up, clockwise; in layer space).
+// The topmost part is the stretch of the outline within 1px of its highest point; its ends are taken where the outline
+// crosses that band, so the point moves smoothly as the shape changes. (The earlier rule - where a ray from the
+// centroid leaves the outline - landed on the diagonal stroke of "ド", far from its top.)
+function startOnRing(p, deg) {
+  const n = p.length / 2, th = deg * Math.PI / 180, dx = Math.sin(th), dy = -Math.cos(th), tol = 1;
+  const hAt = (i) => p[2 * i] * dx + p[2 * i + 1] * dy;
+  let hmax = -Infinity, im = 0; for (let i = 0; i < n; i++) { const hv = hAt(i); if (hv > hmax) { hmax = hv; im = i; } }
+  const lim = hmax - tol, cum = arcTable(p, n), L = cum[n];
+  let a = im, b = im, steps = 0;
+  while (steps < n - 1 && hAt((a - 1 + n) % n) >= lim) { a = (a - 1 + n) % n; steps++; }
+  while (steps < n - 1 && hAt((b + 1) % n) >= lim) { b = (b + 1) % n; steps++; }
+  if (steps >= n - 1) return { i: im, u: 0 }; // the whole outline is within the band
+  // extend both ends to where the neighbouring segments cross the band edge
+  const pa = (a - 1 + n) % n, ha = hAt(a), hpa = hAt(pa), ta = ha > hpa ? (ha - lim) / (ha - hpa) : 0; // fraction back from a
+  const nb = (b + 1) % n, hb = hAt(b), hnb = hAt(nb), tb = hb > hnb ? (hb - lim) / (hb - hnb) : 0;   // fraction on from b
+  let sA = cum[a] - ta * (cum[a] - cum[pa] + (a === 0 ? L : 0)), sB = cum[b] + tb * (cum[b + 1] - cum[b]);
+  if (sB < sA) sB += L;
+  let sm = ((sA + sB) / 2) % L; if (sm < 0) sm += L;
+  let lo = 0, hi = n - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (cum[m] <= sm) lo = m; else hi = m - 1; }
+  const seg = cum[lo + 1] - cum[lo];
+  return { i: lo, u: seg > 0 ? clamp((sm - cum[lo]) / seg, 0, 1 - 1e-9) : 0 };
+}
+// rotate a loop so it starts at (segment i, fraction u); result is implicitly closed, without duplicate points
+function rotateLoop(p, i, u) {
+  const n = p.length / 2; const j = (i + 1) % n;
+  const sx = p[2 * i] + (p[2 * j] - p[2 * i]) * u, sy = p[2 * i + 1] + (p[2 * j + 1] - p[2 * i + 1]) * u;
+  const o = [sx, sy];
+  for (let k = 1; k <= n; k++) { const q = (i + k) % n; const x = p[2 * q], y = p[2 * q + 1]; if (hyp(x - o[o.length - 2], y - o[o.length - 1]) > 1e-9) o.push(x, y); }
+  if (o.length >= 4 && hyp(o[o.length - 2] - sx, o[o.length - 1] - sy) < 1e-9) o.length -= 2;
+  return o;
+}
+function windingAt(x, y, loops) { // nonzero winding number of a point
+  let w = 0;
+  for (const p of loops) { const n = p.length / 2;
+    for (let i = 0; i < n; i++) { const j = (i + 1) % n; const y0 = p[2 * i + 1], y1 = p[2 * j + 1];
+      if (y0 <= y) { if (y1 > y && (p[2 * j] - p[2 * i]) * (y - y0) - (x - p[2 * i]) * (y1 - y0) > 0) w++; }
+      else if (y1 <= y && (p[2 * j] - p[2 * i]) * (y - y0) - (x - p[2 * i]) * (y1 - y0) < 0) w--; } }
+  return w;
+}
+
+// ===== A-3 corners: detection + reconstruction =====
+function turnAngles(pts, n) { // pts implicitly closed, n points
+  const turn = new Float64Array(n);
+  for (let i = 0; i < n; i++) { const a = (i - 1 + n) % n, b = (i + 1) % n; const ex = pts[2 * i] - pts[2 * a], ey = pts[2 * i + 1] - pts[2 * a + 1], fx = pts[2 * b] - pts[2 * i], fy = pts[2 * b + 1] - pts[2 * i + 1];
+    turn[i] = Math.atan2(ex * fy - ey * fx, ex * fx + ey * fy); }
+  return turn;
+}
+function arcTable(pts, n) { const cum = new Float64Array(n + 1); for (let i = 1; i <= n; i++) { const a = i - 1, b = i % n; cum[i] = cum[i - 1] + hyp(pts[2 * b] - pts[2 * a], pts[2 * b + 1] - pts[2 * a + 1]); } return cum; }
+function windowVisit(n, cum, L, i, w, f) { f(i); const half = Math.floor(n / 2);
+  const arcd = (a, b) => { const d = Math.abs(cum[b] - cum[a]); return Math.min(d, L - d); };
+  for (let k = 1; k <= half; k++) { const j = (i + k) % n; if (arcd(i, j) > w) break; f(j); }
+  for (let k = 1; k < n - half; k++) { const j = (i - k + n) % n; if (arcd(i, j) > w) break; f(j); } }
+// Returns corner positions as { i: vertex index, s: arc position (turning-weighted, continuous) }
+function findCorners(pts, n, cum, turn, w1, minDeg) {
+  const L = cum[n]; const score = new Float64Array(n);
+  for (let i = 0; i < n; i++) { let a = 0, b = 0; windowVisit(n, cum, L, i, w1, (j) => { a += turn[j]; }); windowVisit(n, cum, L, i, 4 * w1, (j) => { b += turn[j]; }); score[i] = Math.abs(a) - Math.abs(b) / 4; }
+  const thr = 0.75 * minDeg * Math.PI / 180; const out = [];
+  for (let i = 0; i < n; i++) {
+    if (score[i] < thr) continue; let ok = true;
+    windowVisit(n, cum, L, i, w1, (j) => { if (j !== i && (score[j] > score[i] || (score[j] === score[i] && j < i))) ok = false; });
+    if (!ok) continue;
+    let ws = 0, sw = 0; windowVisit(n, cum, L, i, w1, (j) => { let d = cum[j] - cum[i]; if (d > L / 2) d -= L; if (d < -L / 2) d += L; const wt = Math.abs(turn[j]); ws += wt * d; sw += wt; });
+    out.push({ i, s: ((cum[i] + (sw > 0 ? ws / sw : 0)) % L + L) % L });
+  }
+  return out.sort((a, b) => a.s - b.s);
+}
+function pointAt(pts, n, cum, s) { const L = cum[n]; s = ((s % L) + L) % L; let lo = 0, hi = n - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (cum[m] <= s) lo = m; else hi = m - 1; }
+  const b = (lo + 1) % n, seg = cum[lo + 1] - cum[lo], t = seg > 0 ? (s - cum[lo]) / seg : 0; return [pts[2 * lo] + (pts[2 * b] - pts[2 * lo]) * t, pts[2 * lo + 1] + (pts[2 * b + 1] - pts[2 * lo + 1]) * t]; }
+// Anti-aliasing rounds sharp tips; rebuild each corner as the intersection of least-squares lines fitted to both sides (potrace-like).
+function sharpenCorners(p, w1, minDeg) {
+  const n = p.length / 2; if (n < 6) return p;
+  const cum = arcTable(p, n), L = cum[n]; if (L < 20 * w1) return p;
+  const turn = turnAngles(p, n); const corners = findCorners(p, n, cum, turn, w1, minDeg); if (!corners.length) return p;
+  const repl = new Map(), drop = new Uint8Array(n);
+  corners.forEach((c, q) => {
+    const sc = c.s, sp = corners[(q - 1 + corners.length) % corners.length].s, sn = corners[(q + 1) % corners.length].s;
+    const gapP = corners.length === 1 ? L : ((sc - sp) % L + L) % L, gapN = corners.length === 1 ? L : ((sn - sc) % L + L) % L;
+    const g = 1.5 * w1, Lf = Math.min(8 * w1, gapP / 2 - g, gapN / 2 - g); if (Lf < w1) return;
+    const fit = (s0, s1) => { const k = Math.max(4, Math.ceil(Math.abs(s1 - s0) / (0.25 * w1))); let mx = 0, my = 0; const ps = [];
+      for (let i = 0; i <= k; i++) { const pt = pointAt(p, n, cum, s0 + (s1 - s0) * i / k); ps.push(pt); mx += pt[0]; my += pt[1]; } mx /= ps.length; my /= ps.length;
+      let sxx = 0, syy = 0, sxy = 0; for (const [x, y] of ps) { sxx += (x - mx) ** 2; syy += (y - my) ** 2; sxy += (x - mx) * (y - my); }
+      const th = 0.5 * Math.atan2(2 * sxy, sxx - syy); return [mx, my, Math.cos(th), Math.sin(th)]; };
+    const [px1, py1, dx, dy] = fit(sc - g - Lf, sc - g), [qx1, qy1, ex, ey] = fit(sc + g, sc + g + Lf);
+    const den = dx * ey - dy * ex; if (Math.abs(den) < 1e-6) return;
+    const t = ((qx1 - px1) * ey - (qy1 - py1) * ex) / den; const X = px1 + dx * t, Y = py1 + dy * t;
+    const [cx, cy] = pointAt(p, n, cum, sc); if (hyp(X - cx, Y - cy) > 8 * w1) return;
+    windowVisit(n, cum, L, c.i, g, (j) => { drop[j] = 1; }); repl.set(c.i, [X, Y]);
+  });
+  const out = []; for (let i = 0; i < n; i++) { if (repl.has(i)) out.push(...repl.get(i)); else if (!drop[i]) out.push(p[2 * i], p[2 * i + 1]); }
+  return out.length >= 6 ? out : p;
+}
+
+// ===== Clipper wrappers (Clipper 1 JS port; the plugin will use C++ Clipper2) =====
+const JT = { round: 'jtRound', miter: 'jtMiter', bevel: 'jtSquare' };
+function toPaths(loops) { return loops.map((l) => { const q = []; for (let i = 0; i < l.length; i += 2) q.push({ X: Math.round(l[i] * KSC), Y: Math.round(l[i + 1] * KSC) }); return q; }); }
+function fromPaths(sol) { return sol.filter((q) => q.length >= 3).map((q) => { const o = []; for (const pt of q) o.push(pt.X / KSC, pt.Y / KSC); return o; }); }
+function offsetLoops(loops, delta, join, miterLimit) {
+  if (!loops.length || Math.abs(delta) * KSC < 0.5) return loops;
+  const co = new CL.ClipperOffset(Math.max(2, miterLimit), 0.05 * KSC);
+  co.AddPaths(toPaths(loops), CL.JoinType[JT[join]], CL.EndType.etClosedPolygon);
+  const sol = new CL.Paths(); co.Execute(sol, delta * KSC);
+  // D-62: every point of a true offset lies |delta| away from the input (farther at mitred / squared corners). Clipper can
+  // leave small false loops inside narrow inlets (e.g. where a stroke end nearly touches the next stroke), whose points are
+  // all much closer; such loops are dropped. A loop is kept as soon as one of its points is at least |delta| - 0.5px away.
+  const need = Math.abs(delta) - 0.5, need2 = need * need;
+  const farEnough = (px, py) => { for (const l of loops) { const m = l.length / 2;
+    for (let k = 0; k < m; k++) { const j = (k + 1) % m, ax = l[2 * k], ay = l[2 * k + 1], ex = l[2 * j] - ax, ey = l[2 * j + 1] - ay, l2 = ex * ex + ey * ey;
+      let t = l2 > 0 ? ((px - ax) * ex + (py - ay) * ey) / l2 : 0; t = t < 0 ? 0 : t > 1 ? 1 : t; const dx = ax + ex * t - px, dy = ay + ey * t - py; if (dx * dx + dy * dy < need2) return false; } }
+    return true; };
+  return fromPaths(sol).filter((q) => { if (need <= 0) return true; for (let i = 0; i < q.length; i += 2) if (farEnough(q[i], q[i + 1])) return true; return false; });
+}
+function unionLoops(loops) { return loops.length ? fromPaths(CL.Clipper.SimplifyPolygons(toPaths(loops), CL.PolyFillType.pftNonZero)) : loops; }
+
+// ===== A-4 polygonize (angular manga border) =====
+function h3i(x, y, z, seed) { let h = Math.imul(x | 0, 374761393) ^ Math.imul(y | 0, 668265263) ^ Math.imul(z | 0, 1440662683) ^ Math.imul(seed | 0, 1103515245);
+  h = Math.imul(h ^ (h >>> 13), 1274126177); h ^= h >>> 16; return (h >>> 0) / 4294967295 * 2 - 1; }
+function vnoise3(x, y, z, seed) {
+  const xi = Math.floor(x), yi = Math.floor(y), zi = Math.floor(z); const xf = x - xi, yf = y - yi, zf = z - zi;
+  const q = (t) => t * t * t * (t * (t * 6 - 15) + 10); const fx = q(xf), fy = q(yf), fz = q(zf); const L = (a, b, t) => a + (b - a) * t;
+  return L(L(L(h3i(xi, yi, zi, seed), h3i(xi + 1, yi, zi, seed), fx), L(h3i(xi, yi + 1, zi, seed), h3i(xi + 1, yi + 1, zi, seed), fx), fy),
+           L(L(h3i(xi, yi, zi + 1, seed), h3i(xi + 1, yi, zi + 1, seed), fx), L(h3i(xi, yi + 1, zi + 1, seed), h3i(xi + 1, yi + 1, zi + 1, seed), fx), fy), fz);
+}
+// Tolerance-based simplification, like approxPolyDP / curve flattening: no vertices on straight runs, corners always kept,
+// curved runs get ~sqrt(|curvature| / 8 eps) vertices per px (chord sagitta = chord^2 * curvature / 8 <= eps).
+// Placement is continuous (cumulative density from stable anchors), so small input changes only nudge vertices.
+function polyVertices(p0, eps, cornerDeg, maxDev, dfL) {
+  const st = startOnRing(p0, 0); const p = rotateLoop(p0, st.i, st.u); const n = p.length / 2; if (n < 3) return { v: p0, sv: null };
+  const cum = arcTable(p, n), L = cum[n]; if (L < 1e-6) return { v: p0, sv: null };
+  const turn = turnAngles(p, n); const w1 = clamp(eps * 0.5, 1, 4);
+  const corners = cornerDeg < 179.5 ? findCorners(p, n, cum, turn, w1, cornerDeg) : [];
+  // curvature per vertex without the turning that belongs to corners, smoothed along the arc
+  const tw = Float64Array.from(turn); for (const c of corners) windowVisit(n, cum, L, c.i, w1 * 1.5, (j) => { tw[j] = 0; });
+  const kap = new Float64Array(n);
+  for (let i = 0; i < n; i++) { const la = cum[i] - cum[(i - 1 + n) % n] + (i === 0 ? L : 0), lb = cum[i + 1] - cum[i]; kap[i] = tw[i] / Math.max(1e-6, (la + lb) / 2); }
+  const sig = Math.max(2, eps), ks = new Float64Array(n);
+  for (let i = 0; i < n; i++) { let a = 0, wsum = 0; windowVisit(n, cum, L, i, 3 * sig, (j) => { let d = cum[j] - cum[i]; if (d > L / 2) d -= L; if (d < -L / 2) d += L; const wt = Math.exp(-0.5 * (d / sig) ** 2); a += Math.abs(kap[j]) * wt; wsum += wt; }); ks[i] = a / wsum; } // |curvature|: the two bends of an S must not cancel
+  // cumulative density N(s) at vertices (trapezoid)
+  const Ncum = new Float64Array(n + 1); // vertex density so that a facet strays at most eps from the curve at the border's outer edge (distance dfL), not only
+  // at the outline: an arc of curvature k offset by d has radius 1/k + d, so its facet sag is (k + d k^2) l^2 / 8
+  const dd = dfL || 0, rho = (i) => { const k = Math.abs(ks[i % n]); return Math.sqrt((k + dd * k * k) / (8 * eps)); };
+  for (let i = 0; i < n; i++) Ncum[i + 1] = Ncum[i] + 0.5 * (rho(i) + rho(i + 1)) * (cum[i + 1] - cum[i]);
+  const Nat = (s) => { s = ((s % L) + L) % L; let lo = 0, hi = n - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (cum[m] <= s) lo = m; else hi = m - 1; } const seg = cum[lo + 1] - cum[lo]; return Ncum[lo] + (seg > 0 ? (s - cum[lo]) / seg : 0) * (Ncum[lo + 1] - Ncum[lo]); };
+  const sAtN = (target) => { // inverse of N on the unwrapped loop (target may exceed Ncum[n])
+    const tot = Ncum[n]; let wraps = 0; while (target >= tot && tot > 0) { target -= tot; wraps++; }
+    let lo = 0, hi = n - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (Ncum[m] <= target) lo = m; else hi = m - 1; }
+    const dn = Ncum[lo + 1] - Ncum[lo]; return wraps * L + cum[lo] + (dn > 0 ? (target - Ncum[lo]) / dn : 0) * (cum[lo + 1] - cum[lo]); };
+  const anchors = corners.length ? corners : [{ s: 0, i: 0 }];
+  const out = [], sv = [], ck = []; // ck: 1 where the vertex is a detected corner
+  for (let q = 0; q < anchors.length; q++) {
+    const a = anchors[q], sA = a.s, sB = q + 1 < anchors.length ? anchors[q + 1].s : anchors[0].s + L;
+    let dv = Math.abs(cum[a.i] - sA); dv = Math.min(dv, L - dv);
+    const [ax, ay] = dv < 1.5 ? [p[2 * a.i], p[2 * a.i + 1]] : pointAt(p, n, cum, sA); // a corner sits on its (sharpened) vertex
+    out.push(ax, ay); sv.push(sA); ck.push(corners.length ? 1 : 0);
+    // vertices at every whole step of the cumulative density, counted from this anchor
+    const NA = Nat(sA), NB = NA + (sB < L ? Nat(sB) - NA : Ncum[n] - NA + Nat(sB - L));
+    for (let k = 1; NA + k < NB - 1e-6; k++) { const s = sAtN(NA + k); if (s >= sB - 1e-6) break; const [x, y] = pointAt(p, n, cum, s); out.push(x, y); sv.push(s); ck.push(0); }
+  }
+  if (out.length < 6) { // too few vertices (a nearly straight loop at a large tolerance): use a triangle by arc length
+    const o = []; for (let k = 0; k < 3; k++) { const [x, y] = pointAt(p, n, cum, k * L / 3); o.push(x, y); }
+    return { v: o, sv: [0, L / 3, 2 * L / 3], ck: [0, 0, 0], p, cum, L };
+  }
+  // safety net: where the outline strays from an edge by more than 2x the tolerance (and never more than maxDev, which is
+  // tied to the border size so a very large tolerance cannot balloon the outline), add a vertex at its farthest point
+  for (let pass = 0; pass < 6; pass++) {
+    let added = false; const m = out.length / 2;
+    for (let i = m - 1; i >= 0; i--) {
+      const j = (i + 1) % m, ax = out[2 * i], ay = out[2 * i + 1], dx = out[2 * j] - ax, dy = out[2 * j + 1] - ay, l = hyp(dx, dy); if (l < 1e-9) continue;
+      let s0 = sv[i], s1 = i + 1 < m ? sv[i + 1] : sv[0] + L; const o = Math.floor(s0 / L) * L; s0 -= o; s1 -= o;
+      let best = Math.min(2 * eps, maxDev || Infinity), bs = -1;
+      for (let k = 0; k < n; k++) { let sk = cum[k]; if (sk <= s0) sk += L; if (sk <= s0 || sk >= s1) continue;
+        const d = Math.abs((p[2 * k] - ax) * dy - (p[2 * k + 1] - ay) * dx) / l; if (d > best) { best = d; bs = sk + o; } }
+      if (bs >= 0) { const [x, y] = pointAt(p, n, cum, bs); out.splice(2 * i + 2, 0, x, y); sv.splice(i + 1, 0, bs); ck.splice(i + 1, 0, 0); added = true; }
+    }
+    if (!added) break;
+  }
+  return { v: out, sv, ck, p, cum, L };
+}
+// Where an edge cuts into the outline by more than `slack`, push it out (parallel) until it cuts in by at most `slack`,
+// so the border keeps at least (size - slack) of its thickness and the source never pokes out, while the outline stays
+// angular like 角縁取り (edges may cut in a little, as in a polygon expansion). nSign picks the side to push toward.
+function containPolygon(v, sv, p, cum, L, nSign, slack) {
+  const m = v.length / 2; if (m < 3 || !sv) return v;
+  const n = p.length / 2;
+  const NX = new Float64Array(m), NY = new Float64Array(m), sh = new Float64Array(m);
+  const firstAfter = (x) => { let lo = 0, hi = n; while (lo < hi) { const mid = (lo + hi) >> 1; if (cum[mid] <= x) lo = mid + 1; else hi = mid; } return lo; };
+  for (let i = 0; i < m; i++) {
+    const j = (i + 1) % m, ax = v[2 * i], ay = v[2 * i + 1], dx = v[2 * j] - ax, dy = v[2 * j + 1] - ay, l = hyp(dx, dy);
+    const ux = l > 1e-9 ? dx / l : 0, uy = l > 1e-9 ? dy / l : 0;
+    const nx = nSign * uy, ny = -nSign * ux; NX[i] = nx; NY[i] = ny;
+    let s0 = sv[i], s1 = i + 1 < m ? sv[i + 1] : sv[0] + L; const o = Math.floor(s0 / L) * L; s0 -= o; s1 -= o;
+    let mx = 0;
+    if (l > 1e-9) { let k = firstAfter(s0), base = 0;
+      for (let guard = 0; guard <= n + 1; guard++) { if (k >= n) { k = 0; base += L; } if (cum[k] + base >= s1) break;
+        const d = (p[2 * k] - ax) * nx + (p[2 * k + 1] - ay) * ny; if (d > mx) mx = d; k++; } }
+    sh[i] = Math.max(0, mx - slack);
+  }
+  // Each vertex moves the least distance that puts it beyond both of its edges' shifted lines (m.n_h >= sh_h, m.n_i >= sh_i).
+  // This is continuous in the input (a projection onto a convex set), so the outline does not jump from frame to frame,
+  // and since both ends of every edge lie beyond that edge's shifted line, the contour stays behind it.
+  // A sharp corner whose pushed-out edges meet far away is cut flat at 1.5x the push (miter-clip, continuous: no popping).
+  const out = [];
+  for (let i = 0; i < m; i++) {
+    const h = (i - 1 + m) % m, a = sh[h], b = sh[i], hx = NX[h], hy = NY[h], ix = NX[i], iy = NY[i], vx = v[2 * i], vy = v[2 * i + 1];
+    if (a <= 1e-9 && b <= 1e-9) { out.push(vx, vy); continue; }
+    let mx, my, both = false;
+    if (a * (hx * ix + hy * iy) >= b - 1e-9) { mx = a * hx; my = a * hy; }
+    else if (b * (hx * ix + hy * iy) >= a - 1e-9) { mx = b * ix; my = b * iy; }
+    else { both = true; const det = hx * iy - hy * ix;
+      if (Math.abs(det) > 1e-6) { mx = (a * iy - b * hy) / det; my = (hx * b - ix * a) / det; } else { mx = a * hx + b * ix; my = a * hy + b * iy; } }
+    const lim = 1.5 * Math.max(a, b), ml = hyp(mx, my);
+    if (!both || ml <= lim) { out.push(vx + mx, vy + my); continue; }
+    const ux = mx / ml, uy = my / ml;
+    const cut = (nx, ny, c) => { const det = nx * uy - ny * ux; return Math.abs(det) < 1e-9 ? [ux * lim, uy * lim] : [(c * uy - ny * lim) / det, (nx * lim - ux * c) / det]; };
+    const q1 = cut(hx, hy, a), q2 = cut(ix, iy, b);
+    out.push(vx + q1[0], vy + q1[1], vx + q2[0], vy + q2[1]);
+  }
+  return out;
+}
+function polygonize(loopsW, A, w2l, l2w, frameNo, farOuter, preS, slack, farL) { // slack: half the border size (layer units)
+  const eps = Math.max(0.25, A.polySimplify), J = A.polyRough, detail = Math.max(0, Math.round(A.polyDetail));
+  let tt = 0; if (A.polyMotion === 'smooth') tt = A.polySpeed * frameNo / 30; else if (A.polyMotion === 'boil') tt = Math.floor(frameNo / Math.max(1, A.polyHold)) * 1.618;
+  const cell = Math.max(6, eps * 2);
+  const loopsL = loopsW.map((l) => mapPts(l, w2l));
+  const out = [];
+  for (const lL of loopsL) {
+    // light smoothing first, so that re-rasterising a moving vector layer does not make corners and vertices flicker
+    // edges may stray at most 0.75x the size, so the push-out below stays under 0.25x the size
+    const pv = polyVertices(smoothClosed(lL, preS), eps, A.polyCorner, 1.5 * slack, farL); let v = pv.v, sv = pv.sv;
+    // corners were found on the lightly smoothed outline, which rounds sharp corners inward; put each corner vertex back
+    // on the sharp corner of the real outline (otherwise e.g. the end of a stroke is pulled in and its border thins out)
+    if (pv.ck) { v = v.slice(); const nL = lL.length / 2, r2 = (2 * preS + 0.5) ** 2;
+      for (let i = 0; i < pv.ck.length; i++) { if (!pv.ck[i]) continue; let bd = r2, bx = 0, by = 0, hit = false;
+        for (let k = 0; k < nL; k++) { const dx = lL[2 * k] - v[2 * i], dy = lL[2 * k + 1] - v[2 * i + 1], d = dx * dx + dy * dy; if (d < bd) { bd = d; bx = lL[2 * k]; by = lL[2 * k + 1]; hit = true; } }
+        if (hit) { // nearest vertex may sit beside the tip; take the one with the sharpest turn nearby instead
+          let best = -1, sx = bx, sy = by;
+          for (let k = 0; k < nL; k++) { const dx = lL[2 * k] - v[2 * i], dy = lL[2 * k + 1] - v[2 * i + 1]; if (dx * dx + dy * dy > r2) continue;
+            const a = (k - 1 + nL) % nL, b2 = (k + 1) % nL, ex = lL[2 * k] - lL[2 * a], ey = lL[2 * k + 1] - lL[2 * a + 1], fx = lL[2 * b2] - lL[2 * k], fy = lL[2 * b2 + 1] - lL[2 * k + 1];
+            const t = Math.abs(Math.atan2(ex * fy - ey * fx, ex * fx + ey * fy)); if (t > best) { best = t; sx = lL[2 * k]; sy = lL[2 * k + 1]; } }
+          v[2 * i] = sx; v[2 * i + 1] = sy; } }
+      // drop vertices left within 2px of a corner (or 1px of the previous kept vertex): such tiny zigzags are invisible
+      // on the outline, but offsetting by a large size turns their odd direction into long straight cuts of the border
+      const m = pv.ck.length, keep = new Uint8Array(m).fill(1), near = (i, j) => hyp(v[2 * i] - v[2 * j], v[2 * i + 1] - v[2 * j + 1]);
+      for (let i = 0; i < m; i++) { if (pv.ck[i]) continue;
+        for (const j of [(i - 1 + m) % m, (i + 1) % m]) if (pv.ck[j] && near(i, j) < 2) keep[i] = 0; }
+      for (let i = 0; i < m; i++) { const j = (i + 1) % m; if (keep[i] && keep[j] && j !== i && near(i, j) < 1) keep[pv.ck[j] && !pv.ck[i] ? i : j] = 0; }
+      if (keep.reduce((a2, b2) => a2 + b2, 0) >= 3) { const nv = [], ns = []; for (let i = 0; i < m; i++) if (keep[i]) { nv.push(v[2 * i], v[2 * i + 1]); ns.push(sv[i]); } v = nv; sv = ns; } }
+    // never let the outline double back on itself: where two neighbouring vertices both turn by more than 150 degrees the
+    // second is out of order (a fold); remove it. A fold is invisible on the outline but becomes a slit when offset far.
+    for (let guard = 0; guard < 50 && v.length >= 8; guard++) {
+      const m = v.length / 2, tr = (i) => { const a = (i - 1 + m) % m, b = (i + 1) % m, ex = v[2 * i] - v[2 * a], ey = v[2 * i + 1] - v[2 * a + 1], fx = v[2 * b] - v[2 * i], fy = v[2 * b + 1] - v[2 * i + 1];
+        return Math.abs(Math.atan2(ex * fy - ey * fx, ex * fx + ey * fy)); };
+      let hit = -1; for (let i = 0; i < m; i++) if (tr(i) > 2.618 && tr((i + 1) % m) > 2.618) { hit = (i + 1) % m; break; }
+      if (hit < 0) break;
+      v = v.slice(0, 2 * hit).concat(v.slice(2 * hit + 2)); if (sv) sv = sv.slice(0, hit).concat(sv.slice(hit + 1));
+    }
+    if (detail > 0) { const o = [], so = []; const m = v.length / 2;
+      for (let i = 0; i < m; i++) { const j = (i + 1) % m, s0 = sv ? sv[i] : 0, s1 = sv ? (i + 1 < m ? sv[i + 1] : sv[0] + pv.L) : 0;
+        for (let k = 0; k <= detail; k++) { const t = k / (detail + 1); o.push(v[2 * i] + (v[2 * j] - v[2 * i]) * t, v[2 * i + 1] + (v[2 * j + 1] - v[2 * i + 1]) * t); so.push(s0 + (s1 - s0) * t); } }
+      v = o; sv = sv ? so : null; }
+    if (J > 0) { v = v.slice(); for (let i = 0; i < v.length; i += 2) { const x = v[i] / cell, y = v[i + 1] / cell;
+      v[i] += J * vnoise3(x, y, tt, A.polySeed * 2 + 1); v[i + 1] += J * vnoise3(x + 71.3, y - 37.9, tt + 13.1, A.polySeed * 2 + 2); } }
+    if (sv) { // which side of this contour is filled (probe just left of its longest segment)
+      const n = lL.length / 2; let k = 0, best = -1; for (let i = 0; i < n; i++) { const j = (i + 1) % n, l = hyp(lL[2 * j] - lL[2 * i], lL[2 * j + 1] - lL[2 * i + 1]); if (l > best) { best = l; k = i; } }
+      const j = (k + 1) % n, ux = (lL[2 * j] - lL[2 * k]) / best, uy = (lL[2 * j + 1] - lL[2 * k + 1]) / best, e = Math.min(0.25, best * 0.25);
+      const filledLeft = windingAt((lL[2 * k] + lL[2 * j]) / 2 - uy * e, (lL[2 * k + 1] + lL[2 * j + 1]) / 2 + ux * e, loopsL) !== 0;
+      v = containPolygon(v, sv, pv.p, pv.cum, pv.L, (filledLeft ? 1 : -1) * (farOuter ? 1 : -1), slack); }
+    out.push(mapPts(v, l2w));
+  }
+  return out; // one polygon per contour (not unioned), so each contour keeps its own path for trimming / gradients
+}
+
+// ===== A-7 path coordinate: per loop, length along the border's centerline (offset Dc) =====
+// For a pixel whose nearest contour feature is known, returns the centerline arc position s.
+function buildPathTable(pts, Dc, filledLeft) {
+  const n = pts.length / 2; const u = new Float64Array(2 * n), nr = new Float64Array(2 * n), len = new Float64Array(n);
+  for (let i = 0; i < n; i++) { const j = (i + 1) % n; const dx = pts[2 * j] - pts[2 * i], dy = pts[2 * j + 1] - pts[2 * i + 1], l = hyp(dx, dy); len[i] = l;
+    const ux = l > 0 ? dx / l : 1, uy = l > 0 ? dy / l : 0; u[2 * i] = ux; u[2 * i + 1] = uy;
+    // outward normal (away from the filled side)
+    if (filledLeft) { nr[2 * i] = uy; nr[2 * i + 1] = -ux; } else { nr[2 * i] = -uy; nr[2 * i + 1] = ux; } }
+  const theta = new Float64Array(n), conv = new Int8Array(n), sh = new Float64Array(n), arc = new Float64Array(n);
+  const aD = Math.abs(Dc), sD = Math.sign(Dc);
+  for (let i = 0; i < n; i++) { const a = (i - 1 + n) % n; const th = Math.atan2(u[2 * a] * u[2 * i + 1] - u[2 * a + 1] * u[2 * i], u[2 * a] * u[2 * i] + u[2 * a + 1] * u[2 * i + 1]); theta[i] = th;
+    conv[i] = Math.sign(th) * (filledLeft ? 1 : -1);   // +1: corner bulges outward, -1: dents inward
+    const sg = conv[i] * sD;                            // +1: the centerline goes around this corner on an arc, -1: it is cut short
+    if (sg > 0) arc[i] = aD * Math.abs(th); else if (sg < 0) sh[i] = aD * Math.tan(Math.min(Math.abs(th), 3.0) / 2); }
+  const Sarc = new Float64Array(n), Sseg = new Float64Array(n), c = new Float64Array(n); let s = 0;
+  for (let i = 0; i < n; i++) { Sarc[i] = s; s += arc[i]; Sseg[i] = s; c[i] = Math.max(0, len[i] - sh[i] - sh[(i + 1) % n]); s += c[i]; }
+  return { n, pts, u, nr, len, theta, conv, sh, arc, Sarc, Sseg, c, L: s, Dc, aD, sD };
+}
+// Path position (length along the border's centerline) of a pixel whose nearest point on loop T is at `bal` along
+// segment i. Around a corner the two sides' positions are blended by the angle (continuous; around an outward corner
+// this is exactly the position on the centerline arc).
+function posOnTable(T, i, bal, qx, qy) {
+  const len = T.len[i], vtx = bal <= 1e-9 ? i : bal >= len - 1e-9 ? (i + 1) % T.n : -1;
+  let sL;
+  if (vtx < 0) sL = T.Sseg[i] + bal - T.sh[i];
+  else {
+    const pv = vtx, pa = (pv - 1 + T.n) % T.n, thv = Math.abs(T.theta[pv]);
+    let s0 = T.Sseg[pa] + T.len[pa] - T.sh[pa]; if (pv === 0) s0 -= T.L;
+    const s1 = T.Sseg[pv] - T.sh[pv];
+    if (thv > 1e-6 && Math.abs(s1 - s0) > 1e-9) {
+      const cv = T.conv[pv], mx = cv * T.nr[2 * pa], my = cv * T.nr[2 * pa + 1], wx = qx - T.pts[2 * pv], wy = qy - T.pts[2 * pv + 1];
+      const phi = clamp(Math.atan2(mx * wy - my * wx, mx * wx + my * wy) * Math.sign(T.theta[pv]), 0, thv);
+      sL = s0 + (s1 - s0) * phi / thv;
+    } else sL = s1;
+  }
+  return ((sL % T.L) + T.L) % T.L;
+}
+// position on the centerline for a given s (for round caps)
+function tablePoint(T, s) {
+  const { n, pts, u, nr, Sarc, Sseg, c, sh, arc, Dc } = T; s = ((s % T.L) + T.L) % T.L;
+  let lo = 0, hi = n - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (Sarc[m] <= s) lo = m; else hi = m - 1; }
+  const i = lo;
+  if (s < Sseg[i] && arc[i] > 0) { // on the arc around vertex i
+    const a = (i - 1 + n) % n, phi = (s - Sarc[i]) / T.aD * Math.sign(T.theta[i]); const cs = Math.cos(phi), sn = Math.sin(phi);
+    const nx = nr[2 * a] * cs - nr[2 * a + 1] * sn, ny = nr[2 * a] * sn + nr[2 * a + 1] * cs; return [pts[2 * i] + Dc * nx, pts[2 * i + 1] + Dc * ny]; }
+  const along = sh[i] + Math.min(c[i], s - Sseg[i]);
+  return [pts[2 * i] + u[2 * i] * along + Dc * nr[2 * i], pts[2 * i + 1] + u[2 * i + 1] * along + Dc * nr[2 * i + 1]];
+}
+
+// ===== per-pixel helpers =====
+let maskCv = null, maskCtx = null;
+function rasterize(loops, Wi, bx0, by0, mw, mh, soft) { // coverage of loops (nonzero), via the canvas rasterizer
+  const out = soft ? new Float32Array(mw * mh) : new Uint8Array(mw * mh); if (!loops.length) return out;
+  if (!maskCv || maskCv.width < mw || maskCv.height < mh) { maskCv = new OffscreenCanvas(Math.max(mw, maskCv ? maskCv.width : 0), Math.max(mh, maskCv ? maskCv.height : 0)); maskCtx = maskCv.getContext('2d', { willReadFrequently: true }); }
+  const c = maskCtx; c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, mw, mh);
+  c.setTransform(1, 0, 0, 1, -bx0, -by0); c.transform(Wi[0], Wi[1], Wi[2], Wi[3], Wi[4], Wi[5]);
+  const pth = new Path2D(); for (const l of loops) { pth.moveTo(l[0], l[1]); for (let i = 2; i < l.length; i += 2) pth.lineTo(l[i], l[i + 1]); pth.closePath(); }
+  c.fillStyle = '#fff'; c.fill(pth, 'nonzero');
+  const d = c.getImageData(0, 0, mw, mh).data;
+  if (soft) for (let i = 0; i < out.length; i++) out[i] = d[i * 4 + 3] / 255; else for (let i = 0; i < out.length; i++) out[i] = d[i * 4 + 3] >= 128 ? 1 : 0;
+  return out;
+}
+function blurLine(f, n, a, C, out) {
+  C[0] = 0; for (let i = 0; i < n; i++) C[i + 1] = C[i] + f[i];
+  const S = (t) => (t <= 0 ? 0 : t >= n ? C[n] : C[t | 0] + (t - (t | 0)) * f[t | 0]); const inv = 1 / (2 * a);
+  for (let x = 0; x < n; x++) out[x] = (S(x + 0.5 + a) - S(x + 0.5 - a)) * inv;
+}
+function boxBlur3(buf, w, h, a) { // 3 box passes per axis with half-width a: Gaussian-like, support exactly 3a
+  if (a <= 0) return; const Lm = Math.max(w, h); const f = new Float32Array(Lm), o = new Float32Array(Lm), C = new Float64Array(Lm + 1);
+  for (let y = 0; y < h; y++) { for (let x = 0; x < w; x++) f[x] = buf[y * w + x]; for (let p = 0; p < 3; p++) { blurLine(f, w, a, C, o); f.set(o.subarray(0, w)); } for (let x = 0; x < w; x++) buf[y * w + x] = f[x]; }
+  for (let x = 0; x < w; x++) { for (let y = 0; y < h; y++) f[y] = buf[y * w + x]; for (let p = 0; p < 3; p++) { blurLine(f, h, a, C, o); f.set(o.subarray(0, h)); } for (let y = 0; y < h; y++) buf[y * w + x] = f[y]; }
+}
+// ===== A-7 seamless path coordinate =====
+// Smooth s inside each contour's own area as a phase (cos, sin of 2*pi*s/L): the start point stays where it is,
+// while the jumps at inward corners, between polyline vertices and across narrow pockets become continuous.
+// Box passes run along rows / columns only through pixels of the same contour, so they never jump over the source.
+function runBlur(X, Y, lab, w, h, R, horiz, brk) {
+  const n = horiz ? w : h, lines = horiz ? h : w, step = horiz ? 1 : w; const cx = new Float64Array(n + 1), cy = new Float64Array(n + 1);
+  for (let li = 0; li < lines; li++) { const base = horiz ? li * w : li; let a = 0;
+    while (a < n) { const k = lab[base + a * step]; if (k < 0) { a++; continue; } let e = a + 1;
+      while (e < n && lab[base + e * step] === k && !(brk && brk[base + (e - 1) * step])) e++;
+      cx[0] = 0; cy[0] = 0; for (let j = a; j < e; j++) { cx[j - a + 1] = cx[j - a] + X[base + j * step]; cy[j - a + 1] = cy[j - a] + Y[base + j * step]; }
+      for (let j = a; j < e; j++) { const lo = Math.max(a, j - R) - a, hi = Math.min(e - 1, j + R) - a + 1, c = hi - lo; X[base + j * step] = (cx[hi] - cx[lo]) / c; Y[base + j * step] = (cy[hi] - cy[lo]) / c; }
+      a = e; } }
+}
+function smoothPath(lab, s, w, h, tables, r, J) {
+  const n = w * h, X = new Float32Array(n), Y = new Float32Array(n), TAU = 2 * Math.PI;
+  for (let i = 0; i < n; i++) { const k = lab[i]; if (k < 0) continue; const ph = TAU * s[i] / tables[k].L; X[i] = Math.cos(ph); Y[i] = Math.sin(ph); }
+  // J: positions that jump by more than this between neighbouring pixels are kept apart (a clean cut, not a sweep)
+  let bH = null, bV = null;
+  if (isFinite(J)) { bH = new Uint8Array(n); bV = new Uint8Array(n);
+    const far = (i, j) => { const L = tables[lab[i]].L; let d = Math.abs(s[i] - s[j]); d = Math.min(d, L - d); return d > J; };
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const i = y * w + x, k = lab[i]; if (k < 0) continue;
+      if (x + 1 < w && lab[i + 1] === k && far(i, i + 1)) bH[i] = 1; if (y + 1 < h && lab[i + w] === k && far(i, i + w)) bV[i] = 1; } }
+  const R = Math.max(1, Math.round(r));
+  for (let pass = 0; pass < 3; pass++) { runBlur(X, Y, lab, w, h, R, true, bH); runBlur(X, Y, lab, w, h, R, false, bV); }
+  const sS = new Float64Array(n), rate = new Float32Array(n);
+  for (let i = 0; i < n; i++) { const k = lab[i]; if (k < 0) continue; let v = Math.atan2(Y[i], X[i]) / TAU; if (v < 0) v += 1; sS[i] = v * tables[k].L; }
+  // |grad s| in s units per buffer px (for the anti-aliasing of trim and dash ends), wrap-aware, same-contour neighbours only
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const i = y * w + x, k = lab[i]; if (k < 0) continue; const L = tables[k].L;
+    const dif = (j) => { let d = sS[j] - sS[i]; if (d > L / 2) d -= L; else if (d < -L / 2) d += L; return d; };
+    let gx = 0, nx = 0, gy = 0, ny = 0;
+    if (x + 1 < w && lab[i + 1] === k && !(bH && bH[i])) { gx += dif(i + 1); nx++; } if (x > 0 && lab[i - 1] === k && !(bH && bH[i - 1])) { gx -= dif(i - 1); nx++; }
+    if (y + 1 < h && lab[i + w] === k && !(bV && bV[i])) { gy += dif(i + w); ny++; } if (y > 0 && lab[i - w] === k && !(bV && bV[i - w])) { gy -= dif(i - w); ny++; }
+    rate[i] = Math.sqrt((nx ? gx / nx : 0) ** 2 + (ny ? gy / ny : 0) ** 2); }
+  return { sS, rate };
+}
+// nearest and farthest distance from (cx, cy) to the border, in the gradient frame G (for the radial gradient)
+function radialRange(islands, G, cx, cy) {
+  let rmax = 0, rmin = Infinity, inside = false;
+  const sd = (ax, ay, bx, by) => { const dx = bx - ax, dy = by - ay, L2 = dx * dx + dy * dy; let t = L2 > 0 ? ((cx - ax) * dx + (cy - ay) * dy) / L2 : 0; t = clamp(t, 0, 1); return hyp(ax + dx * t - cx, ay + dy * t - cy); };
+  for (const isl of islands) {
+    const outer = isl.outer.map((l) => mapPts(l, G)), inner = isl.inner.map((l) => mapPts(l, G));
+    for (const l of outer) for (let i = 0; i < l.length; i += 2) rmax = Math.max(rmax, hyp(l[i] - cx, l[i + 1] - cy));
+    if (windingAt(cx, cy, outer) !== 0 && !(inner.length && windingAt(cx, cy, inner) !== 0)) inside = true;
+    for (const l of outer.concat(inner)) { const m = l.length / 2; for (let i = 0; i < m; i++) { const j = (i + 1) % m; rmin = Math.min(rmin, sd(l[2 * i], l[2 * i + 1], l[2 * j], l[2 * j + 1])); } }
+  }
+  if (inside || !isFinite(rmin)) rmin = 0;
+  return [rmin, Math.max(rmax, rmin + 1e-6)];
+}
+
+// ===== A-10 halftone =====
+// Circle radius (in cells) whose dots, together with their neighbours, cover the fraction a of each cell.
+// Up to r = 0.5 that is pi r^2; beyond it the parts leaving the cell are subtracted, and r = sqrt(2)/2 covers the cell fully.
+const HT_R = (() => { const cov = (r) => r <= 0.5 ? Math.PI * r * r : r >= Math.SQRT1_2 ? 1 : Math.PI * r * r - 4 * (r * r * Math.acos(0.5 / r) - 0.5 * Math.sqrt(r * r - 0.25));
+  const N = 1024, t = new Float32Array(N + 1); let r = 0;
+  for (let i = 0; i <= N; i++) { const a = i / N; while (r < Math.SQRT1_2 && cov(r) < a) r += 1e-4; t[i] = Math.min(r, Math.SQRT1_2); }
+  return t; })();
+function boxSd(dx, dy) { const ox = Math.max(dx, 0), oy = Math.max(dy, 0); return hyp(ox, oy) + Math.min(Math.max(dx, dy), 0); }
+function triSd(px, py, r) { const k = Math.sqrt(3); px = Math.abs(px) - r; py = py + r / k; if (px + k * py > 0) { const nx = (px - k * py) / 2, ny = (-k * px - py) / 2; px = nx; py = ny; } px -= clamp(px, -2 * r, 0); return -hyp(px, py) * Math.sign(py); }
+function halftone(SP, SA, NC, bw, bh, Fh, A) {
+  const n = bw * bh; const HA = new Float32Array(n), HP = new Float32Array(n * 3); const c = A.htCell; // HA: summed dot coverage
+  const G = mMul(mInv(mR(A.htAngle)), Fh), Gi = mInv(G); const kpx = mDet(G);
+  const sr = A.htShapeRot * Math.PI / 180, cs = Math.cos(sr), sn = Math.sin(sr);
+  let minx = bw, miny = bh, maxx = -1, maxy = -1;
+  for (let y = 0; y < bh; y++) for (let x = 0; x < bw; x++) if (SA[y * bw + x] > 0.002) { if (x < minx) minx = x; if (x > maxx) maxx = x; if (y < miny) miny = y; if (y > maxy) maxy = y; }
+  if (maxx < 0) { SA.fill(0); SP.fill(0); return; }
+  const cg = [[minx, miny], [maxx + 1, miny], [minx, maxy + 1], [maxx + 1, maxy + 1]].map(([x, y]) => [G[0] * x + G[2] * y + G[4], G[1] * x + G[3] * y + G[5]]);
+  const ci0 = Math.floor(Math.min(...cg.map((q) => q[0])) / c) - 1, cj0 = Math.floor(Math.min(...cg.map((q) => q[1])) / c) - 1;
+  const ci1 = Math.floor(Math.max(...cg.map((q) => q[0])) / c) + 1, cj1 = Math.floor(Math.max(...cg.map((q) => q[1])) / c) + 1;
+  const ext = c * 0.9 / Math.max(1e-3, kpx) + 2;
+  for (let j = cj0; j <= cj1; j++) for (let i = ci0; i <= ci1; i++) {
+    const gx = (i + 0.5) * c, gy = (j + 0.5) * c; const bxc = Gi[0] * gx + Gi[2] * gy + Gi[4], byc = Gi[1] * gx + Gi[3] * gy + Gi[5];
+    // 4x4 samples over the cell: the dot's size follows the cell's average density; past the near edge (under the source,
+    // or the gap before a distanced border) counts as full so that cells cut by the edge still get their dot
+    let den = 0, sa = 0, r0 = 0, g0 = 0, b0 = 0;
+    for (let v = 0; v < 4; v++) for (let u = 0; u < 4; u++) {
+      const qx = (i + (u + 0.5) / 4) * c, qy = (j + (v + 0.5) / 4) * c; const sx = Math.floor(Gi[0] * qx + Gi[2] * qy + Gi[4]), sy = Math.floor(Gi[1] * qx + Gi[3] * qy + Gi[5]);
+      if (sx < 0 || sy < 0 || sx >= bw || sy >= bh) continue; const k = sy * bw + sx;
+      den += Math.min(1, SA[k] + 1 - NC[k]); sa += SA[k]; r0 += SP[k * 3]; g0 += SP[k * 3 + 1]; b0 += SP[k * 3 + 2]; }
+    if (sa <= 0.003) continue;
+    const a = den / 16; if (a <= 0.003) continue;
+    const cr = r0 / sa, cgc = g0 / sa, cb = b0 / sa;
+    const rc = c * HT_R[Math.round(Math.min(1, a) * 1024)], hs = c / 2 * Math.sqrt(Math.min(1, a)), tr = c * Math.sqrt(4 * a / Math.sqrt(3)) / 2;
+    const x0 = Math.max(0, Math.floor(bxc - ext)), x1 = Math.min(bw - 1, Math.ceil(bxc + ext)), y0 = Math.max(0, Math.floor(byc - ext)), y1 = Math.min(bh - 1, Math.ceil(byc + ext));
+    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+      const pxb = x + 0.5, pyb = y + 0.5; const lx0 = G[0] * pxb + G[2] * pyb + G[4] - gx, ly0 = G[1] * pxb + G[3] * pyb + G[5] - gy;
+      const lx = lx0 * cs + ly0 * sn, ly = -lx0 * sn + ly0 * cs; let d;
+      if (A.htShape === 'circle') d = hyp(lx, ly) - rc; else if (A.htShape === 'square') d = boxSd(Math.abs(lx) - hs, Math.abs(ly) - hs); else d = triSd(lx, ly, tr);
+      const k = y * bw + x, cov = (A.aa ? clamp(0.5 - d / Math.max(1e-3, kpx), 0, 1) : (d < 0 ? 1 : 0)) * NC[k];
+      if (cov > 0) { HA[k] += cov; HP[k * 3] += cr * cov; HP[k * 3 + 1] += cgc * cov; HP[k * 3 + 2] += cb * cov; } // touching dots add up (no seam at shared edges)
+    }
+  }
+  for (let k = 0; k < n; k++) { const a = HA[k]; if (a > 1) { const f = 1 / a; HP[k * 3] *= f; HP[k * 3 + 1] *= f; HP[k * 3 + 2] *= f; HA[k] = 1; } }
+  SA.set(HA); SP.set(HP);
+}
+
+// ===== main render =====
+let layerCv = null;
+function render(A) {
+  const st = {}; let t0 = performance.now(); const T0 = t0;
+  const tick = (k) => { const t = performance.now(); st[k] = (st[k] || 0) + (t - t0); t0 = t; };
+  if (!layerCv) throw new Error('素材がまだ届いていません');
+  const r = A.res, M = layerMatrix(A);
+  const size = Math.max(0, A.width), h = size / 2;
+  // A-5: signed offsets (outside = +) of the border's near edge (contour side) and far edge
+  let Dn, Df;
+  if (A.position === 'outside') { Dn = A.distance; Df = A.distance + size; }
+  else if (A.position === 'inside') { Dn = -A.distance; Df = -A.distance - size; }
+  else { Dn = A.distance - h; Df = A.distance + h; }
+  const Dc = (Dn + Df) / 2, farOuter = Df >= Dn;
+  const polyOn = A.polyOn && size > 0;
+  const polySlack = polyOn ? A.polySimplify + A.polyRough * 1.5 + 2 : 0;
+  // a miter tip reaches up to (limit x offset) from its vertex, a squared corner up to ~1.42x
+  const joinK = A.join === 'miter' ? Math.max(2, A.miter) : A.join === 'bevel' ? 1.5 : 1;
+  const reachOut = Math.max(0, Dn, Df) * joinK + polySlack + (A.htOn ? A.htCell : 0) + 3;
+
+  // input buffer: what AE hands the effect
+  let bw, bh, pad = 0, B2C, B2L, buf, bctx;
+  if (A.srcType === 'vector') {
+    bw = Math.round(CW * r); bh = Math.round(CH * r); buf = new OffscreenCanvas(bw, bh); bctx = buf.getContext('2d', { willReadFrequently: true });
+    bctx.setTransform(r, 0, 0, r, 0, 0); bctx.transform(M[0], M[1], M[2], M[3], M[4], M[5]); bctx.imageSmoothingQuality = 'high'; bctx.drawImage(layerCv, 0, 0, LW, LH);
+    B2C = mS(1 / r, 1 / r); B2L = mMul(mInv(M), B2C);
+  } else {
+    const sc = A.tracking === '2d' && A.scaleWidth ? 1 : 1 / Math.max(0.05, A.scale / 100);
+    pad = A.autoExpand ? Math.ceil(reachOut * sc * r) + 2 : 0;
+    bw = Math.round(LW * r) + 2 * pad; bh = Math.round(LH * r) + 2 * pad; buf = new OffscreenCanvas(bw, bh); bctx = buf.getContext('2d', { willReadFrequently: true }); bctx.drawImage(layerCv, pad, pad);
+    B2L = [1 / r, 0, 0, 1 / r, -pad / r, -pad / r]; B2C = mMul(M, B2L);
+  }
+  const src = bctx.getImageData(0, 0, bw, bh).data; const npx = bw * bh;
+  const alpha = new Float32Array(npx); for (let i = 0; i < npx; i++) alpha[i] = src[i * 4 + 3] / 255;
+  tick('入力');
+
+  const track = A.tracking === '2d';
+  const W = track && A.scaleWidth ? B2L : B2C, Wi = mInv(W);       // buffer -> work (sizes are measured here)
+  const w2l = mMul(B2L, Wi), l2w = mInv(w2l);                       // work <-> layer (shape decisions live here)
+  const Fg = track && A.patternFollow ? B2L : B2C;                  // frame for linear/conic gradients and the halftone grid
+  const aaW = mDet(W);                                              // work units per buffer px
+  const join = A.join, ml = A.miter;
+
+  // A-2 contour
+  const raw = extractContours(alpha, bw, bh, clamp(A.thresh / 100, 0.004, 0.996));
+  tick('検出');
+  let S = raw.map((l) => rdpClosed(mapPts(l, W), 0.1 * aaW)).filter((l) => Math.abs(area(l)) > 0.25 * aaW * aaW);
+  if (A.smooth > 0) S = S.map((l) => smoothClosed(l, A.smooth));
+  if (join !== 'round' || polyOn) S = S.map((l) => sharpenCorners(l, 2 * aaW, 20)); // A-3
+  S = S.filter((l) => l.length >= 6);
+  tick('加工');
+
+  // islands (outer loop + its holes)
+  const areas = S.map(area); let big = 0; areas.forEach((a, i) => { if (Math.abs(a) > Math.abs(areas[big])) big = i; });
+  const outerSign = S.length ? Math.sign(areas[big]) : 1;
+  const outers = [], holes = []; S.forEach((l, i) => (Math.sign(areas[i]) === outerSign ? outers : holes).push(i));
+  const groupOf = new Int32Array(S.length).fill(-1); outers.forEach((oi, g) => { groupOf[oi] = g; });
+  for (const hi of holes) { let best = -1, ba = Infinity; for (const oi of outers) { if (Math.abs(areas[oi]) < ba && windingAt(S[hi][0], S[hi][1], [S[oi]]) !== 0) { ba = Math.abs(areas[oi]); best = oi; } } if (best >= 0) groupOf[hi] = groupOf[best]; }
+  let groups;
+  if (A.overlap === 'merge') groups = S.length ? [S] : [];
+  else { groups = outers.map(() => []); S.forEach((l, i) => { if (groupOf[i] >= 0) groups[groupOf[i]].push(l); });
+    groups = groups.map((g, i) => ({ g, a: Math.abs(areas[outers[i]]) })).sort((a, b) => b.a - a.a).map((x) => x.g); }
+
+  // A-4 / A-5 edges per island
+  const isGrad = A.fill === 'gradient', trimming = A.trimOn || A.dashOn;
+  const needPath = trimming || (isGrad && A.gshape === 'along') || A.guides;
+  const islands = [];
+  if (size > 0) for (const gl of groups) {
+    const C = polyOn ? polygonize(gl, A, w2l, l2w, A.frame, farOuter, 1.5 * mDet(w2l) * aaW, 0.5 * size * mDet(w2l), Math.abs(Df) * mDet(w2l)) : gl;      // reference contour (polygon when polygonizing)
+    const N = offsetLoops(gl, Dn, join, ml);                            // near edge: always from the true contour (no gaps)
+    const F = offsetLoops(C, Df, join, ml);                             // far edge
+    const outer = farOuter ? F : N, inner = farOuter ? N : F;
+    if (!outer.length) continue;
+    islands.push({ S: gl, C, N, F, outer, inner });
+  }
+  tick('縁');
+
+  // A-7 path tables (per loop of C), start point / direction / order in layer space
+  const loopsAll = [];
+  if (needPath) for (const isl of islands) {
+    isl.tables = [];
+    for (let ci = 0; ci < isl.C.length; ci++) {
+      const c0 = isl.C[ci]; let pts = c0, pL = mapPts(c0, w2l);
+      if ((A.trimDir === 'cw') !== (area(pL) > 0)) { pts = revPts(pts); pL = revPts(pL); }
+      const s0 = startOnRing(pL, A.trimStartAngle); pts = rotateLoop(pts, s0.i, s0.u); pL = rotateLoop(pL, s0.i, s0.u);
+      if (pts.length < 6) continue;
+      // which side is filled: probe just left of the first segment
+      const n = pts.length / 2; let k = 0, best = -1; for (let i = 0; i < n; i++) { const j = (i + 1) % n; const l = hyp(pts[2 * j] - pts[2 * i], pts[2 * j + 1] - pts[2 * i + 1]); if (l > best) { best = l; k = i; } }
+      const j = (k + 1) % n; const mx = (pts[2 * k] + pts[2 * j]) / 2, my = (pts[2 * k + 1] + pts[2 * j + 1]) / 2, ux = (pts[2 * j] - pts[2 * k]) / best, uy = (pts[2 * j + 1] - pts[2 * k + 1]) / best;
+      const e = Math.min(0.25, best * 0.25);
+      const filledLeft = windingAt(mx - uy * e, my + ux * e, isl.C) !== 0;
+      // D-60: the table is built on a simplified copy of the contour (RDP 0.5px; corners stay sharp). Traced contours zigzag by a fraction of a pixel;
+      // offset to the centreline, each outward step adds a whole arc while the inward step trims only a little, so the length
+      // grows and positions run backwards (a dash ran into its neighbour). The border's own edges still use the contour.
+      // D-65: where the border is wider than a hole (or a narrow inlet), its centreline shrinks towards nothing and the positions
+      // along it become noise; the table is then built nearer the contour, where its length is a quarter of the contour's
+      const tp = polyOn ? pts : rdpClosed(pts, 0.5 * aaW);
+      let T = buildPathTable(tp, Dc, filledLeft);
+      { const Lmin = 0.25 * buildPathTable(tp, 0, filledLeft).L;
+        if (T.L < Lmin) { let lo = 0, hi = Dc; for (let it = 0; it < 40; it++) { const mid = (lo + hi) / 2; if (buildPathTable(tp, mid, filledLeft).L >= Lmin) lo = mid; else hi = mid; }
+          T = buildPathTable(tp, lo, filledLeft); } }
+      T.raw = pts;
+      // sigma: +1 if the region the loop encloses is filled (an outer outline: its border lies outside it),
+      // -1 if it is empty (a hole: its border lies inside it). area > 0 means the enclosed side is on the left.
+      T.srcIdx = ci; T.sigma = filledLeft === (area(pts) > 0) ? 1 : -1;
+      const [cx, cy] = centroidOf(pL); T.cx = cx; T.cy = cy; T.areaL = Math.abs(area(pL));
+      isl.tables.push(T); loopsAll.push(T);
+    }
+  }
+  let units;
+  if (A.trimMulti === 'sequential' && loopsAll.length) {
+    const key = { topleft: (c) => c.cx + c.cy, size: (c) => -c.areaL, x: (c) => c.cx, y: (c) => c.cy }[A.trimOrder];
+    const ord = [...loopsAll].sort((a, b) => key(a) - key(b)); let base = 0; for (const c of ord) { c.base = base; base += c.L; }
+    units = [{ loops: ord, L: base }];
+  } else units = loopsAll.map((c) => { c.base = 0; return { loops: [c], L: c.L }; });
+  // visible intervals (A-9) and the trim window for "follows offset" gradients
+  for (const u of units) {
+    for (const c of u.loops) { c.unitL = u.L; c.vis = null; c.win0 = 0; c.winLen = 1; }
+    if (u.L <= 0) { // D-64: a centreline of no length (a hole smaller than the border), as the limit of a very short one:
+      // whole when nothing is cut; with dashes, whole if the dash ends have caps (they reach out by half the size), else
+      // hidden; trimmed (caps stay inside the piece) or an empty trim window: hidden
+      const tw = Math.abs(A.trimEnd - A.trimStart), trimCut = A.trimOn && tw < 100 - 1e-4, windowEmpty = A.trimOn && tw < 1e-4;
+      const show = !(A.dashOn || trimCut) || (A.dashOn && A.cap !== 'butt' && !windowEmpty);
+      if (!show) for (const c of u.loops) c.vis = [];
+      continue; }
+    let vis = [[0, u.L]], win0 = 0, winLen = 1;
+    if (A.trimOn) { const a0 = Math.min(A.trimStart, A.trimEnd) / 100, a1 = Math.max(A.trimStart, A.trimEnd) / 100; const off = ((A.trimOff / 360) % 1 + 1) % 1;
+      win0 = a0 + off; winLen = Math.max(1e-6, a1 - a0);
+      if (a1 - a0 < 1 - 1e-6) { const x0 = a0 + off, x1 = a1 + off;
+        if (x1 - x0 <= 0) vis = []; else if (x0 >= 1) vis = [[(x0 - 1) * u.L, (x1 - 1) * u.L]]; else if (x1 > 1) vis = [[x0 * u.L, u.L], [0, (x1 - 1) * u.L]]; else vis = [[x0 * u.L, x1 * u.L]]; } }
+    for (const c of u.loops) { c.win0 = win0; c.winLen = winLen;
+      // the join at a contour's start point is blurred only if the stroke is visible on both sides of it
+      const cov = (x) => vis.some(([a, b]) => a <= x && x <= b); const e = Math.min(1e-3 * c.L, 0.5);
+      c.seamOK = cov(c.base + e) && cov(c.base + c.L - e); }
+    if (!trimming) continue;
+    if (!A.dashOn && vis.length === 1 && vis[0][1] - vis[0][0] >= u.L - 1e-6) continue;
+    for (const c of u.loops) {
+      // the trimmed (visible) parts of this contour, in its own length 0 .. L
+      const cv = []; for (const [g0, g1] of vis) { const l0 = Math.max(g0 - c.base, 0), l1 = Math.min(g1 - c.base, c.L); if (l1 - l0 > 1e-4) cv.push([l0, l1]); }
+      // dashes are laid out on each contour from its own start point, as in AE (also when trimming in order) (D-56).
+      // [from, to, is each end a dash's own end] - ends made by trimming or by the contour's start point are not.
+      let intervals = cv.map(([x, y]) => [x, y, false, false]);
+      if (A.dashOn) {
+        let a = Math.max(0.1, A.dashLen), g = Math.max(0, A.dashGap);
+        if (A.dashFit) { const nn = Math.max(1, Math.round(c.L / (a + g))); const k = c.L / (nn * (a + g)); a *= k; g *= k; }
+        const per = a + g; intervals = [];
+        for (const [v0, v1] of cv) { const k0 = Math.floor((v0 - A.dashOff) / per) - 1; for (let k = k0; ; k++) { const d0 = A.dashOff + k * per; if (d0 > v1) break; const lo = Math.max(d0, v0), hi = Math.min(d0 + a, v1); if (hi - lo > 1e-4) intervals.push([lo, hi, d0 >= v0, d0 + a <= v1]); } }
+      }
+      const v = [];
+      for (const [l0, l1, d0, d1] of intervals) { const [x0, y0] = tablePoint(c, l0), [x1, y1] = tablePoint(c, l1); v.push({ l0, l1, x0, y0, x1, y1, d0, d1 }); }
+      v.sort((p1, p2) => p1.l0 - p2.l0);
+      // the loop is closed: an interval that ends at L continues into one that starts at 0 (no cut at the start point)
+      if (v.length && v[0].l0 <= 1e-6 && v[v.length - 1].l1 >= c.L - 1e-6) {
+        if (v.length === 1) { c.vis = null; continue; } // the whole loop is visible
+        const first = v.shift(), last = v[v.length - 1]; last.l1 = c.L + first.l1; last.x1 = first.x1; last.y1 = first.y1; last.d1 = first.d1;
+      }
+      // each visible piece is stroked as its own open path along the border's centerline (as AE Trim Paths does):
+      // a sampled polyline, its end tangents and a bounding box.
+      // Round / square ends (D-55, user's drawing): the ends lie inside the piece - the middle line is the piece minus h at
+      // each end, so the stroke covers exactly the visible length and each end's tip sits at the end of the piece.
+      // Under 2h (D-54/D-55): the middle line is gone and the two rounded ends meet at the middle, each len/2 deep along
+      // the line, so the shape stays round on both sides and each tip stays at its end. The end chosen to go first keeps its
+      // colours in a shell from its tip (thickness cF: h at 2h, 0 at h); the other end takes over the rest. Width never changes.
+      // Dashes (D-56): a dash's own ends stick out by h into the gap, as in AE (the dash length is the middle line); only
+      // ends made by trimming or by a contour's edge lie inside the piece.
+      // D-66: the gap to the neighbouring piece on each side; a trimmed end's cap is no deeper than half of it, so that the
+      // caps flatten as the gap closes and the border joins without a jump
+      const capped = A.cap !== 'butt', nv = v.length;
+      const gPrev = v.map((p, i) => Math.max(0, nv === 1 ? c.L - (p.l1 - p.l0) : p.l0 - v[(i + nv - 1) % nv].l1 + (i === 0 ? c.L : 0)));
+      const gNext = v.map((p, i) => Math.max(0, nv === 1 ? c.L - (p.l1 - p.l0) : v[(i + 1) % nv].l0 - p.l1 + (i + 1 === nv ? c.L : 0)));
+      const rT = Math.max(Math.abs(c.Dc - Dn), Math.abs(Df - c.Dc));
+      v.forEach((iv, pi) => {
+        let hS = h, hE = h;
+        if (capped) { if (!iv.d0) hS = Math.min(h, gPrev[pi] / 2); if (!iv.d1) hE = Math.min(h, gNext[pi] / 2); }
+        if (capped) { if (iv.d0) iv.l0 -= h; if (iv.d1) iv.l1 += h; }
+        const len = iv.l1 - iv.l0;
+        let s0 = iv.l0, s1 = iv.l1, aS = h, aE = h, cF = h, isShort = false;
+        if (capped) {
+          if (hS >= h && hE >= h) { if (len >= 2 * h) { s0 = iv.l0 + h; s1 = iv.l1 - h; } else { s0 = s1 = (iv.l0 + iv.l1) / 2; aS = aE = len / 2; cF = Math.max(0, len - h); isShort = true; } }
+          else if (len >= hS + hE) { s0 = iv.l0 + hS; s1 = iv.l1 - hE; aS = hS; aE = hE; }
+          else { s0 = s1 = iv.l0 + len * hS / Math.max(1e-12, hS + hE); aS = s0 - iv.l0; aE = iv.l1 - s1; }
+        }
+        const [x0, y0] = tablePoint(c, s0), [x1, y1] = tablePoint(c, s1);
+        Object.assign(iv, { P: [x0, y0, x1, y1], r: rT, s0, s1, aS, aE, cF, zero: s1 - s0 <= 1e-3, short: isShort });
+      });
+      c.vis = v;
+    }
+  }
+  // A-8 colour frames for the gradient along the line (D-59): where each contour's colours start (cb) on a line of length
+  // cu, and how many times the gradient repeats on that line (cl).
+  //   parts:   every contour (part) is its own line;  path: all contours one line, in the trimming order ('順番');
+  //   outline: the border's own outline (the far edges of the merged border), each loop its own line;
+  //   visible: the visible range of the trimming (unchanged, uses the trim window).
+  // With 'fit', a line's repeats follow its length: the longest line repeats 'loops' times, the others in proportion
+  // (whole numbers from 1 up, so every line still closes seamlessly).
+  const outlineMode = isGrad && A.gshape === 'along' && A.alongBase === 'outline' && !trimming;
+  const fitLoops = (L, Lmax) => !A.alongFit || A.loops < 1 ? A.loops : Math.max(1, Math.round(A.loops * L / Math.max(1e-6, Lmax)));
+  if (loopsAll.length) {
+    const Lmax = Math.max(...loopsAll.map((c) => c.L));
+    for (const c of loopsAll) { c.cb = c.base; c.cu = c.unitL; c.cl = A.loops; }
+    if (A.alongBase === 'parts' || A.alongBase === 'outline') for (const c of loopsAll) { c.cb = 0; c.cu = c.L; c.cl = fitLoops(c.L, Lmax); }
+    else if (A.alongBase === 'path') {
+      const key = { topleft: (c) => c.cx + c.cy, size: (c) => -c.areaL, x: (c) => c.cx, y: (c) => c.cy }[A.trimOrder];
+      const ord = [...loopsAll].sort((a, b) => key(a) - key(b)); let b0 = 0; for (const c of ord) { c.cb = b0; b0 += c.L; } for (const c of ord) c.cu = b0; }
+  }
+  if (outlineMode) {
+    const FT = [];
+    for (const isl of islands) { isl.FT = [];
+      for (const f0 of isl.F) { let pts = f0, pL = mapPts(f0, w2l); if (pts.length < 6) continue;
+        if ((A.trimDir === 'cw') !== (area(pL) > 0)) { pts = revPts(pts); pL = revPts(pL); }
+        const st = startOnRing(pL, A.trimStartAngle); pts = rotateLoop(pts, st.i, st.u);
+        const T = buildPathTable(pts, 0, true); if (T.L <= 1e-6) continue; T.cb = 0; T.cu = T.L; T.seamOK = true; isl.FT.push(T); FT.push(T); } }
+    const Lmax = FT.length ? Math.max(...FT.map((T) => T.L)) : 1; for (const T of FT) T.cl = fitLoops(T.L, Lmax);
+  }
+  tick('パス');
+
+  // ===== pixel stage (A-5 .. A-9) =====
+  // Reference implementation (2026-10-11): no tile pruning and no "nearest contour wins" shortcut. With paths (trimming,
+  // dashes, gradient along the line) every contour has its own border, computed in full for each of its pixels, trimmed on
+  // its own, and the result is their union - as in AE Trim Paths / lottie / Skia, where the path is cut first and each
+  // piece is then stroked, so one contour's trim never erases another contour's border.
+  // A-6: blur width as % of the size. Above 100% the fade starts further in (softer, fainter near the source); at 200%
+  // the shape itself (at the near edge) is blurred so the glow just reaches the size - the softest possible without
+  // shrinking the shape (= Photoshop outer glow, spread 0%). The fade always ends at the far edge.
+  const B = clamp(A.blur, 0, 200) / 100 * size, useBlur = B / aaW > 1.5;
+  const SP = new Float32Array(npx * 3), SA = new Float32Array(npx);
+  const NC = A.htOn ? new Float32Array(npx).fill(farOuter ? 1 : 0) : null; // near-edge coverage, for clipping halftone dots
+  const debug = A.debugFields ? { t: new Float32Array(npx).fill(NaN), d: new Float32Array(npx).fill(NaN), s: new Float32Array(npx).fill(NaN), loop: new Int32Array(npx).fill(-1) } : null;
+  const lut = isGrad ? buildLUT(A.stops, A.interp, 2048) : null; const solid = hex2rgb(A.color);
+  const ang = A.linAngle * Math.PI / 180, ldx = Math.cos(ang), ldy = Math.sin(ang);
+  const center = track && A.patternFollow ? [LW / 2, LH / 2] : [M[0] * LW / 2 + M[2] * LH / 2 + M[4], M[1] * LW / 2 + M[3] * LH / 2 + M[5]];
+  const lcx = center[0] + A.linCx, lcy = center[1] + A.linCy;
+  const gAlong = isGrad && A.gshape === 'along';
+  // radial (A-8): distance from the center, fitted so the border's nearest point is the start and its farthest point the end
+  const rcx = center[0] + A.radCx, rcy = center[1] + A.radCy; let rad0 = 0, radSpan = 1;
+  if (isGrad && A.gshape === 'radial') { const rr = radialRange(islands, mMul(Fg, Wi), rcx, rcy); rad0 = rr[0]; radSpan = Math.max(1e-6, rr[1] - rr[0]); }
+  const smoothR = clamp(0.3 * size / aaW, 1, 64);   // A-7: smoothing of the path coordinate (buffer px)
+  const tauX = Math.max(aaW, 0.15 * size);          // A-8: softness of the colour blend where contours' borders overlap
+  const lutAt = (t) => Math.round(clamp(A.gReverse ? 1 - t : t, 0, 1) * 2047) * 4;
+  // one visible piece (A-9, D-65, D-66) seen from one foot: only the position along the path is cut; across the border
+  // its shape is the band's own (the same as with nothing trimmed). s, g: the foot's path position and its rate of change
+  // per work unit, t: the pixel's signed distance from the foot, sc: the position the colour uses inside the piece.
+  // Returns the signed distance (dd) past the piece's ends, the same with the ends pulled in by B/2 (d2v, for the blur)
+  // and the colour position (s).
+  const evalPiece = (iv, s, g, t, sc, T) => {
+    const L = T.L; let sk = s, bo = Infinity; // the turn of the contour nearest to the piece's range
+    for (let k = -1; k <= 1; k++) { const x = s + k * L, o = x < iv.l0 ? iv.l0 - x : x > iv.l1 ? x - iv.l1 : 0; if (o < bo) { bo = o; sk = x; } }
+    const gi = Math.max(g, 1e-12), len = iv.l1 - iv.l0, dout = Math.max(iv.l0 - sk, sk - iv.l1);
+    // past a piece by this much nothing of it shows (its edge, and its blur edge, would be at least half a pixel away):
+    // butt / square ends at dout / g; a round cap, flattened across, at no less than dout x (the band's narrower half) / depth
+    { const lim = 0.5 * aaW;
+      if (dout / gi >= lim && (A.cap !== 'round' || dout * Math.min(Math.abs(T.Dc - Dn), Math.abs(Df - T.Dc)) / Math.max(1e-9, Math.max(iv.aS, iv.aE)) >= lim)) return null; }
+    // the shell of a short piece (D-55): x along the piece -> colour position
+    const shortS = (x) => { const xb = A.capSquash === 'start' ? iv.cF : len - iv.cF, fd = Math.min(1, iv.cF / aaW), inShell = A.capSquash === 'start' ? x < xb : x > xb;
+      return iv.l0 + (x < xb ? (inShell ? len / 2 + (x / Math.max(1e-9, xb) - 1) * len / 2 * fd : x / Math.max(1e-9, xb) * len / 2)
+        : (inShell ? len / 2 + (x - xb) / Math.max(1e-9, len - xb) * len / 2 * fd : len / 2 + (x - xb) / Math.max(1e-9, len - xb) * len / 2)); };
+    if (A.cap !== 'round') { // butt / square: the cut follows the positions (a square cap is part of the piece's range)
+      const dd = dout / gi;
+      return { dd, d2v: dd + B / 2, s: iv.short ? shortS(clamp(sk - iv.l0, 0, len)) : dout <= 0 ? sc : clamp(sk, iv.l0, iv.l1) }; }
+    // round: inside the middle line the band decides
+    if (!iv.zero && sk >= iv.s0 && sk <= iv.s1) return { dd: -Infinity, d2v: -Infinity, s: iv.short ? shortS(clamp(sk - iv.l0, 0, len)) : sc };
+    // past it the cap, a half ellipse in the band's own frame: along the path (past the end, measured on the centreline)
+    // and across it (from the centreline, scaled to this side's half of the band), so it follows the band round corners and
+    // reaches its edges; its signed distance is the ellipse function over its rate of change
+    const at = sk < (iv.s0 + iv.s1) / 2 ? -1 : 1, cD = T.Dc;
+    const r = Math.max(1e-6, (t - cD) * (Df - cD) >= 0 ? Math.abs(Df - cD) : Math.abs(cD - Dn));
+    const along = at < 0 ? iv.s0 - sk : sk - iv.s1, perp = Math.abs(t - cD), ab = at < 0 ? iv.aS : iv.aE, a2 = ab - B / 2;
+    const capDist = (depth) => { const dpt = Math.max(1e-9, depth), u = along / dpt, v = perp / r, rho = hyp(u, v);
+      const gr = hyp(u * gi / dpt, v / r) / Math.max(1e-9, rho); return (rho - 1) / Math.max(1e-12, gr); };
+    const dd = capDist(ab), d2v = a2 > 1e-6 ? capDist(a2) : (along - a2) / gi;
+    const sp = iv.short ? shortS(clamp(len / 2 + (at < 0 ? -along : along), 0, len)) : clamp(at < 0 ? iv.l0 + ab - along : iv.l1 - ab + along, iv.l0, iv.l1);
+    return { dd, d2v, s: sp };
+  };
+  // A-8 colour along a contour at path position s (any real number; taken modulo the contour's length): [r, g, b, a, t]
+  const colAlong = (T, s) => {
+    // a position at the contour's very end stays there (wrapping it to 0 would move it to the contour's start)
+    const sL = s >= 0 && s <= T.L ? s : ((s % T.L) + T.L) % T.L;
+    let vv = 0, d1 = NaN, vA = 0, vB = 0, vLo = 0, vHi = 1;
+    if (A.alongBase === 'visible' && A.trimOn) {
+      const toV = (x) => { let rel = (((x + T.base) / T.unitL - T.win0) % 1 + 1) % 1; if (rel > (1 + T.winLen) / 2) rel -= 1; return rel / T.winLen; };
+      vv = clamp(toV(sL), 0, 1);
+      // in order (sequential), the contour's own start point is a jump in the visible range too: blur it like the path's
+      if (T.unitL > T.L + 1e-6) { d1 = (sL < T.L / 2 ? sL : sL - T.L) / T.unitL / T.winLen; vA = toV(0); vB = vA + T.L / T.unitL / T.winLen; }
+    }
+    else { vv = (sL + T.cb) / T.cu; d1 = (sL < T.L / 2 ? sL : sL - T.L) / T.cu; vA = T.cb / T.cu; vB = (T.cb + T.L) / T.cu; vLo = vA; vHi = vB; }
+    const lo = A.alongBase === 'visible' && A.trimOn ? A.loops : T.cl, off = A.loopOff / 100;
+    vv = vv * lo + off; d1 *= lo; vA = vA * lo + off; vB = vB * lo + off; vLo = vLo * lo + off; vHi = vHi * lo + off;
+    // blur the joins where the gradient goes from its end back to its start (the start point, and every repeat)
+    const wv = clamp(A.loopSeam, 0, 100) / 200;
+    let t0 = vv - Math.floor(vv), t1 = t0, u = 0, seam = false;
+    if (wv > 0) {
+      const vs = Math.round(vv), dv = vv - vs; let bst = Infinity;
+      if (vs > vLo + 1e-9 && vs < vHi - 1e-9 && Math.abs(dv) < wv) { bst = Math.abs(dv); seam = true; t0 = 1 + Math.min(dv, 0); t1 = Math.max(dv, 0); u = (dv + wv) / (2 * wv); }
+      if (T.seamOK && Math.abs(d1) < wv && Math.abs(d1) < bst) { seam = true; const xb = vB + Math.min(d1, 0), xa = vA + Math.max(d1, 0); t0 = xb - Math.ceil(xb) + 1; t1 = xa - Math.floor(xa); u = (d1 + wv) / (2 * wv); }
+      u = u * u * (3 - 2 * u);
+    }
+    if (!seam && t0 === 0 && vv > vLo) t0 = t1 = 1; // the very end of the range shows the end colour
+    const k0 = lutAt(t0), k1 = lutAt(t1); let cr, cg, cb, ca;
+    if (u <= 0 || k0 === k1) { cr = lut[k0]; cg = lut[k0 + 1]; cb = lut[k0 + 2]; ca = lut[k0 + 3]; }
+    else if (u >= 1) { cr = lut[k1]; cg = lut[k1 + 1]; cb = lut[k1 + 2]; ca = lut[k1 + 3]; }
+    else { const mc = mixColor([lut[k0], lut[k0 + 1], lut[k0 + 2]], [lut[k1], lut[k1 + 1], lut[k1 + 2]], u, A.interp === 'step' ? 'oklab' : A.interp);
+      cr = mc[0]; cg = mc[1]; cb = mc[2]; ca = lut[k0 + 3] + (lut[k1 + 3] - lut[k0 + 3]) * u; }
+    return [cr, cg, cb, ca, vv - Math.floor(vv)];
+  };
+  let pathPx = 0;
+  for (const isl of islands) {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const l of isl.outer) for (let i = 0; i < l.length; i += 2) { const X = Wi[0] * l[i] + Wi[2] * l[i + 1] + Wi[4], Y = Wi[1] * l[i] + Wi[3] * l[i + 1] + Wi[5]; if (X < x0) x0 = X; if (X > x1) x1 = X; if (Y < y0) y0 = Y; if (Y > y1) y1 = Y; }
+    const bx0 = clamp(Math.floor(x0) - 3, 0, bw), by0 = clamp(Math.floor(y0) - 3, 0, bh), bx1 = clamp(Math.ceil(x1) + 3, 0, bw), by1 = clamp(Math.ceil(y1) + 3, 0, bh);
+    const mw = bx1 - bx0, mh = by1 - by0; if (mw <= 0 || mh <= 0) continue;
+    const nPix = mw * mh;
+    // near edge (A-5): the source side is excluded; the edge sits 0.5px under the source so no seam shows against its edge
+    const nearM = rasterize(offsetLoops(isl.S, Dn + (farOuter ? -0.5 : 0.5) * aaW, join, ml), Wi, bx0, by0, mw, mh, true);
+    let farBlur = null; // A-6: offset the reference contour directly by (Df -+ B/2), blur, cut at the far edge
+    if (useBlur) { farBlur = rasterize(offsetLoops(isl.C, Df + (farOuter ? -1 : 1) * B / 2, join, ml), Wi, bx0, by0, mw, mh, true); boxBlur3(farBlur, mw, mh, B / 6 / aaW); }
+    const pathMode = (trimming || (gAlong && !outlineMode)) && !!isl.tables && isl.tables.length > 0;
+    const base = new Float32Array(nPix), V = new Float32Array(nPix);
+    for (let m = 0; m < nPix; m++) {
+      const ne = farOuter ? 1 - nearM[m] : nearM[m]; let b = ne;
+      if (farBlur && !pathMode) b *= farOuter ? farBlur[m] : 1 - farBlur[m]; // with paths the blur is applied after trimming (below)
+      base[m] = b;
+      if (NC) { const idx = (by0 + ((m / mw) | 0)) * bw + bx0 + (m % mw); NC[idx] = farOuter ? Math.min(NC[idx], ne) : Math.max(NC[idx], ne); }
+    }
+    // A-6 with paths: the blur is applied to the trimmed / dashed stroke, not before it. Each visible piece is shrunk by
+    // B/2 at its far edge and at its ends (V2), blurred, then cut by the unblurred extent (V): ends fade like the edge.
+    const blurPath = useBlur && pathMode, V2 = blurPath ? new Float32Array(nPix) : null, bShr = (farOuter ? -1 : 1) * B / 2;
+    let acc = null, dom = null;
+    if (!pathMode) { // the island's far edge decides the extent
+      const farM = rasterize(isl.F, Wi, bx0, by0, mw, mh, true);
+      for (let m = 0; m < nPix; m++) V[m] = farOuter ? farM[m] : 1 - farM[m];
+    } else {
+      if (gAlong) acc = { r: new Float32Array(nPix), g: new Float32Array(nPix), b: new Float32Array(nPix), a: new Float32Array(nPix), w: new Float32Array(nPix) };
+      if (debug) dom = { w: new Float32Array(nPix).fill(-1), k: new Int32Array(nPix).fill(-1), s: new Float32Array(nPix).fill(NaN), t: new Float32Array(nPix).fill(NaN) };
+      // with 'stack' the contours are drawn in the order of the parts (in order: the trimming order)
+      const stack = A.lineOrder === 'stack', tabs = stack ? [...isl.tables].sort((p1, p2) => p1.base - p2.base) : isl.tables;
+      for (const T of tabs) {
+        // this contour's own border: between its near boundary (from the true outline) and its far boundary (from the
+        // reference outline), on its border side. The near boundary is moved 1px into the source so that the island's
+        // near edge above does the anti-aliasing there; the far boundary keeps its own anti-aliasing.
+        const a = T.sigma * Dn, b = T.sigma * Df, nearIsMax = a > b;
+        const Pnear = offsetLoops([isl.S[T.srcIdx]], a + (nearIsMax ? aaW : -aaW), join, ml), Pfar = offsetLoops([T.raw], b, join, ml);
+        const Pmax = nearIsMax ? Pnear : Pfar, Pmin = nearIsMax ? Pfar : Pnear;
+        if (!Pmax.length) continue;
+        let kx0 = Infinity, ky0 = Infinity, kx1 = -Infinity, ky1 = -Infinity;
+        for (const l of Pmax) for (let i = 0; i < l.length; i += 2) { const X = Wi[0] * l[i] + Wi[2] * l[i + 1] + Wi[4], Y = Wi[1] * l[i] + Wi[3] * l[i + 1] + Wi[5]; if (X < kx0) kx0 = X; if (X > kx1) kx1 = X; if (Y < ky0) ky0 = Y; if (Y > ky1) ky1 = Y; }
+        kx0 = clamp(Math.floor(kx0) - 2, bx0, bx1); ky0 = clamp(Math.floor(ky0) - 2, by0, by1); kx1 = clamp(Math.ceil(kx1) + 2, bx0, bx1); ky1 = clamp(Math.ceil(ky1) + 2, by0, by1);
+        const kw = kx1 - kx0, kh = ky1 - ky0; if (kw <= 0 || kh <= 0) continue;
+        const mMax = rasterize(Pmax, Wi, kx0, ky0, kw, kh, true), mMin = Pmin.length ? rasterize(Pmin, Wi, kx0, ky0, kw, kh, true) : null;
+        const kn = kw * kh, memb = new Float32Array(kn), lab = new Int32Array(kn).fill(-1), sRaw = new Float64Array(kn), dK = new Float32Array(kn);
+        let memb2 = null;
+        if (blurPath) { const Pfar2 = offsetLoops([T.raw], T.sigma * (Df + bShr), join, ml), Pmax2 = nearIsMax ? Pnear : Pfar2, Pmin2 = nearIsMax ? Pfar2 : Pnear;
+          const a2 = Pmax2.length ? rasterize(Pmax2, Wi, kx0, ky0, kw, kh, true) : new Float32Array(kn), b2 = Pmin2.length ? rasterize(Pmin2, Wi, kx0, ky0, kw, kh, true) : null;
+          memb2 = new Float32Array(kn); for (let q = 0; q < kn; q++) memb2[q] = a2[q] * (b2 ? 1 - b2[q] : 1); }
+        const n = T.n, Pt = T.pts, U = T.u, Ln = T.len;
+        for (let yy = 0; yy < kh; yy++) for (let xx = 0; xx < kw; xx++) {
+          const q = yy * kw + xx, mv = mMax[q] * (mMin ? 1 - mMin[q] : 1); if (mv <= 0.0005) continue;
+          const gm = (ky0 + yy - by0) * mw + (kx0 + xx - bx0); if (base[gm] <= 0.0005) continue;
+          memb[q] = mv; lab[q] = 0; pathPx++;
+          const pxb = kx0 + xx + 0.5, pyb = ky0 + yy + 0.5, qx = W[0] * pxb + W[2] * pyb + W[4], qy = W[1] * pxb + W[3] * pyb + W[5];
+          let bestV = Infinity, bi = 0, bal = 0; // nearest point on this contour: every segment is examined
+          for (let i = 0; i < n; i++) { const rx = qx - Pt[2 * i], ry = qy - Pt[2 * i + 1]; let al = rx * U[2 * i] + ry * U[2 * i + 1]; if (al < 0) al = 0; else if (al > Ln[i]) al = Ln[i];
+            const ex = rx - U[2 * i] * al, ey = ry - U[2 * i + 1] * al, vv = ex * ex + ey * ey; if (vv < bestV) { bestV = vv; bi = i; bal = al; } }
+          dK[q] = Math.sqrt(bestV); sRaw[q] = posOnTable(T, bi, bal, qx, qy);
+        }
+        // A-7: the gradient uses a fully seamless position; trimming and dashes smooth only small jumps (no sweeps)
+        const sG = gAlong ? smoothPath(lab, sRaw, kw, kh, [T], smoothR, Infinity).sS : null;
+        // D-66: the contour points whose part of the border covers each pixel ("feet": the perpendicular foot on a segment, or
+        // a corner the pixel lies round), each with its path position, the position's rate of change per work unit, the
+        // pixel's signed distance from it and how much of the pixel its band covers. Where parts of the contour lie closer
+        // together than the border is wide (narrow gaps, small holes) a pixel has several; trimming and dashes draw it if any
+        // of them is visible, as overlapping strokes do. With nothing cut this is the band itself.
+        const feetOf = (qx, qy) => {
+          const lo = Math.min(Dn, Df), hi = Math.max(Dn, Df), reach = Math.max(Math.abs(lo), Math.abs(hi)) + 2 * aaW, F = [], E = [], FADE = 2; let inear = -1, dnear = Infinity;
+          const push = (fs, fg, ft, d) => { if (F.length < 8) { if (d < dnear) { dnear = d; inear = F.length; } F.push({ s: fs, g: fg, t: ft, bw: 0 }); } };
+          for (let i = 0; i < n; i++) {
+            const rx = qx - Pt[2 * i], ry = qy - Pt[2 * i + 1];
+            // segment i within reach
+            { let al = rx * U[2 * i] + ry * U[2 * i + 1]; al = al < 0 ? 0 : al > Ln[i] ? Ln[i] : al; if (hyp(rx - U[2 * i] * al, ry - U[2 * i + 1] * al) > reach) continue; }
+            { // the corner at the start of segment i, when the pixel lies round it
+              const pv = (i - 1 + n) % n, e0 = (qx - Pt[2 * pv]) * U[2 * pv] + (qy - Pt[2 * pv + 1]) * U[2 * pv + 1] - Ln[pv], e1 = rx * U[2 * i] + ry * U[2 * i + 1]; // the same expressions as the segments' own tests
+              if (e0 >= 0 && e1 < 0) { const d = hyp(rx, ry), side = rx * (T.nr[2 * pv] + T.nr[2 * i]) + ry * (T.nr[2 * pv + 1] + T.nr[2 * i + 1]) >= 0 ? 1 : -1, t = side * d;
+                if (d <= reach && t >= lo - 2 * aaW && t <= hi + 2 * aaW) push(posOnTable(T, i, 0, qx, qy), T.arc[i] > 0 ? T.aD / Math.max(1e-9, d) : 0, t, d); } }
+            const al = rx * U[2 * i] + ry * U[2 * i + 1];
+            if (al >= 0 && al < Ln[i]) { const t = rx * T.nr[2 * i] + ry * T.nr[2 * i + 1], d = Math.abs(t); // with the corner test above: every point is in exactly one
+              // short of where the centreline's straight part starts or ends (round an inner corner) the corner's position
+              if (d <= reach && t >= lo - 2 * aaW && t <= hi + 2 * aaW) { const x = al - T.sh[i]; push(T.Sseg[i] + clamp(x, 0, T.c[i]), x > 0 && x < T.c[i] ? 1 : 0, t, d); } }
+            else { // D-67: within FADE work pixels past either end of the strip, the foot as if the strip went on, fading out over
+              // that width (where nothing else of the contour carries on, the strip's end no longer cuts the border off sharply)
+              const atEnd = al >= 0, ov = atEnd ? al - Ln[i] : -al;
+              if (ov < FADE * aaW && E.length < 4) { const t = rx * T.nr[2 * i] + ry * T.nr[2 * i + 1], d = Math.abs(t);
+                if (d <= reach && t >= lo - 2 * aaW && t <= hi + 2 * aaW && !carriedOn(i, atEnd)) {
+                  // the position goes on as it was at that end: along the straight part, or held at the corner (an inner corner's shade)
+                  const straight = T.c[i] > 0 && T.sh[atEnd ? (i + 1) % n : i] === 0;
+                  E.push({ s: straight ? T.Sseg[i] + (al - T.sh[i]) : atEnd ? T.Sseg[i] + T.c[i] : T.Sseg[i], g: straight ? 1 : 0, t, bw: 1 - ov / (FADE * aaW) }); } } }
+          }
+          F.forEach((f, k) => { f.bw = k === inear ? 1 : clamp(0.5 + Math.min(f.t - lo, hi - f.t) / aaW, 0, 1); });
+          F.reg = F.length; // (the continued feet after the others: never the nearest, their weight the fade times the band's)
+          for (const e of E) if (F.length < 8) { e.bw *= clamp(0.5 + Math.min(e.t - lo, hi - e.t) / aaW, 0, 1); F.push(e); }
+          return F;
+          // D-67: does the contour carry the border on past this end of segment i for the pixel: the corner's fan (before
+          // the next segment's start) or the next segment's strip (short of its end), within their reach; past the start,
+          // the same with the previous segment
+          function carriedOn(i, atEnd) {
+            const j = atEnd ? (i + 1) % n : (i - 1 + n) % n, a = (qx - Pt[2 * j]) * U[2 * j] + (qy - Pt[2 * j + 1]) * U[2 * j + 1], before = a < 0, shortOfEnd = a < Ln[j];
+            const fan = atEnd ? before : !shortOfEnd, strip = !before && shortOfEnd;
+            if (fan) { const v = atEnd ? j : i, pa = (v - 1 + n) % n, rx = qx - Pt[2 * v], ry = qy - Pt[2 * v + 1], d = hyp(rx, ry);
+              const t = (rx * (T.nr[2 * pa] + T.nr[2 * v]) + ry * (T.nr[2 * pa + 1] + T.nr[2 * v + 1]) >= 0 ? 1 : -1) * d;
+              return d <= reach && t >= lo - 2 * aaW && t <= hi + 2 * aaW; }
+            if (strip) { const t = (qx - Pt[2 * j]) * T.nr[2 * j] + (qy - Pt[2 * j + 1]) * T.nr[2 * j + 1]; return Math.abs(t) <= reach && t >= lo - 2 * aaW && t <= hi + 2 * aaW; }
+            return false; } };
+        const tcOf = (dd) => A.aa ? clamp(0.5 - dd / aaW, 0, 1) : (dd < 0 ? 1 : 0);
+        // blend (A-8): where several contours' borders cover a pixel, their colours mix, the nearer contour weighing more
+        const put = (gm, q, vis, col, sq) => {
+          if (vis <= 0.0005) return; if (vis > V[gm]) V[gm] = vis;
+          const w = vis * Math.exp(-dK[q] / tauX);
+          if (col) { const [cr, cg, cb, ca] = col; acc.r[gm] += cr * ca * w; acc.g[gm] += cg * ca * w; acc.b[gm] += cb * ca * w; acc.a[gm] += ca * w; acc.w[gm] += w; }
+          if (dom && w > dom.w[gm]) { dom.w[gm] = w; dom.k[gm] = loopsAll.indexOf(T); dom.s[gm] = sq + T.base; dom.t[gm] = col ? col[4] : NaN; } };
+        // stack (D-57): drawn over what is already there, in the order of the parts
+        const layer = (gm, v, col) => {
+          V[gm] = v + V[gm] * (1 - v);
+          if (col) { const [cr, cg, cb, ca] = col; acc.r[gm] = cr * ca * v + acc.r[gm] * (1 - v); acc.g[gm] = cg * ca * v + acc.g[gm] * (1 - v); acc.b[gm] = cb * ca * v + acc.b[gm] * (1 - v);
+            acc.a[gm] = ca * v + acc.a[gm] * (1 - v); acc.w[gm] = v + acc.w[gm] * (1 - v); } };
+        for (let yy = 0; yy < kh; yy++) for (let xx = 0; xx < kw; xx++) {
+          const q = yy * kw + xx, mv = memb[q]; if (mv <= 0) continue;
+          const gm = (ky0 + yy - by0) * mw + (kx0 + xx - bx0), pxb = kx0 + xx + 0.5, pyb = ky0 + yy + 0.5;
+          const qx = W[0] * pxb + W[2] * pyb + W[4], qy = W[1] * pxb + W[3] * pyb + W[5];
+          if (trimming && T.vis) { // A-9 (D-66): each foot's view of the visible pieces; the best foot counts
+            let F = feetOf(qx, qy); if (!F.reg) F = [{ s: sRaw[q], g: 1, t: T.Dc, bw: 1 }, ...F];
+            const sc = sG ? sG[q] : sRaw[q];
+            if (stack) { // D-57: each piece drawn over the earlier ones, in order, covering the pixel as much as its best foot does
+              for (const iv of T.vis) { let v = 0, v2 = 0, sv = 0;
+                for (const f of F) { const e = evalPiece(iv, f.s, f.g, f.t, sc, T); if (!e) continue;
+                  const c1 = f.bw * tcOf(e.dd); if (c1 > v) { v = c1; sv = e.s; }
+                  if (blurPath) v2 = Math.max(v2, f.bw * clamp(0.5 - e.d2v / aaW, 0, 1)); }
+                if (blurPath) { const w2 = memb2[q] * v2; if (w2 > V2[gm]) V2[gm] = w2; }
+                if (mv * v > 0.0005) layer(gm, mv * v, acc ? colAlong(T, sv) : null); }
+              continue; }
+            let cov = 0, cov2 = 0, bestS = NaN, any = false;
+            for (const f of F) { let best = Infinity, best2 = Infinity, bs = 0;
+              for (const iv of T.vis) { const e = evalPiece(iv, f.s, f.g, f.t, sc, T); if (!e) continue; if (e.dd < best) { best = e.dd; bs = e.s; } if (e.d2v < best2) best2 = e.d2v; }
+              if (best === Infinity) continue;
+              const c1 = f.bw * tcOf(best); if (!any || c1 > cov) { cov = c1; bestS = bs; any = true; }
+              cov2 = Math.max(cov2, f.bw * clamp(0.5 - best2 / aaW, 0, 1)); }
+            if (V2) { const v2 = memb2[q] * (blurPath ? cov2 : 1); if (v2 > V2[gm]) V2[gm] = v2; }
+            put(gm, q, mv * cov, acc && any ? colAlong(T, bestS) : null, sG ? sG[q] : NaN);
+          } else {
+            if (V2) { const v2 = memb2[q]; if (v2 > V2[gm]) V2[gm] = v2; }
+            const col = acc ? colAlong(T, sG[q]) : null;
+            if (stack) layer(gm, mv, col); else put(gm, q, mv, col, sG ? sG[q] : NaN);
+          }
+        }
+      }
+    }
+    if (V2) { boxBlur3(V2, mw, mh, B / 6 / aaW); for (let m = 0; m < nPix; m++) V[m] = Math.min(V[m], V2[m]); }
+    // A-8 along the border's own outline (D-59): nearest point on the far-edge loops, smoothed like A-7
+    let OC = null;
+    if (outlineMode && isl.FT && isl.FT.length) {
+      const lab = new Int32Array(nPix).fill(-1), sR = new Float64Array(nPix);
+      for (let m = 0; m < nPix; m++) { if (base[m] * V[m] <= 0.0005) continue;
+        const pxb = bx0 + (m % mw) + 0.5, pyb = by0 + ((m / mw) | 0) + 0.5, qx = W[0] * pxb + W[2] * pyb + W[4], qy = W[1] * pxb + W[3] * pyb + W[5];
+        let bestV = Infinity, bk = -1, bi = 0, bal = 0;
+        for (let k = 0; k < isl.FT.length; k++) { const T = isl.FT[k], n = T.n, Pt = T.pts, U = T.u, Ln = T.len;
+          for (let i = 0; i < n; i++) { const rx = qx - Pt[2 * i], ry = qy - Pt[2 * i + 1]; let al = rx * U[2 * i] + ry * U[2 * i + 1]; if (al < 0) al = 0; else if (al > Ln[i]) al = Ln[i];
+            const ex = rx - U[2 * i] * al, ey = ry - U[2 * i + 1] * al, vv = ex * ex + ey * ey; if (vv < bestV) { bestV = vv; bk = k; bi = i; bal = al; } } }
+        lab[m] = bk; sR[m] = posOnTable(isl.FT[bk], bi, bal, qx, qy); }
+      const sS = smoothPath(lab, sR, mw, mh, isl.FT, smoothR, Infinity).sS;
+      OC = new Float32Array(nPix * 4);
+      for (let m = 0; m < nPix; m++) { if (lab[m] < 0) continue; const col = colAlong(isl.FT[lab[m]], sS[m]); OC.set(col.slice(0, 4), 4 * m); }
+    }
+    // A-8 across the border (D-58): start colour at the near edge, end colour at the size's distance from it, from the
+    // exact signed distance to the source outline (+ outside): t = (sd - Dn) / (Df - Dn), as Photoshop's shape-burst
+    // stroke. The bands follow the edge everywhere (also when the near edge itself vanishes in thin strokes); where the
+    // border is wider than the size (mitred corners) or beyond the far edge (blur) it stays at the end colour.
+    let acS = null, acSM = null;
+    if (isGrad && A.gshape === 'across') {
+      const o = []; for (const l of isl.S) { const k = l.length / 2; for (let i = 0; i < k; i++) { const j = (i + 1) % k; o.push(l[2 * i], l[2 * i + 1], l[2 * j], l[2 * j + 1]); } }
+      acS = new Float64Array(o); acSM = rasterize(isl.S, Wi, bx0, by0, mw, mh, true); }
+    const acrossT = (m, pxb, pyb) => {
+      const qx = W[0] * pxb + W[2] * pyb + W[4], qy = W[1] * pxb + W[3] * pyb + W[5]; let b2 = Infinity;
+      for (let i = 0; i < acS.length; i += 4) { const ax = acS[i], ay = acS[i + 1], ex = acS[i + 2] - ax, ey = acS[i + 3] - ay, l2 = ex * ex + ey * ey;
+        let t = l2 > 0 ? ((qx - ax) * ex + (qy - ay) * ey) / l2 : 0; t = t < 0 ? 0 : t > 1 ? 1 : t; const dx = ax + ex * t - qx, dy = ay + ey * t - qy, d2 = dx * dx + dy * dy; if (d2 < b2) b2 = d2; }
+      const sd = Math.sqrt(b2) * (acSM[m] > 0.5 ? -1 : 1);
+      return (sd - Dn) / (Df - Dn); };
+    // composite this island over what is already there (islands are drawn largest first)
+    for (let yy = 0; yy < mh; yy++) for (let xx = 0; xx < mw; xx++) {
+      const m = yy * mw + xx, cov = base[m] * V[m]; if (cov <= 0.0005) continue;
+      const x = bx0 + xx, y = by0 + yy, pxb = x + 0.5, pyb = y + 0.5, idx = y * bw + x;
+      let cr, cg, cb, ca = 1, tg = NaN;
+      if (acc) { const w = acc.w[m]; if (w <= 0) continue; ca = acc.a[m] / w; if (ca <= 1e-6) continue; cr = acc.r[m] / w / ca; cg = acc.g[m] / w / ca; cb = acc.b[m] / w / ca; }
+      else if (OC) { cr = OC[4 * m]; cg = OC[4 * m + 1]; cb = OC[4 * m + 2]; ca = OC[4 * m + 3]; }
+      else if (isGrad) {
+        if (A.gshape === 'radial') { const fx = Fg[0] * pxb + Fg[2] * pyb + Fg[4], fy = Fg[1] * pxb + Fg[3] * pyb + Fg[5]; tg = (hyp(fx - rcx, fy - rcy) - rad0) / radSpan; }
+        else if (A.gshape === 'across') { const v = clamp(acrossT(m, pxb, pyb), 0, 1) * A.acrossRepeat; tg = v >= A.acrossRepeat ? 1 : v - Math.floor(v); }
+        else if (A.gshape === 'linear') { const fx = Fg[0] * pxb + Fg[2] * pyb + Fg[4], fy = Fg[1] * pxb + Fg[3] * pyb + Fg[5]; tg = ((fx - lcx) * ldx + (fy - lcy) * ldy) / Math.max(1, A.linWidth) + 0.5; }
+        else tg = 0; // 'along' without a path (should not happen)
+        const k = lutAt(tg); cr = lut[k]; cg = lut[k + 1]; cb = lut[k + 2]; ca = lut[k + 3];
+      } else { cr = solid[0]; cg = solid[1]; cb = solid[2]; }
+      const a = cov * ca, k3 = idx * 3, ia = 1 - a;
+      SP[k3] = cr * a + SP[k3] * ia; SP[k3 + 1] = cg * a + SP[k3 + 1] * ia; SP[k3 + 2] = cb * a + SP[k3 + 2] * ia; SA[idx] = a + SA[idx] * ia;
+      if (debug) { debug.t[idx] = dom ? dom.t[m] : tg; if (dom) { debug.s[idx] = dom.s[m]; debug.loop[idx] = dom.k[m]; } }
+    }
+  }
+  tick('画素');
+
+  if (A.htOn) halftone(SP, SA, NC, bw, bh, Fg, A);
+  tick('網点');
+
+  // composite: straight alpha in, premultiplied math, straight alpha out
+  const out = new ImageData(bw, bh); const od = out.data; const bo = A.borderOp / 100, so = A.srcOp / 100;
+  for (let i = 0; i < npx; i++) {
+    const i4 = i * 4, i3 = i * 3;
+    if (A.alphaView) { const v = Math.round(clamp(SA[i], 0, 1) * 255); od[i4] = od[i4 + 1] = od[i4 + 2] = v; od[i4 + 3] = 255; continue; }
+    const as0 = src[i4 + 3] / 255, as = as0 * so;
+    const sr = src[i4] / 255 * as, sg = src[i4 + 1] / 255 * as, sb = src[i4 + 2] / 255 * as;
+    let ab = SA[i] * bo, br = SP[i3] * bo, bg = SP[i3 + 1] * bo, bb = SP[i3 + 2] * bo;
+    if (A.compMode === 'inside') { ab *= as0; br *= as0; bg *= as0; bb *= as0; }
+    let orr, og, ob, oa;
+    if (A.compMode === 'behind') { const k = 1 - as; orr = sr + br * k; og = sg + bg * k; ob = sb + bb * k; oa = as + ab * k; }
+    else { const k = 1 - ab; orr = br + sr * k; og = bg + sg * k; ob = bb + sb * k; oa = ab + as * k; }
+    if (oa > 1e-6) { od[i4] = clamp(orr / oa, 0, 1) * 255; od[i4 + 1] = clamp(og / oa, 0, 1) * 255; od[i4 + 2] = clamp(ob / oa, 0, 1) * 255; }
+    od[i4 + 3] = clamp(oa, 0, 1) * 255;
+  }
+  bctx.setTransform(1, 0, 0, 1, 0, 0); bctx.putImageData(out, 0, 0);
+  let bitmap;
+  if (A.srcType === 'vector') bitmap = buf.transferToImageBitmap();
+  else { const comp = new OffscreenCanvas(Math.round(CW * r), Math.round(CH * r)); const cc = comp.getContext('2d'); const TT = mMul(mS(r, r), B2C);
+    cc.setTransform(TT[0], TT[1], TT[2], TT[3], TT[4], TT[5]); cc.imageSmoothingQuality = 'high'; cc.drawImage(buf, 0, 0); bitmap = comp.transferToImageBitmap(); }
+  tick('合成');
+
+  let guides = null;
+  if (A.guides) {
+    const G = mMul(B2C, Wi); const mp = (l) => mapPts(l, G);
+    guides = { S: S.map(mp), sLayer: S.map((l) => mapPts(l, w2l)), edges: [], path: [], poly: [], polyLayer: [] };
+    for (const isl of islands) { for (const l of isl.N) guides.edges.push(mp(l)); for (const l of isl.F) guides.edges.push(mp(l));
+      if (polyOn) for (const l of isl.C) { guides.poly.push(mp(l)); guides.polyLayer.push(mapPts(l, w2l)); }
+      if (isl.tables) for (const T of isl.tables) guides.path.push(mp(T.pts)); }
+  }
+  st['合計'] = performance.now() - T0;
+  const vtx = S.reduce((a, l) => a + l.length / 2, 0);
+  const result = { bitmap, guides, stats: { times: st, contours: S.length, vertices: vtx, pathPx, bw, bh, fallbacks: 0 } };
+  // test hook (tools/bench/compare.cjs): the input buffer and the composited output, to compare the C++ engine with
+  if (A.dumpIO) result.io = { bw, bh, src: new Uint8Array(src), out: new Uint8Array(od), params: A };
+  if (debug) result.debug = { bw, bh, t: debug.t, d: debug.d, s: debug.s, loop: debug.loop, B2C, W, S, span: Df - Dn, Dn, Df, loopsL: loopsAll.map((T) => T.L),
+    tables: loopsAll.map((T) => ({ pts: Array.from(T.pts), conv: Array.from(T.conv), L: T.L, base: T.base })) };
+  return result;
+}
+
+self.onmessage = (e) => {
+  const m = e.data;
+  if (m.type === 'layer') { layerCv = new OffscreenCanvas(m.image.width, m.image.height); layerCv.getContext('2d').putImageData(m.image, 0, 0); return; }
+  if (m.type === 'render') {
+    try { const out = render(m.params); const transfer = [out.bitmap]; if (out.debug) transfer.push(out.debug.t.buffer, out.debug.d.buffer, out.debug.s.buffer, out.debug.loop.buffer);
+      self.postMessage({ type: 'result', id: m.id, bitmap: out.bitmap, guides: out.guides, stats: out.stats, debug: out.debug || null, io: out.io || null }, transfer); }
+    catch (err) { self.postMessage({ type: 'error', id: m.id, message: String((err && err.stack) || err) }); }
+  }
+};
+</script>
+
+<script type="module">
+// ---------------------------------------------------------------------------
+// Page side: effect controls, gradient editor, source layer, worker scheduling, display.
+// ---------------------------------------------------------------------------
+const $ = (s) => document.querySelector(s);
+const showMsg = (t) => { const m = $('#msg'); m.textContent = t || ''; m.hidden = !t; };
+const STORE = 'fuchidory-preview-v4';
+
+const DEFAULT_STOPS = () => [
+  { pos: 0, col: '#ffd23f', a: 1, mid: 0.5 },
+  { pos: 0.5, col: '#ff4d6d', a: 1, mid: 0.5 },
+  { pos: 1, col: '#5b3cc4', a: 1, mid: 0.5 },
+];
+const DEFAULTS = {
+  srcType: 'vector', posX: 480, posY: 300, scale: 100, rot: 0,
+  thresh: 50, smooth: 0,
+  position: 'outside', width: 16, distance: 0, blur: 0, overlap: 'merge', join: 'round', miter: 4, aa: true,
+  polyOn: false, polySimplify: 6, polyCorner: 45, polyDetail: 0, polyRough: 0, polyMotion: 'fixed', polySpeed: 1, polyHold: 3, polySeed: 1,
+  fill: 'solid', color: '#ff5a36', interp: 'oklab', gshape: 'radial', radCx: 0, radCy: 0, alongBase: 'parts', alongFit: false, lineOrder: 'blend', loops: 1, loopOff: 0, loopSeam: 20,
+  acrossRepeat: 1, linCx: 0, linCy: 0, linAngle: 0, linWidth: 400, gReverse: false,
+  trimOn: false, trimStart: 0, trimEnd: 100, trimOff: 0, trimMulti: 'each', trimOrder: 'topleft', trimStartAngle: 0, trimDir: 'cw',
+  dashOn: false, dashLen: 20, dashGap: 12, dashOff: 0, dashFit: true, cap: 'butt', capSquash: 'end',
+  htOn: false, htShape: 'circle', htCell: 10, htAngle: 45, htShapeRot: 0,
+  tracking: 'none', scaleWidth: true, patternFollow: true,
+  compMode: 'behind', borderOp: 100, srcOp: 100, autoExpand: true,
+};
+let P = loadState();
+function loadState() {
+  const p = { ...DEFAULTS, stops: DEFAULT_STOPS() };
+  try { const s = JSON.parse(localStorage.getItem(STORE) || 'null'); if (s) for (const k of Object.keys(p)) if (k in s) p[k] = s[k]; } catch (e) {}
+  if (p.gshape === 'conic') p.gshape = 'across'; if (!['radial', 'along', 'across', 'linear'].includes(p.gshape)) p.gshape = 'radial';
+  return p;
+}
+function saveState() { try { localStorage.setItem(STORE, JSON.stringify(P)); } catch (e) {} }
+
+const sl = (k, label, min, max, step, unit = '', extra = {}) => ({ k, type: 'slider', label, min, max, step, unit, ...extra });
+const sel = (k, label, opts, extra = {}) => ({ k, type: 'select', label, opts, ...extra });
+const chk = (k, label, extra = {}) => ({ k, type: 'check', label, ...extra });
+const note = (text, extra = {}) => ({ type: 'note', text, ...extra });
+const isGrad = () => P.fill === 'gradient';
+const CAP_OPTS = [['butt', 'なし（バット）'], ['round', '丸型'], ['square', '突出']];
+const GROUPS = [
+  { id: 'layer', sim: true, title: 'レイヤー（AE上の状況を再現）', tag: 'エフェクト外', open: true,
+    note: 'AEのレイヤー側の設定を真似る項目です。エフェクトのパラメータではありません。',
+    items: [
+      sel('srcType', '素材の種類', [['vector', 'ベクター（シェイプ・テキスト）'], ['raster', 'ラスター（画像・平面）']]),
+      sl('posX', '位置 X', -200, 1160, 1, 'px'), sl('posY', '位置 Y', -200, 800, 1, 'px'),
+      sl('scale', 'スケール', 10, 300, 1, '%'), sl('rot', '回転', -360, 360, 1, '°'),
+    ] },
+  { id: 'detect', title: '輪郭の検出', open: false, items: [
+      sl('thresh', 'アルファしきい値', 1, 99, 1, '%'), sl('smooth', 'スムージング', 0, 30, 0.5, 'px'),
+    ] },
+  { id: 'stroke', title: '縁取り', open: true, items: [
+      sel('position', '位置', [['outside', '外側'], ['center', '中央'], ['inside', '内側']]),
+      sl('width', 'サイズ', 0, 200, 0.5, 'px'),
+      sl('distance', '距離', -100, 200, 0.5, 'px', { note: () => P.position === 'center' ? '輪郭から中心線をずらす量（マイナスで内側）' : '輪郭と縁取りの間の隙間' }),
+      sl('blur', 'ぼかし', 0, 200, 1, '%', { note: () => 'サイズに対する％。外側だけ消えていき、サイズの外にははみ出しません（縁取りσ と同じ方式）。100% を超えると輪郭側から薄くなり、200% で最もやわらか（Photoshop の光彩・スプレッド 0% と同じ）' }),
+      sel('overlap', '重なり', [['merge', 'マージ'], ['independent', '独立']]),
+      sel('join', '角の形', [['round', 'ラウンド'], ['miter', 'マイター'], ['bevel', 'ベベル']]),
+      sl('miter', '鋭度', 2, 20, 0.1, '', { show: () => P.join === 'miter', note: () => '上げると鋭角がトゲのように伸びます（角縁取りの「鋭度」。中身はマイター制限）' }),
+      chk('aa', 'アンチエイリアス'),
+    ] },
+  { id: 'poly', title: 'ポリゴン化', open: false, onKey: 'polyOn', items: [
+      chk('polyOn', '有効'),
+      sl('polySimplify', '単純化', 0.5, 80, 0.5, 'px', { note: () => '元の形からどれだけ離れてよいか。大きいほどカクカク（直線部には頂点を置きません）' }),
+      sl('polyCorner', '角を残す角度', 10, 180, 1, '°', { note: () => 'これより急に曲がる所は必ず頂点にします（180°で無効）' }),
+      sl('polyDetail', '詳細', 0, 8, 1, '', { note: () => '各辺をさらに分割する数（粗さを細かくかけたいとき）' }),
+      sl('polyRough', '粗さ', 0, 40, 0.5, 'px'),
+      sel('polyMotion', '動き', [['fixed', '固定'], ['smooth', 'なめらか'], ['boil', 'コマ打ち']]),
+      sl('polySpeed', '速さ', 0, 5, 0.05, '回/秒', { show: () => P.polyMotion === 'smooth' }),
+      sl('polyHold', 'コマ間隔', 1, 12, 1, 'フレーム', { show: () => P.polyMotion === 'boil' }),
+      sl('polySeed', 'シード', 0, 999, 1, ''),
+      note(() => '縁取りは元画像まで隙間なく塗られ、外縁だけがカクカクになります。角の形をマイターにすると角縁取りのように尖ります。'),
+    ] },
+  { id: 'color', title: '色', open: true, items: [
+      sel('fill', '塗り', [['solid', '単色'], ['gradient', 'グラデーション']]),
+      { k: 'color', type: 'color', label: 'カラー', show: () => !isGrad() },
+      { k: 'stops', type: 'gradient', label: 'グラデーション', show: isGrad },
+      sel('interp', '補間', [['oklab', 'OKLab'], ['oklch', 'OKLCH（色相）'], ['linear', 'リニアRGB'], ['rgb', 'RGB'], ['hsv', 'HSV'], ['step', 'ステップ']], { show: isGrad }),
+      sel('gshape', '種類', [['radial', '放射状（中心から）'], ['along', '線に沿って'], ['across', '縁取りを横切る（縁から外縁へ）'], ['linear', '線形']], { show: isGrad }),
+      sl('radCx', '中心 X', -500, 500, 1, 'px', { show: () => isGrad() && P.gshape === 'radial' }),
+      sl('radCy', '中心 Y', -500, 500, 1, 'px', { show: () => isGrad() && P.gshape === 'radial', note: () => '縁取りの中心に最も近い所が始点、最も遠い所が終点になるよう自動で合わせます' }),
+      sl('loops', '繰り返し', 0.1, 20, 0.05, '回', { show: () => isGrad() && P.gshape === 'along' }),
+      sl('loopOff', 'オフセット', 0, 100, 0.5, '%', { show: () => isGrad() && P.gshape === 'along' }),
+      sl('loopSeam', '継ぎ目のぼかし', 0, 100, 1, '%', { show: () => isGrad() && P.gshape === 'along', note: () => '始点と終点がつながる所（繰り返すときは各回の終わり）を、繰り返し1回分の長さに対するこの割合の幅でなめらかにつなぎます' }),
+      sel('alongBase', '基準', [['parts', 'パーツごと'], ['path', 'パス全体（全パーツで1本）'], ['outline', '縁取りの外形'], ['visible', '見えている部分（トリミング時）']], { show: () => isGrad() && P.gshape === 'along',
+        note: () => ({ parts: '輪郭（パーツ）ごとに、そのパーツの1周でグラデーションが1回（繰り返しの回数）回ります', path: '全パーツを「順番」の並びで1本の線につなぎ、その全体でグラデーションが回ります', outline: '縁取りどうしがくっついた外形の周りでグラデーションが回ります（トリミング・破線があるときはパーツごと）', visible: 'トリミングで見えている範囲の始めから終わりまでで回ります' })[P.alongBase] }),
+      chk('alongFit', '繰り返しを長さに合わせる', { show: () => isGrad() && P.gshape === 'along' && (P.alongBase === 'parts' || P.alongBase === 'outline'), note: () => 'いちばん長いパーツ（外形）が「繰り返し」の回数、短いものは長さに比例した回数（1回以上の整数）になります。濁点のような短いパーツで色が細かく変わりすぎません' }),
+      sel('lineOrder', '線の重なり', [['blend', '色を混ぜる'], ['stack', '順番に上へ重ねる']], { show: () => isGrad() && P.gshape === 'along', note: () => P.lineOrder === 'stack' ? '輪郭や破線・トリミングの区間が重なる所は、線の順番（開始点から進む順。「個別（順番に）」ならその順番）で後のものが上に描かれます' : '重なる所は近い方の色を重くして混ぜます' }),
+      sl('acrossRepeat', '繰り返し', 1, 12, 1, '回', { show: () => isGrad() && P.gshape === 'across', note: () => '文字（元の画像）の縁が始めの色、縁取りの外側の縁が終わりの色です。帯はどこでも縁に沿って並びます' }),
+      sl('linCx', '中心 X', -500, 500, 1, 'px', { show: () => isGrad() && P.gshape === 'linear' }),
+      sl('linCy', '中心 Y', -500, 500, 1, 'px', { show: () => isGrad() && P.gshape === 'linear' }),
+      sl('linAngle', '角度', -180, 180, 1, '°', { show: () => isGrad() && P.gshape === 'linear' }),
+      sl('linWidth', '幅', 10, 1200, 1, 'px', { show: () => isGrad() && P.gshape === 'linear' }),
+      chk('gReverse', '反転', { show: isGrad }),
+    ] },
+  { id: 'trim', title: 'パスのトリミング', open: false, onKey: 'trimOn', items: [
+      chk('trimOn', '有効'),
+      sl('trimStart', '開始点', 0, 100, 0.1, '%'), sl('trimEnd', '終了点', 0, 100, 0.1, '%'), sl('trimOff', 'オフセット', -360, 360, 1, '°'),
+      sel('trimMulti', '複数の輪郭', [['each', '同時（輪郭ごと）'], ['sequential', '個別（順番に）']]),
+      sel('trimOrder', '順番', [['topleft', '左上から'], ['size', '大きい順'], ['x', '左から'], ['y', '上から']], { show: () => P.trimMulti === 'sequential' || (isGrad() && P.gshape === 'along' && P.alongBase === 'path') }),
+      sl('trimStartAngle', '開始位置', -180, 180, 1, '°', { note: () => 'この方向でいちばん外側にある部分の中央から始まります（0°＝いちばん上）。レイヤーに固定されます' }),
+      sel('trimDir', '方向', [['cw', '時計回り'], ['ccw', '反時計回り']]),
+      sel('cap', '線端', CAP_OPTS),
+      sel('capSquash', '短いとき先に潰れる線端', [['end', '終了点'], ['start', '開始点']], { show: () => P.cap !== 'butt', note: () => '線端は区間の長さの中に収まります。区間がサイズより短くなると、両端の丸い形が背中合わせのまま線の方向に潰れ、この線端の色が先に薄くなって、もう一方の線端が形を受け継ぎます（色の違いは線に沿うグラデーションで見えます）' }),
+    ] },
+  { id: 'dash', title: '破線', open: false, onKey: 'dashOn', items: [
+      chk('dashOn', '有効'),
+      sl('dashLen', '線分', 0.5, 200, 0.5, 'px'), sl('dashGap', '間隔', 0, 200, 0.5, 'px'), sl('dashOff', 'オフセット', -500, 500, 0.5, 'px'),
+      chk('dashFit', '長さを調整して揃える', { note: () => '輪郭1周にちょうど収まるよう線分と間隔を同じ比率で伸縮（Illustrator と同じ考え方）。オフセットを動かしても継ぎ目が出ません' }),
+      sel('cap', '線端', CAP_OPTS),
+      sel('capSquash', '短いとき先に潰れる線端', [['end', '終了点'], ['start', '開始点']], { show: () => P.cap !== 'butt', note: () => '線端は区間の長さの中に収まります。区間がサイズより短くなると、両端の丸い形が背中合わせのまま線の方向に潰れ、この線端の色が先に薄くなって、もう一方の線端が形を受け継ぎます（色の違いは線に沿うグラデーションで見えます）' }),
+    ] },
+  { id: 'ht', title: 'ハーフトーン', open: false, onKey: 'htOn', items: [
+      chk('htOn', '有効'),
+      sel('htShape', '形状', [['circle', '円'], ['square', '四角'], ['triangle', '三角']]),
+      sl('htCell', 'セルサイズ', 3, 60, 0.5, 'px'), sl('htAngle', '網の角度', -180, 180, 1, '°'), sl('htShapeRot', '形状の回転', -180, 180, 1, '°'),
+    ] },
+  { id: 'xf', title: 'トランスフォーム追従', open: false, items: [
+      sel('tracking', '追従', [['none', 'なし（画面基準）'], ['2d', '2D（レイヤー基準）']]),
+      chk('scaleWidth', 'サイズをスケールに合わせる', { show: () => P.tracking === '2d' }),
+      chk('patternFollow', 'グラデ・網点をレイヤーに合わせる', { show: () => P.tracking === '2d' }),
+      note(() => 'トリミングの開始点・順番・ポリゴンの頂点・粗さは、この設定に関係なく常にレイヤーに固定されます。3D とモーションブラーはこのプレビューでは扱いません。'),
+    ] },
+  { id: 'comp', title: '合成', open: true, items: [
+      sel('compMode', '合成方法', [['behind', '元画像の後ろ'], ['front', '元画像の前'], ['inside', '元画像の内側']]),
+      sl('borderOp', '縁取りの不透明度', 0, 100, 1, '%'), sl('srcOp', '元画像の不透明度', 0, 100, 1, '%'),
+    ] },
+  { id: 'detail', title: '詳細', open: false, items: [
+      chk('autoExpand', 'バッファを自動拡張'),
+      note(() => P.srcType === 'raster' ? 'ラスター素材ではレイヤーの外側へ縁取りを描くのに必要です。OFFだとレイヤー境界で切れます。' : 'ベクター素材ではコンポ全体が入力になるため影響しません。'),
+    ] },
+];
+
+// ---------- effect controls ----------
+const ctlRefs = [];
+function buildUI() {
+  const root = $('#groups'); root.innerHTML = ''; ctlRefs.length = 0;
+  for (const g of GROUPS) {
+    const d = document.createElement('details'); d.className = 'grp' + (g.sim ? ' sim' : ''); d.open = g.open;
+    const s = document.createElement('summary'); s.textContent = g.title;
+    if (g.tag) { const t = document.createElement('span'); t.className = 'tag'; t.textContent = g.tag; s.appendChild(t); }
+    if (g.onKey) { const t = document.createElement('span'); t.className = 'tag'; t.dataset.on = g.onKey; s.appendChild(t); }
+    d.appendChild(s);
+    const body = document.createElement('div'); body.className = 'grp-body';
+    if (g.note) { const n = document.createElement('div'); n.className = 'note'; n.textContent = g.note; body.appendChild(n); }
+    for (const it of g.items) body.appendChild(buildItem(it));
+    d.appendChild(body); root.appendChild(d);
+  }
+  refreshUI();
+}
+let uid = 0;
+function buildItem(it) {
+  if (it.type === 'note') { const n = document.createElement('div'); n.className = 'note'; ctlRefs.push({ it, el: n, update: () => { n.textContent = it.text(); } }); return n; }
+  const row = document.createElement('div'); row.className = 'row';
+  const id = 'p-' + it.k + '-' + (uid++);
+  const lab = document.createElement('label'); lab.className = 'lbl'; lab.textContent = it.label; lab.htmlFor = id;
+  const ctl = document.createElement('div'); ctl.className = 'ctl';
+  let update;
+  if (it.type === 'slider') {
+    const r = document.createElement('input'); r.type = 'range'; r.min = it.min; r.max = it.max; r.step = it.step; r.id = id;
+    const n = document.createElement('input'); n.type = 'number'; n.step = it.step; n.setAttribute('aria-label', it.label);
+    const u = document.createElement('span'); u.className = 'unit'; u.textContent = it.unit;
+    r.addEventListener('input', () => { P[it.k] = +r.value; n.value = r.value; changed(); });
+    n.addEventListener('change', () => { if (n.value === '' || isNaN(+n.value)) return; P[it.k] = +n.value; r.value = n.value; changed(); });
+    ctl.append(r, n, u); update = () => { r.value = P[it.k]; n.value = P[it.k]; };
+  } else if (it.type === 'select') {
+    const s = document.createElement('select'); s.id = id;
+    for (const [v, t] of it.opts) { const o = document.createElement('option'); o.value = v; o.textContent = t; s.appendChild(o); }
+    s.addEventListener('change', () => { P[it.k] = s.value; changed(true); });
+    ctl.append(s); update = () => { s.value = P[it.k]; };
+  } else if (it.type === 'check') {
+    const c = document.createElement('input'); c.type = 'checkbox'; c.id = id;
+    c.addEventListener('change', () => { P[it.k] = c.checked; changed(true); });
+    ctl.append(c); update = () => { c.checked = !!P[it.k]; };
+  } else if (it.type === 'color') {
+    const c = document.createElement('input'); c.type = 'color'; c.id = id;
+    c.addEventListener('input', () => { P[it.k] = c.value; changed(); });
+    ctl.append(c); update = () => { c.value = P[it.k]; };
+  } else if (it.type === 'gradient') {
+    row.style.gridTemplateColumns = '1fr'; const ge = buildGradientEditor(); ctl.append(ge.el); update = ge.update; lab.htmlFor = '';
+  }
+  row.append(lab, ctl);
+  let noteEl = null;
+  if (it.note) { noteEl = document.createElement('div'); noteEl.className = 'note'; noteEl.style.gridColumn = '2'; row.appendChild(noteEl); }
+  ctlRefs.push({ it, el: row, update: () => { update(); if (noteEl) noteEl.textContent = it.note(); } });
+  return row;
+}
+function refreshUI() {
+  for (const r of ctlRefs) { r.el.hidden = r.it.show ? !r.it.show() : false; r.update(); }
+  document.querySelectorAll('[data-on]').forEach((t) => { t.textContent = P[t.dataset.on] ? 'ON' : 'OFF'; });
+}
+function changed(structural) {
+  saveState();
+  if (structural) refreshUI();
+  else { document.querySelectorAll('[data-on]').forEach((t) => { t.textContent = P[t.dataset.on] ? 'ON' : 'OFF'; }); for (const r of ctlRefs) if (r.it.type === 'note' || r.it.note) r.update(); }
+  requestRender();
+}
+
+// ---------- gradient editor (up to 16 stops, midpoint diamonds, distribute evenly) ----------
+let selStop = 0;
+function buildGradientEditor() {
+  const wrap = document.createElement('div'); wrap.className = 'grad';
+  const cv = document.createElement('canvas'); cv.setAttribute('aria-label', 'グラデーション編集バー');
+  const selRow = document.createElement('div'); selRow.className = 'sel';
+  const col = document.createElement('input'); col.type = 'color'; col.setAttribute('aria-label', 'ストップの色');
+  const al = document.createElement('input'); al.type = 'number'; al.min = 0; al.max = 100; al.step = 1; al.setAttribute('aria-label', 'ストップの不透明度');
+  const pos = document.createElement('input'); pos.type = 'number'; pos.min = 0; pos.max = 100; pos.step = 0.1; pos.setAttribute('aria-label', 'ストップの位置');
+  const even = document.createElement('button'); even.textContent = '均等に配置';
+  const del = document.createElement('button'); del.textContent = '削除';
+  const cnt = document.createElement('span'); cnt.className = 'note';
+  const mk = (t, el) => { const l = document.createElement('label'); l.className = 'note'; l.style.display = 'flex'; l.style.gap = '4px'; l.style.alignItems = 'center'; l.append(t, el); return l; };
+  selRow.append(mk('色', col), mk('不透明度', al), mk('位置', pos), even, del, cnt);
+  const help = document.createElement('div'); help.className = 'note';
+  help.textContent = 'バーをクリックでストップ追加（最大16）。▲をドラッグで移動、下へ大きく引き出すと削除。◇は中間点。';
+  wrap.append(cv, selRow, help);
+  const sorted = () => P.stops.map((s, i) => ({ s, i })).sort((a, b) => a.s.pos - b.s.pos);
+  const geom = () => { const w = cv.clientWidth || 300; return { w, x0: 10, x1: w - 10, barY: 6, barH: 22, midY: 36, stopY: 42 }; };
+  function draw() {
+    const dpr = window.devicePixelRatio || 1; const w = cv.clientWidth || 300, h = 64;
+    cv.width = w * dpr; cv.height = h * dpr; const c = cv.getContext('2d'); c.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const g = geom(); const lut = buildLUT(P.stops, P.interp, 256);
+    for (let x = 0; x < 16; x++) for (let y = 0; y < 2; y++) { c.fillStyle = (x + y) % 2 ? '#bbb' : '#eee'; c.fillRect(g.x0 + x * (g.x1 - g.x0) / 16, g.barY + y * g.barH / 2, (g.x1 - g.x0) / 16 + 1, g.barH / 2); }
+    for (let x = g.x0; x < g.x1; x++) { const t = (x - g.x0) / (g.x1 - g.x0); const k = Math.min(255, Math.floor(t * 255)) * 4; c.fillStyle = `rgba(${lut[k] * 255 | 0},${lut[k + 1] * 255 | 0},${lut[k + 2] * 255 | 0},${lut[k + 3]})`; c.fillRect(x, g.barY, 1, g.barH); }
+    const css = getComputedStyle(document.documentElement); const fg = css.getPropertyValue('--fg'), acc = css.getPropertyValue('--accent');
+    c.strokeStyle = css.getPropertyValue('--line-strong'); c.strokeRect(g.x0 + 0.5, g.barY + 0.5, g.x1 - g.x0 - 1, g.barH - 1);
+    const so = sorted();
+    for (let j = 0; j < so.length - 1; j++) { const a = so[j].s, b = so[j + 1].s; const x = g.x0 + (a.pos + (b.pos - a.pos) * a.mid) * (g.x1 - g.x0);
+      c.beginPath(); c.moveTo(x, g.midY - 4); c.lineTo(x + 4, g.midY); c.lineTo(x, g.midY + 4); c.lineTo(x - 4, g.midY); c.closePath(); c.fillStyle = fg; c.fill(); }
+    so.forEach(({ s, i }) => { const x = g.x0 + s.pos * (g.x1 - g.x0); c.beginPath(); c.moveTo(x, g.stopY); c.lineTo(x + 7, g.stopY + 13); c.lineTo(x - 7, g.stopY + 13); c.closePath();
+      c.fillStyle = s.col; c.fill(); c.lineWidth = i === selStop ? 2.5 : 1; c.strokeStyle = i === selStop ? acc : fg; c.stroke(); });
+  }
+  function update() {
+    if (selStop >= P.stops.length) selStop = 0; const s = P.stops[selStop];
+    col.value = s.col; al.value = Math.round(s.a * 100); pos.value = +(s.pos * 100).toFixed(1); cnt.textContent = `${P.stops.length}/16`;
+    del.disabled = P.stops.length <= 2; draw();
+  }
+  let drag = null;
+  cv.addEventListener('pointerdown', (e) => {
+    const rc = cv.getBoundingClientRect(); const x = e.clientX - rc.left, y = e.clientY - rc.top; const g = geom();
+    const so = sorted();
+    for (let j = 0; j < so.length - 1; j++) { const a = so[j].s, b = so[j + 1].s; const mx = g.x0 + (a.pos + (b.pos - a.pos) * a.mid) * (g.x1 - g.x0);
+      if (Math.abs(x - mx) < 6 && Math.abs(y - g.midY) < 7) { drag = { kind: 'mid', a, b }; cv.setPointerCapture(e.pointerId); return; } }
+    if (y >= g.stopY - 4) { let best = -1, bd = 9; P.stops.forEach((s, i) => { const d = Math.abs(g.x0 + s.pos * (g.x1 - g.x0) - x); if (d < bd) { bd = d; best = i; } });
+      if (best >= 0) { selStop = best; drag = { kind: 'stop', i: best }; cv.setPointerCapture(e.pointerId); update(); return; } }
+    if (y <= g.barY + g.barH + 2 && P.stops.length < 16) {
+      const t = Math.min(1, Math.max(0, (x - g.x0) / (g.x1 - g.x0))); const lut = buildLUT(P.stops, P.interp, 256); const k = Math.min(255, Math.floor(t * 255)) * 4;
+      const hex = '#' + [0, 1, 2].map((q) => Math.round(Math.min(1, Math.max(0, lut[k + q])) * 255).toString(16).padStart(2, '0')).join('');
+      P.stops.push({ pos: t, col: hex, a: lut[k + 3], mid: 0.5 }); selStop = P.stops.length - 1; update(); changed();
+    }
+  });
+  cv.addEventListener('pointermove', (e) => {
+    if (!drag) return; const rc = cv.getBoundingClientRect(); const x = e.clientX - rc.left, y = e.clientY - rc.top; const g = geom();
+    const t = Math.min(1, Math.max(0, (x - g.x0) / (g.x1 - g.x0)));
+    if (drag.kind === 'stop') { P.stops[drag.i].pos = t; drag.out = y > 90 && P.stops.length > 2; }
+    else { const span = drag.b.pos - drag.a.pos; if (span > 1e-6) drag.a.mid = Math.min(0.98, Math.max(0.02, (t - drag.a.pos) / span)); }
+    update(); changed();
+  });
+  const end = () => { if (drag && drag.kind === 'stop' && drag.out) { P.stops.splice(drag.i, 1); selStop = 0; update(); changed(); } drag = null; };
+  cv.addEventListener('pointerup', end); cv.addEventListener('pointercancel', end);
+  col.addEventListener('input', () => { P.stops[selStop].col = col.value; update(); changed(); });
+  al.addEventListener('change', () => { P.stops[selStop].a = Math.min(1, Math.max(0, +al.value / 100)); update(); changed(); });
+  pos.addEventListener('change', () => { P.stops[selStop].pos = Math.min(1, Math.max(0, +pos.value / 100)); update(); changed(); });
+  even.addEventListener('click', () => { const so = sorted(); so.forEach(({ s }, j) => { s.pos = so.length > 1 ? j / (so.length - 1) : 0; s.mid = 0.5; }); update(); changed(); });
+  del.addEventListener('click', () => { if (P.stops.length > 2) { P.stops.splice(selStop, 1); selStop = 0; update(); changed(); } });
+  new ResizeObserver(() => draw()).observe(cv);
+  return { el: wrap, update };
+}
+
+// ---------- source layer (the user's layer before its transform) ----------
+let uploadImg = null; const srcCache = { key: '', cv: null };
+function layerCanvas(r) {
+  const kind = $('#srcKind').value, text = $('#srcText').value;
+  const key = [kind, text, r, uploadImg ? uploadImg.src.length : 0].join('|');
+  if (srcCache.key === key) return srcCache.cv;
+  const cv = document.createElement('canvas'); cv.width = Math.round(LW * r); cv.height = Math.round(LH * r);
+  const c = cv.getContext('2d', { willReadFrequently: true }); c.scale(r, r);
+  if (kind === 'text') {
+    const lines = (text || ' ').split('/'); let fs = 210;
+    c.font = `900 ${fs}px "Zen Kaku Gothic New", "IBM Plex Sans JP", sans-serif`;
+    const wmax = Math.max(...lines.map((l) => c.measureText(l).width)); fs = Math.min(fs, fs * 600 / Math.max(1, wmax), 380 / lines.length * 0.95);
+    c.font = `900 ${fs}px "Zen Kaku Gothic New", "IBM Plex Sans JP", sans-serif`; c.textAlign = 'center'; c.textBaseline = 'middle';
+    const grd = c.createLinearGradient(0, 60, 0, 340); grd.addColorStop(0, '#fff6dc'); grd.addColorStop(1, '#f7c6a3'); c.fillStyle = grd;
+    lines.forEach((l, i) => c.fillText(l, LW / 2, LH / 2 + (i - (lines.length - 1) / 2) * fs * 1.02));
+  } else if (kind === 'shapes') {
+    c.fillStyle = '#3cc6a0'; c.beginPath(); c.arc(160, 190, 112, 0, Math.PI * 2); c.arc(160, 190, 48, 0, Math.PI * 2, true); c.fill();
+    c.fillStyle = '#f2d24a'; c.beginPath();
+    for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, rr = i % 2 ? 56 : 132; c.lineTo(420 + rr * Math.cos(a), 200 + rr * Math.sin(a)); } c.closePath(); c.fill();
+    c.fillStyle = '#6b8cff'; [[560, 330, 18], [600, 300, 12], [598, 352, 9]].forEach(([x, y, rr]) => { c.beginPath(); c.arc(x, y, rr, 0, Math.PI * 2); c.fill(); });
+    c.fillStyle = '#ff7aa8'; c.fillRect(250, 320, 150, 36);
+  } else if (kind === 'blob') {
+    const blob = (x, y, rr, col) => { const g = c.createRadialGradient(x, y, 0, x, y, rr); g.addColorStop(0, col); g.addColorStop(0.55, col); g.addColorStop(1, col.replace('1)', '0)')); c.fillStyle = g; c.fillRect(x - rr, y - rr, rr * 2, rr * 2); };
+    blob(220, 200, 150, 'rgba(120,200,255,1)'); blob(400, 170, 120, 'rgba(255,170,120,1)'); blob(460, 290, 80, 'rgba(200,140,255,1)');
+  } else if (kind === 'upload' && uploadImg) {
+    const s = Math.min(LW / uploadImg.width, LH / uploadImg.height); const w = uploadImg.width * s, h = uploadImg.height * s;
+    c.drawImage(uploadImg, (LW - w) / 2, (LH - h) / 2, w, h);
+  }
+  srcCache.key = key; srcCache.cv = cv; return cv;
+}
+
+// ---------- demo animation ----------
+let frame = 0, playing = false;
+function effectiveParams() {
+  const A = { ...P }; const ph = frame / 119; const demo = $('#demo').value; const TAU = Math.PI * 2;
+  if (demo === 'trim') { A.trimOn = true; A.trimStart = 0; A.trimEnd = 100 * ph; }
+  if (demo === 'trimoff') { A.trimOn = true; A.trimOff = P.trimOff + 360 * ph; if (P.trimEnd - P.trimStart >= 100) { A.trimStart = 0; A.trimEnd = 35; } }
+  if (demo === 'dash') { A.dashOn = true; A.dashOff = P.dashOff + (P.dashLen + P.dashGap) * 4 * ph; }
+  if (demo === 'loop') { A.fill = 'gradient'; A.gshape = 'along'; A.loopOff = (P.loopOff + 100 * ph) % 100; }
+  if (demo === 'rot') A.rot = P.rot + 360 * ph;
+  if (demo === 'scale') A.scale = P.scale * (0.55 + 0.9 * (0.5 - 0.5 * Math.cos(TAU * ph)));
+  if (demo === 'nudge') { A.posX = P.posX + 6 * Math.sin(TAU * ph); A.posY = P.posY + 4 * Math.sin(2 * TAU * ph); A.rot = P.rot + 3 * Math.sin(TAU * ph); A.scale = P.scale * (1 + 0.03 * Math.sin(3 * TAU * ph)); }
+  if (demo === 'rough') { A.polyOn = true; if (!P.polyRough) A.polyRough = 6; if (P.polyMotion === 'fixed') A.polyMotion = 'boil'; }
+  if (demo === 'width') A.width = 4 + 76 * (0.5 - 0.5 * Math.cos(TAU * ph));
+  return A;
+}
+function renderParams() {
+  return { ...effectiveParams(), stops: P.stops.map((s) => ({ ...s })), res: +$('#res').value, frame,
+    alphaView: $('#viewMode').value === 'alpha', guides: $('#viewMode').value === 'guides', debugFields: !!window.__fuchidory.debug, dumpIO: !!window.__fuchidory.dumpIO };
+}
+
+// ---------- render worker ----------
+let worker = null, busy = false, dirty = false, reqId = 0, lastResult = null, layerKeySent = '';
+try {
+  const code = $('#shared').textContent + '\n' + $('#pipeline').textContent;
+  worker = new Worker(URL.createObjectURL(new Blob([code], { type: 'text/javascript' })));
+  worker.onmessage = onWorker;
+  worker.onerror = (e) => { busy = false; showMsg('描画スレッドでエラー: ' + (e.message || 'Clipper ライブラリを読み込めませんでした。インターネット接続を確認してください。')); };
+} catch (e) { showMsg('描画スレッドを起動できませんでした: ' + e.message); }
+function requestRender() { dirty = true; pump(); }
+function pump() {
+  if (!worker || busy || !dirty) return;
+  dirty = false; busy = true;
+  const params = renderParams(); const lc = layerCanvas(params.res);
+  if (srcCache.key !== layerKeySent) { worker.postMessage({ type: 'layer', image: lc.getContext('2d').getImageData(0, 0, lc.width, lc.height) }); layerKeySent = srcCache.key; }
+  worker.postMessage({ type: 'render', id: ++reqId, params });
+}
+function onWorker(e) {
+  const m = e.data;
+  if (m.type === 'result') {
+    busy = false; if (lastResult && lastResult.bitmap) lastResult.bitmap.close(); lastResult = m; showMsg(''); present(); window.__fuchidory.rendered++;
+    if (playing) { frame = (frame + 1) % 120; $('#frame').value = frame; $('#frameNo').textContent = frame; dirty = true; }
+    pump();
+  } else if (m.type === 'error') { busy = false; showMsg('描画中にエラー: ' + m.message); window.__fuchidory.errors++; pump(); }
+}
+
+// ---------- display ----------
+const view = $('#view');
+function present() {
+  const res = lastResult; if (!res) return;
+  const stage = $('#stage'); const dpr = window.devicePixelRatio || 1;
+  const sw = stage.clientWidth - 16, sh = stage.clientHeight - 16; const sc = Math.max(0.1, Math.min(sw / CW, sh / CH));
+  const vw = Math.round(CW * sc), vh = Math.round(CH * sc); view.style.width = vw + 'px'; view.style.height = vh + 'px'; view.width = Math.round(vw * dpr); view.height = Math.round(vh * dpr);
+  const c = view.getContext('2d'); c.setTransform(1, 0, 0, 1, 0, 0);
+  const bg = $('#bgKind').value; const mode = $('#viewMode').value;
+  if (mode === 'alpha') { c.fillStyle = '#000'; c.fillRect(0, 0, view.width, view.height); }
+  else if (bg === 'checker') { const s = 12 * dpr; for (let y = 0; y < view.height; y += s) for (let x = 0; x < view.width; x += s) { c.fillStyle = ((x + y) / s) % 2 ? '#c9ccd3' : '#eceef2'; c.fillRect(x, y, s, s); } }
+  else { c.fillStyle = { dark: '#0b0c0f', gray: '#7a7f8a', light: '#ffffff' }[bg]; c.fillRect(0, 0, view.width, view.height); }
+  c.imageSmoothingQuality = 'high'; c.drawImage(res.bitmap, 0, 0, view.width, view.height);
+  const st = res.stats;
+  $('#stats').innerHTML = Object.entries(st.times).map(([k, v]) => `<span>${k} <b>${v.toFixed(1)}</b>ms</span>`).join('') +
+    `<span>輪郭 <b>${st.contours}</b>本 / 頂点 <b>${st.vertices}</b></span><span>線の位置を計算した画素 <b>${st.pathPx}</b></span><span>入力 <b>${st.bw}×${st.bh}</b></span>`;
+  $('#legend').hidden = mode !== 'guides';
+  if (mode !== 'guides' || !res.guides) return;
+  const k = sc * dpr, css = getComputedStyle(document.documentElement);
+  const poly = (p) => { c.beginPath(); for (let i = 0; i < p.length; i += 2) { const x = p[i] * k, y = p[i + 1] * k; i ? c.lineTo(x, y) : c.moveTo(x, y); } c.closePath(); c.stroke(); };
+  c.setLineDash([]); c.lineWidth = 1 * dpr; c.strokeStyle = css.getPropertyValue('--guide-c'); for (const l of res.guides.edges) poly(l);
+  c.lineWidth = 1.2 * dpr; c.strokeStyle = css.getPropertyValue('--guide-a'); for (const l of res.guides.S) poly(l);
+  c.strokeStyle = css.getPropertyValue('--guide-b'); c.fillStyle = c.strokeStyle; c.setLineDash([5 * dpr, 4 * dpr]); for (const l of res.guides.path) poly(l); c.setLineDash([]);
+  for (const l of res.guides.poly) for (let i = 0; i < l.length; i += 2) { const x = l[i] * k, y = l[i + 1] * k; c.beginPath(); c.moveTo(x, y - 3 * dpr); c.lineTo(x + 3 * dpr, y); c.lineTo(x, y + 3 * dpr); c.lineTo(x - 3 * dpr, y); c.closePath(); c.fill(); }
+  for (const o of res.guides.path) { if (o.length < 4) continue; const x = o[0] * k, y = o[1] * k;
+    c.beginPath(); c.arc(x, y, 4 * dpr, 0, Math.PI * 2); c.fill();
+    let i = 2, acc = 0; while (i < o.length - 2 && acc < 18) { acc += Math.hypot(o[i] - o[i - 2], o[i + 1] - o[i - 1]); i += 2; }
+    const ang = Math.atan2(o[i - 1] * k - y, o[i - 2] * k - x), L = 18 * dpr, ex = x + Math.cos(ang) * L, ey = y + Math.sin(ang) * L;
+    c.lineWidth = 2 * dpr; c.beginPath(); c.moveTo(x, y); c.lineTo(ex, ey); c.stroke();
+    c.beginPath(); c.moveTo(ex, ey); c.lineTo(ex + Math.cos(ang + 2.6) * 7 * dpr, ey + Math.sin(ang + 2.6) * 7 * dpr); c.lineTo(ex + Math.cos(ang - 2.6) * 7 * dpr, ey + Math.sin(ang - 2.6) * 7 * dpr); c.closePath(); c.fill(); }
+}
+
+// ---------- wiring ----------
+function syncSourceUI() { const k = $('#srcKind').value; $('#txtWrap').hidden = k !== 'text'; $('#fileWrap').hidden = k !== 'upload'; }
+$('#srcKind').addEventListener('change', () => { syncSourceUI(); srcCache.key = ''; requestRender(); });
+$('#srcText').addEventListener('input', () => { srcCache.key = ''; requestRender(); });
+$('#srcFile').addEventListener('change', (e) => { const f = e.target.files[0]; if (!f) return; const rd = new FileReader();
+  rd.onload = () => { const im = new Image(); im.onload = () => { uploadImg = im; srcCache.key = ''; requestRender(); }; im.src = rd.result; }; rd.readAsDataURL(f); });
+['#res', '#demo', '#viewMode'].forEach((s) => $(s).addEventListener('change', requestRender));
+$('#bgKind').addEventListener('change', present);
+$('#frame').addEventListener('input', () => { frame = +$('#frame').value; $('#frameNo').textContent = frame; requestRender(); });
+$('#play').addEventListener('click', () => { playing = !playing; $('#play').textContent = playing ? '停止' : '再生'; if (playing) requestRender(); });
+$('#reset').addEventListener('click', () => { P = { ...DEFAULTS, stops: DEFAULT_STOPS() }; selStop = 0; saveState(); refreshUI(); requestRender(); });
+new ResizeObserver(() => present()).observe($('#stage'));
+
+// test hooks for automated checks (docs/11_verification.md)
+window.__fuchidory = {
+  rendered: 0, errors: 0, debug: false,
+  set(obj) { Object.assign(P, obj); refreshUI(); requestRender(); },
+  ui(id, value) { const el = $(id); el.value = value; el.dispatchEvent(new Event('change')); },
+  frame(f) { frame = f; $('#frame').value = f; $('#frameNo').textContent = f; requestRender(); },
+  idle() { return new Promise((res) => { const chk = () => (!busy && !dirty && lastResult ? res(this.rendered) : setTimeout(chk, 25)); chk(); }); },
+  stats() { return lastResult ? lastResult.stats : null; },
+  result() { return lastResult; },
+};
+buildUI(); syncSourceUI();
+try { await document.fonts.load('900 100px "Zen Kaku Gothic New"', 'ふちドリ'); } catch (e) {}
+srcCache.key = ''; requestRender();
+</script>
