@@ -13,6 +13,9 @@ struct FdEngine {
   FdRenderGPU_CUDAFn renderGPU = nullptr;
   FdReadGpuWorldFn readGpuWorld = nullptr; // optional (debug capture)
   int generation = 0;          // increases with every (re)load
+  // the engine DLL this came from (hot reload): its last-write time and size, mixed into AE's cache key so that a new
+  // engine build renders again instead of AE returning frames of the old one (0 when linked in)
+  unsigned long long dllTime = 0, dllSize = 0;
 };
 
 // the engine to use for this render (never null; functions are null only if no engine could be loaded)
