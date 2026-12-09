@@ -91,7 +91,7 @@ CR-LumaRamp とコミュニティ資料「ECW Multi-Stop Gradient Editor」を�
 | P-01 | GPU ワールドの Straight / Premultiplied | NF-05 |
 | P-02 | GPU チャンネル順、stride | NF-05 |
 | P-03 | AE 2025 で CUDA / OpenCL / DirectX のどれが提示されるか、DirectX フラグの要否 | NF-05 |
-| P-04 | `AEGP_GetLayerToWorldXform` をレンダー中に呼べるか、MFR 安全か（実測用のコードは入れた。AE での確認は未実施、下記 2026-10-14） | F-XF, F-3D, F-MB |
+| P-04 | `AEGP_GetLayerToWorldXform` をレンダー中に呼べるか、MFR 安全か → **実測済み（2026-12-10）**: SmartFX の PreRender で呼べる（57 回中 57 回成功）。aerender の MFR オン（6 スレッドが同時に読む）でも失敗なし、出力は MFR オフとビット単位で同じ。値はレイヤーの「位置 − アンカー × スケール」と一致（回転なしの 2D テキスト、30 回）。行は行ベクトル（p' = p·M、平行移動は 4 行目）。3D・回転・親子は未確認 | F-XF, F-3D, F-MB |
 | P-05 | レイヤー変換変更時のキャッシュ無効化（GUID 混合） | F-XF |
 | P-06 | 連続ラスタライズ層＋エフェクトでのモーションブラーの挙動、サブフレームで呼ばれるか | F-MB |
 | P-07 | Compute Cache API で MFR 下のジオメトリキャッシュが機能するか | NF-01 |
