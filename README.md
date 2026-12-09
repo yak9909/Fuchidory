@@ -25,6 +25,7 @@ Visual Studio 2022 Build Tools・CUDA Toolkit・AE SDK（`C:/AfterEffectsSDK/ae2
 | `tools/bench/fd_cli.cpp` | 確認用ツール。書き出したパラメータと入力から AE と同じ描画を再現し、時間を測る |
 | `tools/debug/capture.ps1` | 起動中の AE に、次の描画のパラメータ・入力・結果を書き出させる |
 | `tools/debug/AE_with_Fuchidory_log.bat` | デバッグログを有効にして AE を起動する |
+| `tests/ae/` | AE の自動試験（`run_jsx.ps1`・`run_test9.ps1` など、[13](docs/13_ae_test_harness.md)） |
 
 ## ドキュメント一覧（迷ったらここから）
 
@@ -42,6 +43,7 @@ Visual Studio 2022 Build Tools・CUDA Toolkit・AE SDK（`C:/AfterEffectsSDK/ae2
 | 10 | [既存実装の調査](docs/10_research.md) | 縁取り・ぼかし・グラデーション・破線・ポリゴン化などが世の中でどう作られているか | 全員 |
 | 11 | [検証の手順](docs/11_verification.md) | 目視確認のルールと数値チェック | 実装者 |
 | 12 | [GPU パイプライン](docs/12_gpu_pipeline.md) | CPU・CUDA 共通カーネルへの作り直しの設計と進み具合 | 実装者 |
+| 13 | [AE の自動試験](docs/13_ae_test_harness.md) | 見えない AE ＋ aerender で試験する方式（DupliX と同じ）、部品、注意点 | 実装者 |
 | — | [検証記録](docs/results/phase-1.md) | Phase 1 以降の確認結果・速度・不具合の記録 | 全員 |
 | — | [用語集](docs/glossary.md) | 描画処理の専門用語のやさしい解説 | 困ったとき |
 

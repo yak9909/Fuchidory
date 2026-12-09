@@ -3,5 +3,9 @@
 /dist/
 # debug logs written by AE runs
 /logs/
+# Python environment for the AE test checks (uv venv tools/.venv; numpy, pillow)
+/tools/.venv/
+# the user's projects copied for tests (private: paths of footage)
+/tests/ae/user/
 # empty folder left by an AE run
 /invalidParam/

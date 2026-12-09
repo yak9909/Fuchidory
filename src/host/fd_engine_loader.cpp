@@ -44,7 +44,10 @@ void reloadIfNewer() {
   e.readGpuWorld = (FdReadGpuWorldFn)GetProcAddress(m, "fdReadGpuWorld");
   if (!ver || ver() != FD_ENGINE_API_VERSION || !e.reachOut || !e.renderCPU || !e.compositeRow || !e.renderGPU) {
     std::snprintf(gError, sizeof(gError), "engine DLL has another interface (restart After Effects)"); return; } // never FreeLibrary: keep it simple and safe
-  e.generation = gEngine.generation + 1; gEngine = e; gLoadedTime = fa.ftLastWriteTime; gError[0] = 0;
+  e.generation = gEngine.generation + 1;
+  e.dllTime = ((unsigned long long)fa.ftLastWriteTime.dwHighDateTime << 32) | fa.ftLastWriteTime.dwLowDateTime;
+  e.dllSize = ((unsigned long long)fa.nFileSizeHigh << 32) | fa.nFileSizeLow;
+  gEngine = e; gLoadedTime = fa.ftLastWriteTime; gError[0] = 0;
 }
 } // namespace
 

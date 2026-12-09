@@ -58,8 +58,30 @@ PF_Err GlobalSetup(PF_InData* in_data, PF_OutData* out_data) {
   out_data->my_version = PF_VERSION(FD_MAJOR_VERSION, FD_MINOR_VERSION, FD_BUG_VERSION, PF_Stage_DEVELOP, FD_BUILD_VERSION);
   out_data->out_flags = PF_OutFlag_DEEP_COLOR_AWARE | PF_OutFlag_I_EXPAND_BUFFER | PF_OutFlag_SEND_UPDATE_PARAMS_UI;
   out_data->out_flags2 = PF_OutFlag2_SUPPORTS_QUERY_DYNAMIC_FLAGS | PF_OutFlag2_PARAM_GROUP_START_COLLAPSED_FLAG | PF_OutFlag2_SUPPORTS_SMART_RENDER |
-                         PF_OutFlag2_FLOAT_COLOR_AWARE | PF_OutFlag2_SUPPORTS_THREADED_RENDERING | PF_OutFlag2_SUPPORTS_GPU_RENDER_F32;
+                         PF_OutFlag2_FLOAT_COLOR_AWARE | PF_OutFlag2_SUPPORTS_THREADED_RENDERING | PF_OutFlag2_SUPPORTS_GPU_RENDER_F32 |
+                         PF_OutFlag2_I_MIX_GUID_DEPENDENCIES;
   return PF_Err_NONE;
+}
+
+// What AE's frame cache must also depend on besides the parameters and the input (I_MIX_GUID_DEPENDENCIES): the build.
+// AE's disk cache outlives the process, and with the same parameters it returns frames drawn by an earlier build without
+// rendering (DupliX docs/ae-test-harness.md 4.4). Mixed: this .aex file's last-write time and size, the engine DLL's
+// (hot reload: it can change without the .aex), and FUCHIDORY_CACHE_SALT (tests pass a new one each run).
+// AE requires the call in every PreRender (an "internal verification failure" stops the render otherwise).
+std::string AexBuildId() {
+  HMODULE self = nullptr; char id[96] = "aex ?";
+  if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCWSTR)&AexBuildId, &self)) {
+    wchar_t path[MAX_PATH] = L""; WIN32_FILE_ATTRIBUTE_DATA fa;
+    if (GetModuleFileNameW(self, path, MAX_PATH) && GetFileAttributesExW(path, GetFileExInfoStandard, &fa))
+      std::snprintf(id, sizeof(id), "aex %08lx%08lx %lu", fa.ftLastWriteTime.dwHighDateTime, fa.ftLastWriteTime.dwLowDateTime, fa.nFileSizeLow);
+  }
+  return id;
+}
+PF_Err MixBuildIntoGuid(PF_InData* in_data, PF_PreRenderExtra* extra, const FdEngine* E) {
+  static const std::string aex = AexBuildId();
+  static const std::string salt = [] { const char* s = std::getenv("FUCHIDORY_CACHE_SALT"); return std::string(s ? s : ""); }();
+  char b[384]; const int n = std::snprintf(b, sizeof(b), "Fuchidory|%s|engine %016llx %llu|salt %s", aex.c_str(), E->dllTime, E->dllSize, salt.c_str());
+  return extra->cb->GuidMixInPtr(in_data->effect_ref, (A_u_long)std::max(0, std::min(n, (int)sizeof(b) - 1)), b);
 }
 
 // default gradient: the preview's three stops, the rest evenly spaced greys (hidden until the count includes them)
@@ -292,6 +314,8 @@ std::string CaptureText(PF_InData* in_data, const RenderData& R, const FdParamsC
 PF_Err PreRender(PF_InData* in_data, PF_OutData* out_data, PF_PreRenderExtra* extra) {
   PF_Err err = PF_Err_NONE;
   const FdEngine* E = fdGetEngine();
+  ERR(MixBuildIntoGuid(in_data, extra, E)); // first, so that every branch below has made the call
+  if (err) return err;
   if (!E->reachOut) { PF_SPRINTF(out_data->return_msg, "Fuchidory: %s", fdEngineLoadError()); return PF_Err_INTERNAL_STRUCT_DAMAGED; }
   RenderData* R = new (std::nothrow) RenderData(); if (!R) return PF_Err_OUT_OF_MEMORY;
   ERR(ReadParams(in_data, *R));
