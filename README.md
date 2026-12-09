@@ -2,10 +2,29 @@
 
 After Effects 2025 用の縁取り（Stroke / Border）エフェクトプラグイン。
 レイヤースタイル「境界線」の上位互換を目指し、**処理速度を最優先**とする。
-CPU（マルチスレッド）に加え、GPU（CUDA / OpenCL）での描画に対応する予定。
+CPU（マルチスレッド）と GPU（CUDA）で描画する。OpenCL は予定。
 
-> 現在の状態: **Phase 0 — 新しい設計でのプレビュー確認中**（2026-10-11）。
-> 調査結果 [docs/10_research.md](docs/10_research.md) → 方式 [docs/03_algorithms.md](docs/03_algorithms.md) → ブラウザ版プレビュー [tools/preview/](tools/preview/fuchidory_preview.html) → [検証記録](docs/results/2026-10-11.md)。ユーザーの GO サインで Phase 1 へ。
+> 現在の状態（2026-12-10）: **AE 上で動作中**。単色・グラデーション・トリミング・破線・線端・ぼかし・ポリゴン化・ハーフトーンを
+> CPU と CUDA の両方で描ける（CPU と GPU の差は最大 1/255、4K 相当で GPU 24〜80 ms）。
+> 経過と測定は [docs/results/phase-1.md](docs/results/phase-1.md)。次はレイヤーへの追従（Phase 7）の下調べ（要実測 P-04 の確認待ち）。
+> 設計の出発点: 調査 [docs/10_research.md](docs/10_research.md) → 方式 [docs/03_algorithms.md](docs/03_algorithms.md) → ブラウザ版プレビュー [tools/preview/](tools/preview/fuchidory_preview.html)（計算の基準）。
+
+## ビルド
+
+Visual Studio 2022 Build Tools・CUDA Toolkit・AE SDK（`C:/AfterEffectsSDK/ae25.6_61.64bit.AfterEffectsSDK`）が必要（詳細は [07](docs/07_build_and_layout.md)）。
+
+```powershell
+.\build.ps1            # dist\Fuchidory.aex と dist\engine\FuchidoryEngine.dll、確認用ツール build\Release\fd_cli.exe
+```
+
+## 道具
+
+| パス | 内容 |
+|---|---|
+| `tools/preview/fuchidory_preview.html` | ブラウザ版プレビュー。C++ エンジンの計算の基準 |
+| `tools/bench/fd_cli.cpp` | 確認用ツール。書き出したパラメータと入力から AE と同じ描画を再現し、時間を測る |
+| `tools/debug/capture.ps1` | 起動中の AE に、次の描画のパラメータ・入力・結果を書き出させる |
+| `tools/debug/AE_with_Fuchidory_log.bat` | デバッグログを有効にして AE を起動する |
 
 ## ドキュメント一覧（迷ったらここから）
 
@@ -22,6 +41,8 @@ CPU（マルチスレッド）に加え、GPU（CUDA / OpenCL）での描画に�
 | 09 | [決定事項・未決事項](docs/09_decisions.md) | 選んでほしいこと（選択肢と推奨）と、決まったことの記録 | 全員・随時 |
 | 10 | [既存実装の調査](docs/10_research.md) | 縁取り・ぼかし・グラデーション・破線・ポリゴン化などが世の中でどう作られているか | 全員 |
 | 11 | [検証の手順](docs/11_verification.md) | 目視確認のルールと数値チェック | 実装者 |
+| 12 | [GPU パイプライン](docs/12_gpu_pipeline.md) | CPU・CUDA 共通カーネルへの作り直しの設計と進み具合 | 実装者 |
+| — | [検証記録](docs/results/phase-1.md) | Phase 1 以降の確認結果・速度・不具合の記録 | 全員 |
 | — | [用語集](docs/glossary.md) | 描画処理の専門用語のやさしい解説 | 困ったとき |
 
 ## 決まっている前提
