@@ -268,6 +268,13 @@ FD_DEVICE int fd_isNear(const FdPathP* P, const FdTable* T, const FD_GLOBAL FdPi
   return 0;
 }
 
+// D-70: two pieces do not overlap along the path (on any turn of the loop). Ends that meet count as apart: their positions
+// come from sums that may differ in the last bits (and are single precision on the GPU), so 0.01 of overlap is allowed.
+FD_DEVICE int fd_piecesApart(const FdTable* T, const FD_GLOBAL FdPiece* a, const FD_GLOBAL FdPiece* b) {
+  for (int k = -1; k <= 1; k++) { const fd_real o = k * T->L; if (b->l0 + o < a->l1 - FD_R(0.01) && a->l0 < b->l1 + o - FD_R(0.01)) return 0; }
+  return 1;
+}
+
 // ---------------------------------------------------------------- laying a pixel's coverage into the island
 FD_DEVICE fd_real fd_tcOf(const FdPathP* P, fd_real dd) { return P->aa ? FD_CLAMP(FD_R(0.5) - dd / P->aaW, FD_R(0), FD_R(1)) : (dd < 0 ? FD_R(1.0) : FD_R(0.0)); }
 // 'blend' (D-57): the strongest piece, colours weighted by coverage and nearness
@@ -322,17 +329,27 @@ FD_DEVICE void fd_k67_item(int q, const FdPathP* P, const FdTable* T, const FdAl
            for (int c = 0; c < nc; c++) fd_stackPiece(P, T, C, b, cand[c], F, nf, sc, mv, q, gm); }
     return;
   }
-  // 'blend': per foot the nearest piece (ties: the lowest index), then the best foot
+  // 'blend': per foot the nearest piece (ties: the lowest index), then the best foot.
+  // D-70: the runner-up piece adds its coverage when the two do not overlap along the path. Two pieces that meet (dashes
+  // with no gap) are then one stroke, without a seam where their ends' edges cross (each alone covers that pixel half);
+  // with a gap g the two ends' ramps add up to 1 - g / aaW, as the gap's area. Overlapping pieces (caps reaching into a
+  // small gap) keep the larger coverage, as before.
   fd_real cov = 0, cov2 = 0, bestS = 0; int any = 0;
-  for (int f = 0; f < nf; f++) { fd_real best = FD_INF, best2 = FD_INF, bs = 0; int bi = -1;
+  for (int f = 0; f < nf; f++) { fd_real best = FD_INF, best2 = FD_INF, bs = 0, sec = FD_INF, sec2 = FD_INF; int bi = -1, si = -1, b2i = -1, s2i = -1;
     const fd_real M = fd_nearM(P, T, F[f].g); const int all = fd_nearAll(P, T, M);
     for (int t = all ? 1 : -1; t <= 1; t++) { const fd_real x = F[f].s + t * T->L, a2 = x - M - P->pMaxLen, b2 = x + M;
       for (int j = all ? 0 : fd_lowerBound(b->pL0, np, a2); j < np && (all || b->pL0[j] <= b2); j++) { const int pi = all ? j : b->pOrd[j]; if (!all && !(b->pcs[pi].l1 >= x - M)) continue;
         FdEvalR e; if (!fd_evalPiece(P, T, b->pcs + pi, F[f].s, F[f].g, F[f].t, sc, &e)) continue;
-        if (e.dd < best || (e.dd == best && bi >= 0 && pi < bi)) { best = e.dd; bs = e.s; bi = pi; } if (e.d2v < best2) best2 = e.d2v; } }
+        if (e.dd < best || (e.dd == best && bi >= 0 && pi < bi)) { sec = best; si = bi; best = e.dd; bs = e.s; bi = pi; }
+        else if (e.dd < sec || (e.dd == sec && si >= 0 && pi < si)) { sec = e.dd; si = pi; }
+        if (e.d2v < best2 || (e.d2v == best2 && b2i >= 0 && pi < b2i)) { sec2 = best2; s2i = b2i; best2 = e.d2v; b2i = pi; }
+        else if (e.d2v < sec2 || (e.d2v == sec2 && s2i >= 0 && pi < s2i)) { sec2 = e.d2v; s2i = pi; } } }
     if (best == FD_INF) continue;
-    const fd_real c1 = F[f].bw * fd_tcOf(P, best); if (!any || c1 > cov) { cov = c1; bestS = bs; any = 1; }
-    cov2 = FD_SMAX(cov2, F[f].bw * FD_CLAMP(FD_R(0.5) - best2 / P->aaW, FD_R(0), FD_R(1))); }
+    fd_real t1 = fd_tcOf(P, best); if (si >= 0 && fd_piecesApart(T, b->pcs + bi, b->pcs + si)) t1 = FD_SMIN(FD_R(1.0), t1 + fd_tcOf(P, sec));
+    fd_real t2 = FD_CLAMP(FD_R(0.5) - best2 / P->aaW, FD_R(0), FD_R(1));
+    if (s2i >= 0 && fd_piecesApart(T, b->pcs + b2i, b->pcs + s2i)) t2 = FD_SMIN(FD_R(1.0), t2 + FD_CLAMP(FD_R(0.5) - sec2 / P->aaW, FD_R(0), FD_R(1)));
+    const fd_real c1 = F[f].bw * t1; if (!any || c1 > cov) { cov = c1; bestS = bs; any = 1; }
+    cov2 = FD_SMAX(cov2, F[f].bw * t2); }
   if (b->V2) { const float v2 = (float)(b->memb2[q] * (P->blurPath ? cov2 : 1)); if (v2 > b->V2[gm]) b->V2[gm] = v2; }
   if (P->acc && any) fd_colAlong(C, b->lut, bestS, col);
   fd_put(P, b, gm, q, mv * cov, P->acc && any ? col : 0);
