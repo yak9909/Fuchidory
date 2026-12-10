@@ -32,7 +32,8 @@
    - **A ドライブの空きは約 600 MB しかない**（12/10、sweep の `-Dump` で一度いっぱいになり aerender が「ディスク容量が不足」で止まった）。sweep の画像は `%LOCALAPPDATA%\fuchidory_test\sweep`（C、空き 80 GB）に書く。`-Dump` も大きいので気を付ける。出力モジュールの形式はスクリプトからは変えられない（読み取り専用、PNG にできない）。
    - 見つけて直した: **多角形化の「動き」で aerender が止まる**（`QueryDynamicFlags` が立てる `PF_OutFlag_NON_PARAM_VARY` を GlobalSetup・PiPL で宣言していなかった。AE のエラー「effect cannot set flag bits ... not set in the PiPL」）。commit 済み（`feat/sweep`）。
    - 直した: **すき間 0 の破線の継ぎ目に筋**（D-70、`fd_k_path.h` の 'blend': 足ごとに 2 番目に近い区間の覆い具合も、道に沿って重ならなければ足す）。CPU で 1450 画素 → 継ぎ目は 1 か所（小さな穴、オフセット 13 のときだけ、原因未確定）。残りの 7 画素は破線を使わない線との以前からの差（オフセットで動かない、凹んだ角の先など）。GPU と CPU は同じ入力でビット単位で同じ。test9 PASS（CPU はフレーム 6 の 2 画素だけ変わった、継ぎ目が埋まる向き）、sweep PASS、frame 24 を目で確認。
-   - 残り（急がない）: 'stack'（重なり: 順に重ねる）の破線にも同じ筋が出るはず（未対応、sweep に stack＋すき間 0 の組み合わせを足して確かめる）。小さな穴の継ぎ目 1 か所。
+   - 'stack'（重なり: 順に重ねる）の破線の筋も直した（12/10、D-70 の追記、`fd_k_path.h` の `FdStackLayer`）。fd_cli で 1356 → 8 画素、CPU と GPU は同じ入力でビット単位で同じ、test9・sweep は基準とビット単位で同じ。
+   - 残り（急がない）: sweep に「stack ＋ すき間 0 の破線」の組み合わせがない（足すとフレーム数が変わり基準と比べられなくなるので、基準を取り直すときに一緒に足す）。小さな穴の継ぎ目 1 か所。
    - 基準: `%LOCALAPPDATA%\fuchidory_test\golden_20261210_d70`（sweep・test9 の CPU・GPU の全フレームとログ、1.3 GB）。最適化はこれとビット単位で比べる。
 4. 最適化（10 ms）。各経路の出力が基準とビット単位で同じことを確かめながら。← いまここ
    - 12/10 に測ったこと: (1) コードを変えずに test9・sweep を回し直すと、CPU・GPU とも全フレームが基準とビット単位で同じ（AE の中でも決まった結果）→「基準とビット単位で同じ」を合格の条件にできる。(2) 基準のログで、GPU の 1 回は test9 の中央値で全体 33.6 ms = エンジン 24.5 ms ＋ それ以外 6.9 ms。sweep は 68.2 = 47.1 ＋ 8.6。(3) test9 のダンプ（`build/test/test9/dump_gpu`、今のコード）を fd_cli（エンジン DLL・GPU の世界・5 回の最小）で描くと 3.6〜56.5 ms（大きい文字 1350×238 で約 30 ms）。AE の中の時間とほぼ同じで、違うのはプロセスで最初の描画（AE 55 ms / fd_cli 12 ms）と、重ねた 2 つ目の網点（AE 192 ms / fd_cli 29 ms、原因未確定）。(4) 段階ごと（`FD_PROFILE=1 FD_CLI_CUDA=1`、同期あり）、大きい文字: 輪郭 4〜5 ms、縁の形（`offset`、29 回）合計 19〜20 ms、画素 25〜27 ms（島 13 個を 1 つずつ: `path.device` 12〜14、`path.raster` 5〜6、`path.upload` 2〜3）。

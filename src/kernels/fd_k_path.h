@@ -290,14 +290,33 @@ FD_DEVICE void fd_layer(const FdPathB* b, int gm, fd_real v, const float* col) {
     b->accA[gm] = (float)(col[3] * v + b->accA[gm] * (1 - v)); b->accW[gm] = (float)(v + b->accW[gm] * (1 - v)); }
 }
 
-// 'stack': one piece over the earlier ones; it covers the pixel as much as its best foot does
-FD_DEVICE void fd_stackPiece(const FdPathP* P, const FdTable* T, const FdAlongP* C, const FdPathB* b, int pi, const FdFoot* F, int nf, fd_real sc, fd_real mv, int q, int gm) {
-  fd_real v = 0, v2 = 0, sv = 0;
+// 'stack': one piece over the earlier ones; it covers the pixel as much as its best foot does.
+// D-70: pieces laid one after another that meet along the path (seen from the same foot, not overlapping) cover parts of
+// the pixel side by side, not one over the other: they are summed into one layer (coverage and colour), which then goes
+// over what is there. Laid one over the other, two ends that meet (dashes with no gap) left 0.5 + 0.5 x 0.5 = 0.75 there:
+// a seam. A layer of one piece is laid exactly as before.
+typedef struct { int pi, foot, n; fd_real v, r, g, bl, a, v1; float col1[4]; } FdStackLayer; // pi: the last piece summed into it (-1: none)
+FD_DEVICE void fd_stackFlush(const FdPathP* P, const FdPathB* b, int gm, FdStackLayer* G) {
+  if (G->pi < 0) return; G->pi = -1;
+  if (G->n == 1) { fd_layer(b, gm, G->v1, P->acc ? G->col1 : 0); return; } // (one piece: the same expression as before, to the bit)
+  fd_real v = G->v, r = G->r, g = G->g, bl = G->bl, a = G->a;
+  if (v > 1) { r /= v; g /= v; bl /= v; a /= v; v = 1; } // (a sum of ramps that meet can pass 1 by rounding)
+  b->V[gm] = (float)(v + b->V[gm] * (1 - v));
+  if (P->acc) { b->accR[gm] = (float)(r + b->accR[gm] * (1 - v)); b->accG[gm] = (float)(g + b->accG[gm] * (1 - v)); b->accB[gm] = (float)(bl + b->accB[gm] * (1 - v));
+    b->accA[gm] = (float)(a + b->accA[gm] * (1 - v)); b->accW[gm] = (float)(v + b->accW[gm] * (1 - v)); }
+}
+FD_DEVICE void fd_stackPiece(const FdPathP* P, const FdTable* T, const FdAlongP* C, const FdPathB* b, int pi, const FdFoot* F, int nf, fd_real sc, fd_real mv, int q, int gm, FdStackLayer* G) {
+  fd_real v = 0, v2 = 0, sv = 0; int bf = -1;
   for (int f = 0; f < nf; f++) { FdEvalR e; if (!fd_evalPiece(P, T, b->pcs + pi, F[f].s, F[f].g, F[f].t, sc, &e)) continue;
-    const fd_real c1 = F[f].bw * fd_tcOf(P, e.dd); if (c1 > v) { v = c1; sv = e.s; }
+    const fd_real c1 = F[f].bw * fd_tcOf(P, e.dd); if (c1 > v) { v = c1; sv = e.s; bf = f; }
     if (P->blurPath) v2 = FD_SMAX(v2, F[f].bw * FD_CLAMP(FD_R(0.5) - e.d2v / P->aaW, FD_R(0), FD_R(1))); }
   if (P->blurPath) { const float w2 = (float)(b->memb2[q] * v2); if (w2 > b->V2[gm]) b->V2[gm] = w2; }
-  if (mv * v > FD_R(0.0005)) { float col[4]; if (P->acc) fd_colAlong(C, b->lut, sv, col); fd_layer(b, gm, mv * v, P->acc ? col : 0); }
+  const fd_real lv = mv * v;
+  if (lv > FD_R(0.0005)) { float col[4]; if (P->acc) fd_colAlong(C, b->lut, sv, col);
+    if (!(G->pi >= 0 && G->foot == bf && fd_piecesApart(T, b->pcs + G->pi, b->pcs + pi))) { fd_stackFlush(P, b, gm, G); G->v = 0; G->r = G->g = G->bl = G->a = 0; G->n = 0; }
+    if (G->n == 0) { G->v1 = lv; for (int k = 0; k < 4; k++) G->col1[k] = P->acc ? col[k] : 0.0f; }
+    G->n++; G->v += lv; if (P->acc) { G->r += col[0] * col[3] * lv; G->g += col[1] * col[3] * lv; G->bl += col[2] * col[3] * lv; G->a += col[3] * lv; }
+    G->pi = pi; G->foot = bf; }
 }
 
 // ---------------------------------------------------------------- K6 + K7 for window pixel q (nothing outside the band)
@@ -321,12 +340,14 @@ FD_DEVICE void fd_k67_item(int q, const FdPathP* P, const FdTable* T, const FdAl
         for (int j = fd_lowerBound(b->pL0, np, a2); j < np && b->pL0[j] <= b2; j++) { const int pi = b->pOrd[j]; if (!(b->pcs[pi].l1 >= x - M)) continue;
           int dup = 0; for (int c = 0; c < nc; c++) if (cand[c] == pi) { dup = 1; break; }
           if (dup) continue; if (nc == FD_KCAND) { all = 2; break; } cand[nc++] = pi; } } }
-    if (all == 1) { for (int pi = 0; pi < np; pi++) fd_stackPiece(P, T, C, b, pi, F, nf, sc, mv, q, gm); }
+    FdStackLayer G; G.pi = -1; G.foot = -1; G.n = 0; G.v = G.r = G.g = G.bl = G.a = G.v1 = 0;
+    if (all == 1) { for (int pi = 0; pi < np; pi++) fd_stackPiece(P, T, C, b, pi, F, nf, sc, mv, q, gm, &G); }
     else if (all == 2) { for (int pi = 0; pi < np; pi++) { int nr = 0;
                            for (int f = 0; f < nf && !nr; f++) { const fd_real M = fd_nearM(P, T, F[f].g); nr = fd_nearAll(P, T, M) || fd_isNear(P, T, b->pcs + pi, F[f].s, M); }
-                           if (nr) fd_stackPiece(P, T, C, b, pi, F, nf, sc, mv, q, gm); } }
+                           if (nr) fd_stackPiece(P, T, C, b, pi, F, nf, sc, mv, q, gm, &G); } }
     else { for (int i = 1; i < nc; i++) { const int v = cand[i]; int j = i - 1; while (j >= 0 && cand[j] > v) { cand[j + 1] = cand[j]; j--; } cand[j + 1] = v; }
-           for (int c = 0; c < nc; c++) fd_stackPiece(P, T, C, b, cand[c], F, nf, sc, mv, q, gm); }
+           for (int c = 0; c < nc; c++) fd_stackPiece(P, T, C, b, cand[c], F, nf, sc, mv, q, gm, &G); }
+    fd_stackFlush(P, b, gm, &G);
     return;
   }
   // 'blend': per foot the nearest piece (ties: the lowest index), then the best foot.
