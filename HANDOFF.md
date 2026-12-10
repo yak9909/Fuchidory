@@ -23,6 +23,7 @@
 1. A: GPU の入力を 8 bit に揃える（`FdGpuWorlds::inLevels`、エンジン API 4）。← いまここ
    - コードは書いた（ブランチ `feat/gpu-inlevels`、commit 済み・未検証）: `src/gpu/fd_cuda.cu` の `inLevel()`（`kExtractAlpha`・`kComposite`）、`fd_cuda.h` の `CompositeParams::inLevels`、`fd_engine_api.h`（API 4、`FdGpuWorlds::inLevels`）、`fd_engine.cpp`、`fuchidory.cpp`（`extra->input->bitdepth == 8` で 255、ログに `bpc`・`levels`、書き出しに `gpu_in_levels`）、`fd_cli.cpp`（`gpu_in_levels` を読む、`FD_CLI_INLEVELS` で上書き）。
    - 12/10 9 時台、5 時間枠 93% で止めた（リセット 12/10 12:50）。`build.ps1` は通った（約 12 分、CUDA のヘッダーの変更で fd_cuda.cu の作り直しが重い）。`dist/` は API 4 の新しいもの。
+   - 12/10 の次のセッションは開始時点で 5 時間枠 98% だったため、作業せずに予約だけ立てて終えた。開始時の作業ツリーには未 commit の変更があった（`.gitignore`、`README.md`、`docs/13`、`docs/results/phase-1.md`、`src/host/fd_engine_loader.*`、`src/host/fuchidory.cpp`、`tests/ae/*`、`tools/ae/*`、`tools/aefonts/*`）。再開したら最初に `git diff` で中身を確かめ、前のセッションの作業なら commit する。
    - **次の 1 手: `pwsh tests/ae/run_test9.ps1` を回す。** GPU の描画で `bitdepth` が本当に 8 で来るか（ログの `bpc`）を test9 で確かめる。32 で来るなら AEGP の `AEGP_GetProjectBitDepth` に替える → フレーム 0 の CPU と GPU の差が消えることを確認 → `check_test9.py` の KNOWN を外す → docs/09 に D-69 → main にマージ。
 2. B: 網点の GPU の単精度の境目を直す（CPU と同じ判定に）。
 3. 組み合わせの試験（sweep）を作る。最適化の前の基準（CPU・GPU の出力と時間）を取る。
