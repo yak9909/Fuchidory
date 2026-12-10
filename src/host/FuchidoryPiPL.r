@@ -23,8 +23,8 @@ resource 'PiPL' (16000) {
 		AE_Effect_Spec_Version { PF_PLUG_IN_VERSION, PF_PLUG_IN_SUBVERS },
 		AE_Effect_Version { 32769 },  /* must match GlobalSetup: PF_VERSION(0, 1, 0, PF_Stage_DEVELOP, 1) = (1 << 15) + 1 */
 		AE_Effect_Info_Flags { 0 },
-		/* DEEP_COLOR_AWARE | I_EXPAND_BUFFER | SEND_UPDATE_PARAMS_UI */
-		AE_Effect_Global_OutFlags { 0x06000200 },
+		/* DEEP_COLOR_AWARE | I_EXPAND_BUFFER | SEND_UPDATE_PARAMS_UI | NON_PARAM_VARY (QueryDynamicFlags sets / clears it) */
+		AE_Effect_Global_OutFlags { 0x06000204 },
 		/* SUPPORTS_QUERY_DYNAMIC_FLAGS | PARAM_GROUP_START_COLLAPSED_FLAG | SUPPORTS_SMART_RENDER | FLOAT_COLOR_AWARE | I_MIX_GUID_DEPENDENCIES | SUPPORTS_GPU_RENDER_F32 | SUPPORTS_THREADED_RENDERING */
 		AE_Effect_Global_OutFlags_2 { 0x0A201409 },
 		AE_Effect_Match_Name { "YK Fuchidory" },

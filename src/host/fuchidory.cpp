@@ -56,7 +56,9 @@ PF_Err About(PF_InData* in_data, PF_OutData* out_data) {
 
 PF_Err GlobalSetup(PF_InData* in_data, PF_OutData* out_data) {
   out_data->my_version = PF_VERSION(FD_MAJOR_VERSION, FD_MINOR_VERSION, FD_BUG_VERSION, PF_Stage_DEVELOP, FD_BUILD_VERSION);
-  out_data->out_flags = PF_OutFlag_DEEP_COLOR_AWARE | PF_OutFlag_I_EXPAND_BUFFER | PF_OutFlag_SEND_UPDATE_PARAMS_UI;
+  // NON_PARAM_VARY: on here and in the PiPL so QueryDynamicFlags may set it (polygonize motion); a flag it sets that the
+  // PiPL lacks is an error that stops aerender (sweep, 2026-12-10). QueryDynamicFlags clears it when nothing moves.
+  out_data->out_flags = PF_OutFlag_DEEP_COLOR_AWARE | PF_OutFlag_I_EXPAND_BUFFER | PF_OutFlag_SEND_UPDATE_PARAMS_UI | PF_OutFlag_NON_PARAM_VARY;
   out_data->out_flags2 = PF_OutFlag2_SUPPORTS_QUERY_DYNAMIC_FLAGS | PF_OutFlag2_PARAM_GROUP_START_COLLAPSED_FLAG | PF_OutFlag2_SUPPORTS_SMART_RENDER |
                          PF_OutFlag2_FLOAT_COLOR_AWARE | PF_OutFlag2_SUPPORTS_THREADED_RENDERING | PF_OutFlag2_SUPPORTS_GPU_RENDER_F32 |
                          PF_OutFlag2_I_MIX_GUID_DEPENDENCIES;
