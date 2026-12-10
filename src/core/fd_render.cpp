@@ -244,6 +244,9 @@ void renderBorder(const Params& A, const Frame& Fr, Border& out, Accel* accel) {
       if (!v.empty() && v.front().l0 <= 1e-6 && v.back().l1 >= c.L - 1e-6) {
         if (v.size() == 1) { c.hasVis = false; continue; }
         const Piece first = v.front(); v.erase(v.begin()); v.back().l1 = c.L + first.l1; v.back().d1 = first.d1;
+        // D-70: the joined piece goes round the whole loop (dashes with no gap round a loop shorter than a dash): the whole
+        // loop, as when one piece covers it, not a piece whose two ends meet each other with a seam
+        if (v.size() == 1 && v[0].l1 - v[0].l0 >= c.L - 1e-6) { c.hasVis = false; continue; }
       }
       const bool capped = A.cap != Cap::Butt;
       // D-66: the gap to the neighbouring piece on each side; a trimmed end's cap is no deeper than half of it, so that the
