@@ -159,7 +159,9 @@ int main(int argc, char** argv) {
       gw.inLevels = (int)num("gpu_in_levels", 0); // D-69: as the host set it for the captured render (FD_CLI_INLEVELS overrides)
       if (const char* lv = std::getenv("FD_CLI_INLEVELS")) gw.inLevels = std::atoi(lv);
       FdStats st; std::memset(&st, 0, sizeof(st));
-      if (rgpu(&pc, &fc, &gw, &st)) { std::fprintf(stderr, "engine error: %s\n", st.error); return 1; } // warm-up (CUDA context, module, pools)
+      { const auto tw = std::chrono::steady_clock::now();
+        if (rgpu(&pc, &fc, &gw, &st)) { std::fprintf(stderr, "engine error: %s\n", st.error); return 1; } // warm-up (CUDA context, module, pools)
+        if (std::getenv("FD_CLI_WARMUP")) std::printf("engine dll gpu warm-up: %.1f ms (engine %.1f ms)\n", std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tw).count(), st.ms); }
       if (std::getenv("FD_CLI_ABORT_AT")) { FdFrameC fa = fc; fa.abort = testAbort; gAbortCalls = 0; const int rc = rgpu(&pc, &fa, &gw, &st);
         std::printf("engine dll gpu with a stop: rc %d (%s), asked %d times\n", rc, st.error, (int)gAbortCalls); const int rc2 = rgpu(&pc, &fc, &gw, &st);
         std::printf("and the next render: rc %d\n", rc2); return 0; }
