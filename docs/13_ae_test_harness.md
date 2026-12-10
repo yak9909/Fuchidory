@@ -33,6 +33,8 @@ AE は利用者の画面に一度も出ず、フォーカスも奪わない。�
 | `tests/ae/close_project.jsx` | 起動中の AE のプロジェクトを保存せずに閉じる | ― |
 | `tests/ae/smoke.jsx`・`check_smoke.py` | 最小の試験: 読み込み・適用・CPU と GPU の描画 | Fuchidory 用に新規 |
 | `tests/ae/run_test9.ps1`・`test9_setup.jsx`・`check_test9.py` | 利用者のテスト aep の 9 フレームを aerender で CPU と GPU で描き、時間を測り、差を判定 | Fuchidory 用に新規 |
+| `tests/ae/run_sweep.ps1`・`sweep_setup.jsx` | 組み合わせの試験: 1 フレームごとにパラメータが切り替わる 71 フレームのコンプを作り、同じく CPU と GPU で描いて判定 | Fuchidory 用に新規 |
+| `tests/ae/render_pair.ps1` | `test_cpu.aep`・`test_gpu.aep` を aerender で続けて描く（test9 と sweep で共用） | Fuchidory 用に新規 |
 
 ### 一度だけの準備（済み）
 
@@ -46,6 +48,7 @@ AE は利用者の画面に一度も出ず、フォーカスも奪わない。�
 ```powershell
 pwsh tests/ae/run_jsx.ps1 -Jsx tests/ae/smoke.jsx -Name smoke -Check tests/ae/check_smoke.py   # SMOKE PASS
 pwsh tests/ae/run_test9.ps1                                                                   # TEST9 PASS と時間
+pwsh tests/ae/run_sweep.ps1                                                                   # SWEEP PASS と時間（画像は %LOCALAPPDATA%\fuchidory_test\sweep）
 ```
 
 出力は `build/test/<名前>/`（git の対象外）。jsx は出力先を `$.getenv("FUCHIDORY_TEST_DIR")` で受け取り、`jsx.log` の最後に `done`（失敗は `EXCEPTION ...`）を書く。
@@ -90,6 +93,9 @@ pwsh tests/ae/run_test9.ps1                                                     
 - 準備の AE を閉じたあと、AfterFX が 30 秒以上残ったことがある。`run_test9.ps1` は aerender の前に最大 90 秒待ち、残っていたらプロセスの起動時刻と引数を出して止まる。
 - aerender の `-mfr ON` では、ログの進み具合の書式が変わり、フレーム数の数え方が合わない（出力は揃っている）。時間は `-mfr OFF` だけで測る。
 - `-Dump` で、aerender の各描画のパラメータ・入力・結果を `dump_cpu`・`dump_gpu` に書き出す（`FUCHIDORY_DUMP`）。`build/Release/fd_cli.exe <txt> <f32> <w> <h> <out.rgba>` で同じ描画を再現できる。
+- **A ドライブ（作業フォルダー）の空きが少ない**（12/10 に約 600 MB）。1080p の TIFF は 1 枚 8 MB、`-Dump` は 1 回で数百 MB。sweep で一度いっぱいになり、aerender が「ディスク容量が不足しています」で止まった。sweep の画像は C の `%LOCALAPPDATA%\fuchidory_test\sweep` に書く（`run_sweep.ps1 -Frames`）。出力モジュールの形式とチャンネルはスクリプトからは読み取り専用で、PNG には変えられない。
+- **AE の TIFF の 4 つ目のチャンネル（不透明度）は「種類の指定なし」（ExtraSamples 0）**。PIL は RGB として読み、不透明度を捨てる。`check_test9.py` は生のまま読む。中身は乗算済み（黒でマット）なので、目で見るときは灰色の上に乗算済みとして重ねる。
+- 判定に既知の差を書ける（`check_test9.py` の `KNOWN`、名前ごと）。sweep の frame 15（段階の補間の切れ目の 1 画素）が既知（回答待ち）。
 
 ## 5. 結果の記録
 
