@@ -380,11 +380,19 @@ void renderBorder(const Params& A, const Frame& Fr, Border& out, Accel* accel) {
       if (acc && !devPath) { accR.assign(nPix, 0); accG.assign(nPix, 0); accB.assign(nPix, 0); accA.assign(nPix, 0); accW.assign(nPix, 0); }
       const bool stack = A.lineOrder == LineOrder::Stack;
       std::vector<int> tabs = I.tables; if (stack) std::stable_sort(tabs.begin(), tabs.end(), [&](int a, int b) { return tablesAll[a].base < tablesAll[b].base; });
-      for (int ti : tabs) {
+      // the contours' offset edges (Clipper: most of the host's time here, 12/10) on all cores first. Each depends on its
+      // own contour only, and the contours are then drawn in the same order as before: the results are the same, bit for bit
+      struct ContourEdges { Loops Pnear, Pfar, Pfar2; };
+      std::vector<ContourEdges> edges(tabs.size());
+      parallelItems((int)tabs.size(), [&](int k) { const PathTable& T = tablesAll[tabs[k]];
+        const double a = T.sigma * Dn, b = T.sigma * Df; const bool nearIsMax = a > b; ContourEdges& e = edges[k];
+        e.Pnear = offsetLoops({ I.S[T.srcIdx] }, a + (nearIsMax ? aaW : -aaW), join, ml); e.Pfar = offsetLoops({ T.raw }, b, join, ml);
+        if (blurPath && !(nearIsMax ? e.Pnear : e.Pfar).empty()) e.Pfar2 = offsetLoops({ T.raw }, T.sigma * (Df + bShr), join, ml); });
+      for (size_t tk = 0; tk < tabs.size(); tk++) { const int ti = tabs[tk];
         if (stop()) return;
         const PathTable& T = tablesAll[ti];
         const double a = T.sigma * Dn, b = T.sigma * Df; const bool nearIsMax = a > b;
-        const Loops Pnear = offsetLoops({ I.S[T.srcIdx] }, a + (nearIsMax ? aaW : -aaW), join, ml), Pfar = offsetLoops({ T.raw }, b, join, ml);
+        const Loops& Pnear = edges[tk].Pnear; const Loops& Pfar = edges[tk].Pfar;
         const Loops& Pmax = nearIsMax ? Pnear : Pfar; const Loops& Pmin = nearIsMax ? Pfar : Pnear;
         if (Pmax.empty()) continue;
         double kx0 = INF, ky0 = INF, kx1 = -INF, ky1 = -INF;
@@ -417,7 +425,7 @@ void renderBorder(const Params& A, const Frame& Fr, Border& out, Accel* accel) {
           std::vector<double> pc[4]; std::vector<int> rs[4], ri[4]; bool hasMax2 = false, hasMin2 = false;
           auto R = [&](int k) { return Accel::RasterIn{ pc[k].data(), (int)(pc[k].size() / 4), rs[k].data(), ri[k].data(), (int)ri[k].size() }; };
           rasterPieces(Pmax, Wi, Kx0, Ky0, kw, kh, pc[0], rs[0], ri[0]); if (!Pmin.empty()) rasterPieces(Pmin, Wi, Kx0, Ky0, kw, kh, pc[1], rs[1], ri[1]);
-          if (blurPath) { const Loops Pfar2 = offsetLoops({ T.raw }, T.sigma * (Df + bShr), join, ml); const Loops& Pmax2 = nearIsMax ? Pnear : Pfar2; const Loops& Pmin2 = nearIsMax ? Pfar2 : Pnear;
+          if (blurPath) { const Loops& Pfar2 = edges[tk].Pfar2; const Loops& Pmax2 = nearIsMax ? Pnear : Pfar2; const Loops& Pmin2 = nearIsMax ? Pfar2 : Pnear;
             hasMax2 = !Pmax2.empty(); hasMin2 = !Pmin2.empty();
             if (hasMax2) rasterPieces(Pmax2, Wi, Kx0, Ky0, kw, kh, pc[2], rs[2], ri[2]); if (hasMin2) rasterPieces(Pmin2, Wi, Kx0, Ky0, kw, kh, pc[3], rs[3], ri[3]); }
           FdPathPd kpd; FD_PARAMS_COPY(FD_PATH_FIELDS, kpd, kp7); FdAlongPd apd; FD_PARAMS_COPY(FD_ALONG_FIELDS, apd, alongT);
@@ -428,7 +436,7 @@ void renderBorder(const Params& A, const Frame& Fr, Border& out, Accel* accel) {
         const auto mMax = rasterize(Pmax, Wi, Kx0, Ky0, kw, kh); std::vector<float> mMin; if (!Pmin.empty()) mMin = rasterize(Pmin, Wi, Kx0, Ky0, kw, kh);
         const size_t kn = (size_t)kw * kh; std::vector<float> memb(kn, 0.0f), dK(kn, 0.0f); std::vector<int> lab(kn, -1); std::vector<double> sRaw(kn, 0.0);
         std::vector<float> memb2;
-        if (blurPath) { const Loops Pfar2 = offsetLoops({ T.raw }, T.sigma * (Df + bShr), join, ml); const Loops& Pmax2 = nearIsMax ? Pnear : Pfar2; const Loops& Pmin2 = nearIsMax ? Pfar2 : Pnear;
+        if (blurPath) { const Loops& Pfar2 = edges[tk].Pfar2; const Loops& Pmax2 = nearIsMax ? Pnear : Pfar2; const Loops& Pmin2 = nearIsMax ? Pfar2 : Pnear;
           const auto a2 = !Pmax2.empty() ? rasterize(Pmax2, Wi, Kx0, Ky0, kw, kh) : std::vector<float>(kn, 0.0f); std::vector<float> b2; if (!Pmin2.empty()) b2 = rasterize(Pmin2, Wi, Kx0, Ky0, kw, kh);
           memb2.assign(kn, 0.0f); for (size_t q = 0; q < kn; q++) memb2[q] = a2[q] * (!b2.empty() ? 1 - b2[q] : 1); }
         FdPathB kb7; std::memset(&kb7, 0, sizeof(kb7));

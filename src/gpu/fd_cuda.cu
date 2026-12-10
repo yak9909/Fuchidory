@@ -56,6 +56,38 @@ static bool usePool() {
 static cudaError_t devAlloc(void** p, size_t bytes) { return usePool() ? cudaMallocAsync(p, bytes, 0) : cudaMalloc(p, bytes); }
 static void devFree(void* p) { if (!p) return; if (usePool()) cudaFreeAsync(p, 0); else cudaFree(p); }
 
+// Uploads (12/10, docs/results/phase-1.md, the section on the GPU's waits): a plain cudaMemcpy from pageable memory waits for the stream and
+// for the copy (about 46 us each under WDDM, some 190 a render), so the host and the device took turns, and even an async
+// copy costs some 20 us to submit. Small uploads are therefore laid side by side in a pinned staging buffer per thread,
+// whose twin on the device (the arena) has the same layout: stageUp returns the data's place in the arena at once, and
+// FD_LAUNCH sends everything laid since the last launch in one cudaMemcpyAsync on this thread's stream just before the
+// kernel. Every kernel is launched through FD_LAUNCH (no bare <<< >>> elsewhere), so no kernel can run before its data.
+// The bytes are the same: the results are too, bit for bit. Both buffers are used from their start again once the stream
+// has caught up (one wait per lap). An upload larger than a quarter of the buffer goes to its slot the plain way.
+// (Kept for the thread's life and never freed: freeing CUDA memory as a thread ends runs under the loader lock.)
+struct Stage { char* p = nullptr; char* d = nullptr; size_t cap = 0, pos = 0, sent = 0; bool tried = false; };
+static thread_local Stage gStage;
+static bool stageFlush() {
+  Stage& s = gStage; if (s.pos <= s.sent) return true;
+  const size_t a = s.sent; s.sent = s.pos;
+  return ok(cudaMemcpyAsync(s.d + a, s.p + a, s.pos - a, cudaMemcpyHostToDevice, cudaStreamPerThread), "upload");
+}
+#define FD_LAUNCH(k, ...) (void)stageFlush(), k<<<__VA_ARGS__>>>
+// the data's place on the device (sent with the next launch), or null when it is too large for the stage
+static const void* stageUp(const void* h, size_t bytes, bool& r, const char* what) {
+  Stage& s = gStage; const size_t kCap = 8u << 20;
+  if (!s.tried) { s.tried = true;
+    if (cudaHostAlloc((void**)&s.p, kCap, cudaHostAllocDefault) == cudaSuccess && cudaMalloc((void**)&s.d, kCap) == cudaSuccess) s.cap = kCap;
+    else { if (s.p) cudaFreeHost(s.p); s.p = nullptr; s.d = nullptr; cudaGetLastError(); } }
+  if (!s.cap || bytes > s.cap / 4) return nullptr;
+  size_t at = (s.pos + 15) & ~(size_t)15;
+  if (at + bytes > s.cap) { // a new lap: what is laid goes now, then wait until every copy and kernel of the last lap is done
+    if (!stageFlush() || !ok(cudaStreamSynchronize(cudaStreamPerThread), what)) { r = false; return nullptr; }
+    s.pos = s.sent = 0; at = 0; }
+  std::memcpy(s.p + at, h, bytes); s.pos = at + bytes;
+  return s.d + at;
+}
+
 // The kernels run on the per-thread default stream (nvcc --default-stream per-thread), so frames AE draws at once do not
 // wait for each other; this makes that stream wait for AE's
 bool waitForStream(void* stream) {
@@ -78,13 +110,13 @@ bool contoursFromWorld(const void* src, int srcPitchPx, int iw, int ih, int offx
   if (!ok(devAlloc((void**)&d, bytes), "cudaMalloc alpha")) return false;
   bool r = ok(devAlloc((void**)&cnt, 8), "cudaMalloc contours") && ok(cudaMemset(d, 0, bytes), "cudaMemset alpha") && ok(cudaMemset(cnt, 0, 8), "cudaMemset contours");
   if (r && iw > 0 && ih > 0) { const dim3 b(16, 16), g((iw + 15) / 16, (ih + 15) / 16);
-    kExtractAlpha<<<g, b>>>((const float4*)src, srcPitchPx, iw, ih, d, bw, offx, offy, inLevels); r = ok(cudaGetLastError(), "kExtractAlpha"); }
+    FD_LAUNCH(kExtractAlpha, g, b)((const float4*)src, srcPitchPx, iw, ih, d, bw, offx, offy, inLevels); r = ok(cudaGetLastError(), "kExtractAlpha"); }
   const dim3 g1((unsigned)((bw + 1 + 127) / 128), (unsigned)(bh + 1));
   unsigned long long n = 0;
-  if (r) { kK1<<<g1, 128>>>(bw, bh, T, d, cnt, nullptr, 0); r = ok(cudaGetLastError(), "kK1") && ok(cudaMemcpy(&n, cnt, 8, cudaMemcpyDeviceToHost), "down contours"); }
+  if (r) { FD_LAUNCH(kK1, g1, 128)(bw, bh, T, d, cnt, nullptr, 0); r = ok(cudaGetLastError(), "kK1") && ok(cudaMemcpy(&n, cnt, 8, cudaMemcpyDeviceToHost), "down contours"); }
   std::vector<fd::ContourLink> h;
   if (r && n) { r = ok(devAlloc((void**)&L, n * sizeof(fd::ContourLink)), "cudaMalloc contours") && ok(cudaMemset(cnt, 0, 8), "cudaMemset contours");
-    if (r) { kK1<<<g1, 128>>>(bw, bh, T, d, cnt, L, n); r = ok(cudaGetLastError(), "kK1"); }
+    if (r) { FD_LAUNCH(kK1, g1, 128)(bw, bh, T, d, cnt, L, n); r = ok(cudaGetLastError(), "kK1"); }
     if (r) { h.resize(n); r = ok(cudaMemcpy(h.data(), L, n * sizeof(fd::ContourLink), cudaMemcpyDeviceToHost), "down contours"); } }
   devFree(d); devFree(cnt); devFree(L);
   if (r) { fd::ProfScope pl("contours.link"); loops = fd::linkContours(h); }
@@ -123,7 +155,7 @@ bool composite(const void* src, int srcPitchPx, int ix0, int iy0, int iw, int ih
   bool r = ok(devAlloc((void**)&dSP, n * 3 * sizeof(float)), "cudaMalloc SP") && ok(devAlloc((void**)&dSA, n * sizeof(float)), "cudaMalloc SA");
   if (r) r = ok(cudaMemcpy(dSP, hostSP, n * 3 * sizeof(float), cudaMemcpyHostToDevice), "upload SP") && ok(cudaMemcpy(dSA, hostSA, n * sizeof(float), cudaMemcpyHostToDevice), "upload SA");
   if (r && ow > 0 && oh > 0) { const dim3 b(16, 16), g((ow + 15) / 16, (oh + 15) / 16);
-    kComposite<<<g, b>>>((const float4*)src, srcPitchPx, ix0, iy0, iw, ih, (float4*)dst, dstPitchPx, ox0, oy0, ow, oh, dSP, dSA, bw, wx0, wy0, cp);
+    FD_LAUNCH(kComposite, g, b)((const float4*)src, srcPitchPx, ix0, iy0, iw, ih, (float4*)dst, dstPitchPx, ox0, oy0, ow, oh, dSP, dSA, bw, wx0, wy0, cp);
     r = ok(cudaGetLastError(), "kComposite"); }
   if (r) r = ok(cudaStreamSynchronize(cudaStreamPerThread), "sync composite"); // (this thread's own work: frames drawn at once do not wait for each other)
   devFree(dSP); devFree(dSA); return r;
@@ -133,7 +165,7 @@ bool compositeDevice(const void* src, int srcPitchPx, int ix0, int iy0, int iw, 
                      const float* devSP, const float* devSA, int bw, int bh, int wx0, int wy0, const CompositeParams& cp) {
   bool r = true;
   if (ow > 0 && oh > 0) { const dim3 b(16, 16), g((ow + 15) / 16, (oh + 15) / 16);
-    kComposite<<<g, b>>>((const float4*)src, srcPitchPx, ix0, iy0, iw, ih, (float4*)dst, dstPitchPx, ox0, oy0, ow, oh, devSP, devSA, bw, wx0, wy0, cp);
+    FD_LAUNCH(kComposite, g, b)((const float4*)src, srcPitchPx, ix0, iy0, iw, ih, (float4*)dst, dstPitchPx, ox0, oy0, ow, oh, devSP, devSA, bw, wx0, wy0, cp);
     r = ok(cudaGetLastError(), "kComposite"); }
   if (r) r = ok(cudaStreamSynchronize(cudaStreamPerThread), "sync composite"); // (this thread's own work: frames drawn at once do not wait for each other)
   return r;
@@ -249,9 +281,11 @@ struct Accel : public fd::Accel {
     FdK11P P; FD_PARAMS_COPY(FD_K11_FIELDS, P, Pd);
     const size_t n = (size_t)P.mw * P.mh; if (!n) return true;
     int slot = 18; bool r = true;
-    auto up = [&](const float* h, size_t count) -> const float* { if (!h || !r) return nullptr; float* d = (float*)need(slot++, count * 4);
+    auto up = [&](const float* h, size_t count) -> const float* { if (!h || !r) return nullptr;
+      if (const void* a = count ? stageUp(h, count * 4, r, "up island") : nullptr) { slot++; return (const float*)a; } if (!r) return nullptr;
+      float* d = (float*)need(slot++, std::max<size_t>(1, count) * 4);
       if (!d) { r = false; std::snprintf(gErr, sizeof(gErr), "cudaMalloc island"); return nullptr; }
-      r = ok(cudaMemcpy(d, h, count * 4, cudaMemcpyHostToDevice), "up island"); return d; };
+      if (count) r = ok(cudaMemcpy(d, h, count * 4, cudaMemcpyHostToDevice), "up island"); return d; };
     FdK11B b; std::memset(&b, 0, sizeof(b));
     const bool fromPrep = !in.base && islandReady && islandW == P.mw && islandH == P.mh; // the island's masks are already on the device
     if (!in.base && !fromPrep) { std::snprintf(gErr, sizeof(gErr), "island masks missing"); return false; }
@@ -264,7 +298,9 @@ struct Accel : public fd::Accel {
       const double ox = in.acSeg[0], oy = in.acSeg[1]; std::vector<float> f((size_t)in.nSeg * 4);
       for (int i = 0; i < in.nSeg; i++) { f[4 * i] = (float)(in.acSeg[4 * i] - ox); f[4 * i + 1] = (float)(in.acSeg[4 * i + 1] - oy); f[4 * i + 2] = (float)(in.acSeg[4 * i + 2] - ox); f[4 * i + 3] = (float)(in.acSeg[4 * i + 3] - oy); }
       b.acSeg = up(f.data(), f.size());
-      auto upi = [&](const int* h, size_t count) -> const int* { if (!h || !r) return nullptr; int* d = (int*)need(slot++, std::max<size_t>(1, count) * 4);
+      auto upi = [&](const int* h, size_t count) -> const int* { if (!h || !r) return nullptr;
+        if (const void* a = count ? stageUp(h, count * 4, r, "up island") : nullptr) { slot++; return (const int*)a; } if (!r) return nullptr;
+        int* d = (int*)need(slot++, std::max<size_t>(1, count) * 4);
         if (!d) { r = false; std::snprintf(gErr, sizeof(gErr), "cudaMalloc island"); return nullptr; }
         if (count) r = ok(cudaMemcpy(d, h, count * 4, cudaMemcpyHostToDevice), "up island"); return d; };
       b.gStart = upi(in.gStart, (size_t)in.nCell + 1); b.gItems = upi(in.gItems, (size_t)in.nItems);
@@ -272,7 +308,7 @@ struct Accel : public fd::Accel {
     if (!r) return false;
     b.SP = (float*)bufs[16].p; b.SA = (float*)bufs[17].p;
     const dim3 bl(16, 16), g((P.mw + 15) / 16, (P.mh + 15) / 16);
-    kK11<<<g, bl>>>(P, b); return ok(cudaGetLastError(), "kK11");
+    FD_LAUNCH(kK11, g, bl)(P, b); return ok(cudaGetLastError(), "kK11");
   }
   bool borderDownload(float* SP, float* SA) override {
     if (!borderW) return false; const size_t n = (size_t)borderW * borderH;
@@ -287,12 +323,11 @@ struct Accel : public fd::Accel {
   float* rasterDev(const RasterIn& R, int mw, int mh, int slotOut, bool& r) {
     float* out = (float*)need(slotOut, (size_t)mw * mh * 4); if (!out) { r = false; return nullptr; }
     if (!R.nPieces) { r = r && ok(cudaMemsetAsync(out, 0, (size_t)mw * mh * 4, 0), "clear raster"); return out; }
-    double* dp = (double*)need(40, (size_t)R.nPieces * 32); int* ds = (int*)need(41, (size_t)(mh + 1) * 4); int* di = (int*)need(42, std::max<size_t>(1, (size_t)R.nItems) * 4);
     float* acc = (float*)need(43, (size_t)mh * (mw + 2) * 4);
-    if (!dp || !ds || !di || !acc) { r = false; std::snprintf(gErr, sizeof(gErr), "cudaMalloc raster"); return nullptr; }
-    r = r && ok(cudaMemcpy(dp, R.pieces, (size_t)R.nPieces * 32, cudaMemcpyHostToDevice), "up pieces") && ok(cudaMemcpy(ds, R.rowStart, (size_t)(mh + 1) * 4, cudaMemcpyHostToDevice), "up rows");
-    if (r && R.nItems) r = ok(cudaMemcpy(di, R.rowItems, (size_t)R.nItems * 4, cudaMemcpyHostToDevice), "up rows");
-    if (r) { kK2<<<(mh + 63) / 64, 64>>>(mh, mw, dp, ds, di, acc, out); r = ok(cudaGetLastError(), "kK2"); }
+    if (!acc) { r = false; std::snprintf(gErr, sizeof(gErr), "cudaMalloc raster"); return nullptr; }
+    const double* dp = upT<double>(40, R.pieces, (size_t)R.nPieces * 4, r, "up pieces"); const int* ds = upT<int>(41, R.rowStart, (size_t)mh + 1, r, "up rows");
+    const int* di = upT<int>(42, R.rowItems, (size_t)R.nItems, r, "up rows");
+    if (r) { FD_LAUNCH(kK2, (mh + 63) / 64, 64)(mh, mw, dp, ds, di, acc, out); r = ok(cudaGetLastError(), "kK2"); }
     return out;
   }
   bool islandPrep(const IslandPrepIn& in) override {
@@ -301,20 +336,20 @@ struct Accel : public fd::Accel {
     bool r = true;
     const float* nearM = rasterDev(in.nearR, mw, mh, 32, r);
     if (r && in.nc) { if (!ncOn) { std::snprintf(gErr, sizeof(gErr), "halftone coverage missing"); return false; }
-      kNC<<<blocks(n, 256), 256>>>((int)n, mw, in.bx0, in.by0, borderW, in.farOuter, nearM, (float*)bufs[82].p); r = ok(cudaGetLastError(), "kNC"); }
+      FD_LAUNCH(kNC, blocks(n, 256), 256)((int)n, mw, in.bx0, in.by0, borderW, in.farOuter, nearM, (float*)bufs[82].p); r = ok(cudaGetLastError(), "kNC"); }
     float* farBlur = nullptr;
     if (r && in.hasBlur) { farBlur = rasterDev(in.blurR, mw, mh, 33, r);
       if (r && in.blurA > 0) { const int Lm = std::max(mw, mh); float* f = (float*)need(44, n * 4); float* o = (float*)need(45, n * 4); // one line's scratch per line
         double* C = (double*)need(46, (n + Lm) * 8);
         if (!f || !o || !C) { r = false; std::snprintf(gErr, sizeof(gErr), "cudaMalloc blur"); }
-        if (r) { kK10<<<(mh + 63) / 64, 64>>>(mh, 1, mw, mh, in.blurA, farBlur, f, o, C); r = ok(cudaGetLastError(), "kK10");
-                 if (r) { kK10<<<(mw + 63) / 64, 64>>>(mw, 0, mw, mh, in.blurA, farBlur, f, o, C); r = ok(cudaGetLastError(), "kK10"); } } } }
+        if (r) { FD_LAUNCH(kK10, (mh + 63) / 64, 64)(mh, 1, mw, mh, in.blurA, farBlur, f, o, C); r = ok(cudaGetLastError(), "kK10");
+                 if (r) { FD_LAUNCH(kK10, (mw + 63) / 64, 64)(mw, 0, mw, mh, in.blurA, farBlur, f, o, C); r = ok(cudaGetLastError(), "kK10"); } } } }
     const float* farM = r && in.hasFar ? rasterDev(in.farR, mw, mh, 34, r) : nullptr;
     islandAcross = false; if (r && in.hasAcross) { rasterDev(in.srcR, mw, mh, 35, r); islandAcross = r; }
     float* base = (float*)need(36, n * 4); float* V = (float*)need(37, n * 4);
     if (!base || !V) { r = false; std::snprintf(gErr, sizeof(gErr), "cudaMalloc island"); }
     if (r) { FdKPrepP P; P.n = (int)n; P.farOuter = in.farOuter; P.pathMode = in.hasFar ? 0 : 1;
-      kKPrep<<<(unsigned)((n + 255) / 256), 256>>>(P, nearM, farBlur, farM, base, V); r = ok(cudaGetLastError(), "kKPrep"); }
+      FD_LAUNCH(kKPrep, (unsigned)((n + 255) / 256), 256)(P, nearM, farBlur, farM, base, V); r = ok(cudaGetLastError(), "kKPrep"); }
     if (r) { islandReady = true; islandW = mw; islandH = mh; }
     return r;
   }
@@ -324,6 +359,8 @@ struct Accel : public fd::Accel {
   template <class T> T* needT(int slot, size_t count, bool& r, const char* what) {
     T* p = r ? (T*)need(slot, std::max<size_t>(1, count) * sizeof(T)) : nullptr; if (r && !p) { r = false; std::snprintf(gErr, sizeof(gErr), "cudaMalloc %s", what); } return p; }
   template <class T> T* upT(int slot, const T* h, size_t count, bool& r, const char* what) {
+    // (read only on the device: small ones live in the stage's arena, see stageUp)
+    if (r && count) { if (const void* a = stageUp(h, count * sizeof(T), r, what)) return (T*)a; if (!r) return nullptr; }
     T* d = needT<T>(slot, count, r, what); if (r && count) r = ok(cudaMemcpy(d, h, count * sizeof(T), cudaMemcpyHostToDevice), what); return d; }
   static unsigned blocks(size_t n, int b) { return (unsigned)((n + b - 1) / b); }
   // docs/12 step 5: the halftone's coverage (slot 82) next to the border buffer, the dots' table (83), radii (84), box (85)
@@ -332,15 +369,15 @@ struct Accel : public fd::Accel {
     if (failHere("ncBegin")) return false;
     ncOn = false; if (!borderW) return false; const size_t n = (size_t)borderW * borderH; bool r = true;
     float* nc = needT<float>(82, n, r, "halftone"); if (!r) return false;
-    kFill<<<blocks(n, 256), 256>>>(n, init, nc); r = ok(cudaGetLastError(), "kFill"); ncOn = r; return r;
+    FD_LAUNCH(kFill, blocks(n, 256), 256)(n, init, nc); r = ok(cudaGetLastError(), "kFill"); ncOn = r; return r;
   }
   bool ncDownload(float* NC) override {
     if (!ncOn) return false; return ok(cudaMemcpy(NC, bufs[82].p, (size_t)borderW * borderH * 4, cudaMemcpyDeviceToHost), "down halftone");
   }
   bool borderBounds(int box[4]) override {
     if (!borderW) return false; bool r = true; int* d = needT<int>(85, 4, r, "halftone"); if (!r) return false;
-    const int init[4] = { borderW, borderH, -1, -1 }; r = ok(cudaMemcpy(d, init, 16, cudaMemcpyHostToDevice), "up box");
-    if (r) { kBounds<<<dim3((unsigned)blocks(borderW, 256), (unsigned)borderH), 256>>>(borderW, borderH, (const float*)bufs[17].p, d); r = ok(cudaGetLastError(), "kBounds"); }
+    const int init[4] = { borderW, borderH, -1, -1 }; r = ok(cudaMemcpy(d, init, 16, cudaMemcpyHostToDevice), "up box"); // (written by kBounds: not the stage's arena)
+    if (r) { FD_LAUNCH(kBounds, dim3((unsigned)blocks(borderW, 256), (unsigned)borderH), 256)(borderW, borderH, (const float*)bufs[17].p, d); r = ok(cudaGetLastError(), "kBounds"); }
     return r && ok(cudaMemcpy(box, d, 16, cudaMemcpyDeviceToHost), "down box");
   }
   bool halftone(const FdK12Pd& Pd, const float* radii) override {
@@ -351,8 +388,8 @@ struct Accel : public fd::Accel {
     FdK12P P; FD_PARAMS_COPY(FD_K12_FIELDS, P, Pd); const int nc = P.ni * P.nj;
     float* cell = needT<float>(83, (size_t)nc * FD_K12_CELL, r, "halftone"); const float* R = upT<float>(84, radii, 1025, r, "halftone");
     if (!r) return false;
-    kK12Cell<<<blocks(nc, 128), 128>>>(nc, P, SP, SA, (const float*)bufs[82].p, R, cell); r = ok(cudaGetLastError(), "kK12Cell");
-    if (r) { const dim3 bl(16, 16), g((P.bw + 15) / 16, (P.bh + 15) / 16); kK12Px<<<g, bl>>>(P, cell, (const float*)bufs[82].p, SP, SA); r = ok(cudaGetLastError(), "kK12Px"); }
+    FD_LAUNCH(kK12Cell, blocks(nc, 128), 128)(nc, P, SP, SA, (const float*)bufs[82].p, R, cell); r = ok(cudaGetLastError(), "kK12Cell");
+    if (r) { const dim3 bl(16, 16), g((P.bw + 15) / 16, (P.bh + 15) / 16); FD_LAUNCH(kK12Px, g, bl)(P, cell, (const float*)bufs[82].p, SP, SA); r = ok(cudaGetLastError(), "kK12Px"); }
     return r;
   }
   // docs/12 step 5: an island's colours along its own outline (slots 86..98; the smoothing's scratch 75..79), left for
@@ -399,11 +436,11 @@ struct Accel : public fd::Accel {
     if (!r) return false;
     FdKoP P; FD_PARAMS_COPY(FD_KO_FIELDS, P, *in.P); const FdKoPd& Pd = *in.P;
     P.xo = 0; P.yo = 0; P.w4 = (float)(Pd.w0 * Pd.xo + Pd.w2 * Pd.yo + Pd.w4 - ox); P.w5 = (float)(Pd.w1 * Pd.xo + Pd.w3 * Pd.yo + Pd.w5 - oy); P.gx0 = (float)(Pd.gx0 - ox); P.gy0 = (float)(Pd.gy0 - oy);
-    kKoNear<<<blocks(n, 128), 128>>>((int)n, P, b); r = ok(cudaGetLastError(), "kKoNear");
-    if (r) { kK5Init<<<blocks(n, 256), 256>>>((int)n, b.lab, b.sR, dL, X, Y); r = ok(cudaGetLastError(), "kK5Init"); }
-    for (int p = 0; p < 3 && r; p++) { kK5Px<<<blocks(n, 256), 256>>>((int)n, 1, mw, mh, in.smoothR, b.lab, X, Y, X2, Y2); kK5Px<<<blocks(n, 256), 256>>>((int)n, 0, mw, mh, in.smoothR, b.lab, X2, Y2, X, Y); r = ok(cudaGetLastError(), "kK5Px"); }
-    if (r) { kK5Out<<<blocks(n, 256), 256>>>((int)n, b.lab, X, Y, dL, sS); r = ok(cudaGetLastError(), "kK5Out"); }
-    if (r) { kKoCol<<<blocks(n, 256), 256>>>((int)n, b, sS); r = ok(cudaGetLastError(), "kKoCol"); }
+    FD_LAUNCH(kKoNear, blocks(n, 128), 128)((int)n, P, b); r = ok(cudaGetLastError(), "kKoNear");
+    if (r) { FD_LAUNCH(kK5Init, blocks(n, 256), 256)((int)n, b.lab, b.sR, dL, X, Y); r = ok(cudaGetLastError(), "kK5Init"); }
+    for (int p = 0; p < 3 && r; p++) { FD_LAUNCH(kK5Px, blocks(n, 256), 256)((int)n, 1, mw, mh, in.smoothR, b.lab, X, Y, X2, Y2); FD_LAUNCH(kK5Px, blocks(n, 256), 256)((int)n, 0, mw, mh, in.smoothR, b.lab, X2, Y2, X, Y); r = ok(cudaGetLastError(), "kK5Px"); }
+    if (r) { FD_LAUNCH(kK5Out, blocks(n, 256), 256)((int)n, b.lab, X, Y, dL, sS); r = ok(cudaGetLastError(), "kK5Out"); }
+    if (r) { FD_LAUNCH(kKoCol, blocks(n, 256), 256)((int)n, b, sS); r = ok(cudaGetLastError(), "kKoCol"); }
     ocOn = r; return r;
   }
   bool pathBegin(int hasV2, int acc) override {
@@ -427,7 +464,7 @@ struct Accel : public fd::Accel {
     const float* mMax = rasterDev(in.maxR, kw, kh, 54, r); const float* mMin = in.hasMin && r ? rasterDev(in.minR, kw, kh, 55, r) : nullptr;
     float* memb2 = nullptr;
     if (r && Pd.blurPath) { const float* a2 = in.hasMax2 ? rasterDev(in.max2R, kw, kh, 56, r) : nullptr; const float* b2 = in.hasMin2 && r ? rasterDev(in.min2R, kw, kh, 57, r) : nullptr;
-      memb2 = needT<float>(59, nq, r, "path"); if (r) { kPathMemb2<<<blocks(nq, 256), 256>>>((int)nq, a2, b2, memb2); r = ok(cudaGetLastError(), "kPathMemb2"); } }
+      memb2 = needT<float>(59, nq, r, "path"); if (r) { FD_LAUNCH(kPathMemb2, blocks(nq, 256), 256)((int)nq, a2, b2, memb2); r = ok(cudaGetLastError(), "kPathMemb2"); } }
     sync(); ps.reset(new fd::ProfScope("path.upload"));
     // the contour relative to its first point (single precision), as one block of arrays
     const double ox = T.pts[0], oy = T.pts[1];
@@ -463,16 +500,16 @@ struct Accel : public fd::Accel {
     if (!r) return false;
     sync(); ps.reset(new fd::ProfScope("path.K4"));
     // K4: the band and the nearest points
-    kPathBand<<<blocks(nq, 128), 128>>>((int)nq, P, tv, b, used); r = ok(cudaGetLastError(), "kPathBand");
+    FD_LAUNCH(kPathBand, blocks(nq, 128), 128)((int)nq, P, tv, b, used); r = ok(cudaGetLastError(), "kPathBand");
     sync(); ps.reset(new fd::ProfScope("path.K5"));
     // K5: the seamless path coordinate
     if (r && in.gAlong) { const float L1 = (float)T.L;
       float* X = needT<float>(75, nq, r, "smooth"); float* Y = needT<float>(76, nq, r, "smooth"); float* X2 = needT<float>(77, nq, r, "smooth"); float* Y2 = needT<float>(79, nq, r, "smooth");
       const float* Ls = upT<float>(78, &L1, 1, r, "smooth"); float* sG = needT<float>(63, nq, r, "smooth");
-      if (r) { kK5Init<<<blocks(nq, 256), 256>>>((int)nq, b.lab, b.sRaw, Ls, X, Y); r = ok(cudaGetLastError(), "kK5Init"); }
+      if (r) { FD_LAUNCH(kK5Init, blocks(nq, 256), 256)((int)nq, b.lab, b.sRaw, Ls, X, Y); r = ok(cudaGetLastError(), "kK5Init"); }
       for (int p = 0; p < 3 && r; p++) { // rows into X2, Y2, then columns back
-        kK5Px<<<blocks(nq, 256), 256>>>((int)nq, 1, kw, kh, in.smoothR, b.lab, X, Y, X2, Y2); kK5Px<<<blocks(nq, 256), 256>>>((int)nq, 0, kw, kh, in.smoothR, b.lab, X2, Y2, X, Y); r = ok(cudaGetLastError(), "kK5Px"); }
-      if (r) { kK5Out<<<blocks(nq, 256), 256>>>((int)nq, b.lab, X, Y, Ls, sG); r = ok(cudaGetLastError(), "kK5Out"); }
+        FD_LAUNCH(kK5Px, blocks(nq, 256), 256)((int)nq, 1, kw, kh, in.smoothR, b.lab, X, Y, X2, Y2); FD_LAUNCH(kK5Px, blocks(nq, 256), 256)((int)nq, 0, kw, kh, in.smoothR, b.lab, X2, Y2, X, Y); r = ok(cudaGetLastError(), "kK5Px"); }
+      if (r) { FD_LAUNCH(kK5Out, blocks(nq, 256), 256)((int)nq, b.lab, X, Y, Ls, sG); r = ok(cudaGetLastError(), "kK5Out"); }
       b.sG = sG; }
     sync(); ps.reset(new fd::ProfScope("path.cells"));
     // K6 cells, the pieces
@@ -480,7 +517,7 @@ struct Accel : public fd::Accel {
     std::vector<char> pcRaw; std::vector<float> l0;
     if (r && usePieces) { P.cellCap = 64;
       int* cellN = needT<int>(69, (size_t)nc, r, "path cells"); int* cellItems = needT<int>(70, (size_t)nc * P.cellCap, r, "path cells");
-      if (r) { kPathCells<<<blocks(nc, 64), 64>>>(nc, P, tv, used, cellN, cellItems); r = ok(cudaGetLastError(), "kPathCells"); }
+      if (r) { FD_LAUNCH(kPathCells, blocks(nc, 64), 64)(nc, P, tv, used, cellN, cellItems); r = ok(cudaGetLastError(), "kPathCells"); }
       b.cellN = cellN; b.cellItems = cellItems;
       pcRaw.resize((size_t)in.np * sizeof(FdPiece)); FdPiece* pc = reinterpret_cast<FdPiece*>(pcRaw.data()); l0.resize(in.np);
       for (int i = 0; i < in.np; i++) { const fd::Piece& v = in.vis[i]; pc[i] = FdPiece{ (float)v.l0, (float)v.l1, (float)v.s0, (float)v.s1, (float)v.aS, (float)v.aE, (float)v.cF, v.zero ? 1 : 0, v.isShort ? 1 : 0 }; }
@@ -491,14 +528,14 @@ struct Accel : public fd::Accel {
     FdAlongP C; FD_PARAMS_COPY(FD_ALONG_FIELDS, C, *in.C);
     sync(); ps.reset(new fd::ProfScope("path.K67"));
     // K6 + K7
-    if (r) { kPath67<<<blocks(nq, 128), 128>>>((int)nq, P, tv, C, b); r = ok(cudaGetLastError(), "kPath67"); }
+    if (r) { FD_LAUNCH(kPath67, blocks(nq, 128), 128)((int)nq, P, tv, C, b); r = ok(cudaGetLastError(), "kPath67"); }
     sync(); ps.reset();
     if (const char* dq = std::getenv("FD_DEBUG_FEET")) { int x = 0, y = 0; std::sscanf(dq, "%d,%d", &x, &y); x -= (int)Pd.Kx0; y -= (int)Pd.Ky0; // debug: one pixel's values on the device
       if (r && x >= 0 && y >= 0 && x < kw && y < kh) { const int q = y * kw + x; float m = 0, d = 0, sr = 0, sg = 0; int lb = 0, cn = 0;
         cudaMemcpy(&m, b.memb + q, 4, cudaMemcpyDeviceToHost); cudaMemcpy(&d, b.dK + q, 4, cudaMemcpyDeviceToHost); cudaMemcpy(&sr, b.sRaw + q, 4, cudaMemcpyDeviceToHost);
         cudaMemcpy(&lb, b.lab + q, 4, cudaMemcpyDeviceToHost); if (b.sG) cudaMemcpy(&sg, b.sG + q, 4, cudaMemcpyDeviceToHost);
         if (b.cellN) cudaMemcpy(&cn, b.cellN + (q / kw / FD_CELL * P.cw + q % kw / FD_CELL), 4, cudaMemcpyDeviceToHost);
-        kPathDbg<<<1, 1>>>(q, P, tv, b); cudaDeviceSynchronize();
+        FD_LAUNCH(kPathDbg, 1, 1)(q, P, tv, b); cudaDeviceSynchronize();
         std::fprintf(stderr, "gpu px: memb %.5f lab %d dK %.4f sRaw %.4f sG %.4f cellN %d (L %.3f)\n", m, lb, d, sr, sg, cn, T.L); } }
     return r;
   }
@@ -509,8 +546,8 @@ struct Accel : public fd::Accel {
     if (pathV2) {
       float* V2 = (float*)bufs[48].p;
       if (blurA > 0) { const int Lm = std::max(mw, mh); float* f = needT<float>(44, n, r, "blur"); float* o = needT<float>(45, n, r, "blur"); double* C = needT<double>(46, n + Lm, r, "blur");
-        if (r) { kK10<<<blocks(mh, 64), 64>>>(mh, 1, mw, mh, blurA, V2, f, o, C); kK10<<<blocks(mw, 64), 64>>>(mw, 0, mw, mh, blurA, V2, f, o, C); r = ok(cudaGetLastError(), "kK10"); } }
-      if (r) { kMinV<<<blocks(n, 256), 256>>>((int)n, (float*)bufs[37].p, V2); r = ok(cudaGetLastError(), "kMinV"); } }
+        if (r) { FD_LAUNCH(kK10, blocks(mh, 64), 64)(mh, 1, mw, mh, blurA, V2, f, o, C); FD_LAUNCH(kK10, blocks(mw, 64), 64)(mw, 0, mw, mh, blurA, V2, f, o, C); r = ok(cudaGetLastError(), "kK10"); } }
+      if (r) { FD_LAUNCH(kMinV, blocks(n, 256), 256)((int)n, (float*)bufs[37].p, V2); r = ok(cudaGetLastError(), "kMinV"); } }
     return r;
   }
 };
