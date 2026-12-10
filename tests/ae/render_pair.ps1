@@ -2,7 +2,7 @@
 # Used by run_test9.ps1 and run_sweep.ps1 after their setup script saved the two projects.
 #   . render_pair.ps1 -Out <dir> [-RenderTimeoutSec 600] [-Dump] [-Mfr OFF]
 # Per run: <Out>/aerender_<m>.log, plugin_<m>.log (FUCHIDORY_LOG), with -Dump every render's parameters, input and
-# result in <Out>/dump_<m> (FUCHIDORY_DUMP; fd_cli reads them). Prints frames and aerender's total time per run.
+# result in <Frames>/dump_<m> (FUCHIDORY_DUMP; fd_cli reads them). Prints frames and aerender's total time per run.
 param([Parameter(Mandatory)][string]$Out, [int]$RenderTimeoutSec = 600, [switch]$Dump,
       [string]$Mfr = "OFF",  # ON: several frames at once. Times are per frame only with OFF
       [string]$Frames = "")  # where the projects write their frames (old ones are removed first); default $Out
@@ -29,7 +29,7 @@ foreach ($m in "cpu", "gpu") {
     $env:FUCHIDORY_LOG = Join-Path $Out "plugin_$m.log"
     if (Test-Path $env:FUCHIDORY_LOG) { Remove-Item $env:FUCHIDORY_LOG }
     if ($Dump) {
-        $dd = Join-Path $Out "dump_$m"
+        $dd = Join-Path $Frames "dump_$m"  # (beside the frames: with -Frames off the small build drive)
         if (Test-Path $dd) { Remove-Item $dd -Recurse -Force -Confirm:$false }
         New-Item -ItemType Directory -Force $dd | Out-Null
         $env:FUCHIDORY_DUMP = $dd

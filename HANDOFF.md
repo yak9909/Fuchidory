@@ -35,7 +35,11 @@
    - 残り（急がない）: 'stack'（重なり: 順に重ねる）の破線にも同じ筋が出るはず（未対応、sweep に stack＋すき間 0 の組み合わせを足して確かめる）。小さな穴の継ぎ目 1 か所。
    - 基準: `%LOCALAPPDATA%\fuchidory_test\golden_20261210_d70`（sweep・test9 の CPU・GPU の全フレームとログ、1.3 GB）。最適化はこれとビット単位で比べる。
 4. 最適化（10 ms）。各経路の出力が基準とビット単位で同じことを確かめながら。← いまここ
-   - **次の 1 手:** sweep と test9 の GPU の描画のうち遅いもの（プラグインのログの `gpu end ... total`、最大 566 ms）を並べ、`-Dump`（C に書くように `FUCHIDORY_DUMP` を C の場所へ）で取り出し、`fd_cli`（`FD_CLI_ENGINE` + `FD_CLI_GPUWORLD`、`FD_CLI_REPS`）で段階ごとの時間（`fd::Prof`）を測る。AE の中でだけかかる分（初回・ログ・待ち）とエンジン自体を分けて、大きい順に手を付ける。
+   - 12/10 に測ったこと: (1) コードを変えずに test9・sweep を回し直すと、CPU・GPU とも全フレームが基準とビット単位で同じ（AE の中でも決まった結果）→「基準とビット単位で同じ」を合格の条件にできる。(2) 基準のログで、GPU の 1 回は test9 の中央値で全体 33.6 ms = エンジン 24.5 ms ＋ それ以外 6.9 ms。sweep は 68.2 = 47.1 ＋ 8.6。(3) test9 のダンプ（`build/test/test9/dump_gpu`、今のコード）を fd_cli（エンジン DLL・GPU の世界・5 回の最小）で描くと 3.6〜56.5 ms（大きい文字 1350×238 で約 30 ms）。AE の中の時間とほぼ同じで、違うのはプロセスで最初の描画（AE 55 ms / fd_cli 12 ms）と、重ねた 2 つ目の網点（AE 192 ms / fd_cli 29 ms、原因未確定）。(4) 段階ごと（`FD_PROFILE=1 FD_CLI_CUDA=1`、同期あり）、大きい文字: 輪郭 4〜5 ms、縁の形（`offset`、29 回）合計 19〜20 ms、画素 25〜27 ms（島 13 個を 1 つずつ: `path.device` 12〜14、`path.raster` 5〜6、`path.upload` 2〜3）。
+   - (5) Nsight Systems（`C:\Program Files\NVIDIA Corporation\Nsight Systems 2026.1.3\target-windows-x64\nsys.exe profile -t cuda`、fd_cli のエンジン・GPU の世界の経路、大きい文字 11 回）: **GPU のカーネルの合計は 1 回 3.2 ms だけ**（kK2 ラスタ 2.3 ms、kPath67 0.3、kPathBand 0.3、kK1 0.17 ...）。描画は約 28 ms なので GPU は 9 割待っている。1 回あたり同期の `cudaMemcpy` 約 194 回 × 46 µs ≒ 9 ms、カーネルの起動 70 回 × 40 µs ≒ 2.8 ms、`cudaMallocAsync` 47 回（Accel を描画ごとに作り直すため）。残りは CPU の計算（輪郭のつなぎ、縁の形＝clipper、表・ラスタの部品）。
+   - 手を付けた（12/10、未検証・ブランチ `feat/gpu-async-upload`）: 転送をスレッドごとのピン留めの中継バッファ＋`cudaMemcpyAsync` に（`fd_cuda.cu` の `upload()`）。送るバイトと順番は同じ。確かめ方: `bash <scratchpad>/runall.sh <dir>` 相当（test9 の GPU のダンプ 19 個を fd_cli で描く、5 回の最小）を変更前（合計 391 ms）と比べ、出力がビット単位で同じこと、そのあと test9・sweep を回して基準 `golden_20261210_d70` とビット単位で同じこと。
+   - 次の候補: Accel を描画ごとに作らずスレッドごとに残す（`cudaMallocAsync` と最初の確保）、kK2 の 1 行 1 スレッド（並べ方を変えると足し算の順が変わるので、行の中の順は保つ）、CPU 側の縁の形（clipper、`offset`）と輪郭のつなぎ。
+   - （以前の案）sweep と test9 の GPU の描画のうち遅いもの（プラグインのログの `gpu end ... total`、最大 566 ms）を並べ、`-Dump`（C に書くように `FUCHIDORY_DUMP` を C の場所へ）で取り出し、`fd_cli`（`FD_CLI_ENGINE` + `FD_CLI_GPUWORLD`、`FD_CLI_REPS`）で段階ごとの時間（`fd::Prof`）を測る。AE の中でだけかかる分（初回・ログ・待ち）とエンジン自体を分けて、大きい順に手を付ける。
    - 分かっていること: エンジンだけ（fd_cli の GPU 経路）で 1 回 4〜59 ms、AE の中では 9〜830 ms。AE の中でだけかかる分（初回の準備・ログ・AE の GPU 処理との取り合いなど）とエンジン自体の両方。
 5. 記録（docs/results/phase-1.md、docs/09、README）。
 

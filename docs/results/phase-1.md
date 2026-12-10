@@ -153,4 +153,9 @@
 - CPU と GPU の差（D-70 の後）: 71 フレームとも 1% 以内（最大 2/255 前後）、ただし frame 15（段階の補間・横切るグラデ・4 回くり返し）の 1 画素だけ 133/255。色の切れ目ちょうどの画素で、グラデの位置が GPU では単精度のため。判定では既知の差として数だけ出す（回答待ち）。
 - 71 フレームを 1 枚ずつ目で確認（AE の書き出しは乗算済み（黒）なので、灰色の上に乗算済みとして重ねて見る。乗算されていない色として重ねるとふちが暗く見える）。
 - 時間（aerender、MFR オフ、Fuchidory の中の 1 回の描画、213 回）: CPU 最小 17 ms・中央値 77 ms・最大 571 ms、GPU 最小 14 ms・中央値 68 ms・最大 566 ms。
-- 最適化の前の基準: `%LOCALAPPDATA%\fuchidory_test\golden_20261210_d70`（sweep と test9 の CPU・GPU の全フレームと、プラグイン・aerender のログ。1.3 GB、git の対象外。A ドライブは空きが少ないので C に置いた）。
+- 最適化の前の基準（下の「GPU の待ち」の前）: `%LOCALAPPDATA%\fuchidory_test\golden_20261210_d70`（sweep と test9 の CPU・GPU の全フレームと、プラグイン・aerender のログ。1.3 GB、git の対象外。A ドライブは空きが少ないので C に置いた）。
+
+## GPU の待ち（最適化 1、2026-12-10）
+- 測り方: test9 の GPU の描画 19 個のダンプ（`build/test/test9/dump_gpu`）を `fd_cli`（`FD_CLI_ENGINE` + `FD_CLI_GPUWORLD`、`FD_CLI_REPS=5` の最小）で描く。出力は変更前の `fd_cli` の出力とビット単位で比べる。AE では test9・sweep を回し、基準 `golden_20261210_d70` とビット単位で比べる（コードを変えずに回し直すと全フレームがビット単位で同じことを先に確かめた）。
+- Nsight Systems（大きい文字 1350×238、11 回）: GPU のカーネルの合計は 1 回 3.2 ms（kK2 ラスタ 2.3 ms）。描画は約 28 ms で、GPU は 9 割待っていた。1 回あたり同期の `cudaMemcpy` 約 194 回 × 平均 46 µs（実際の転送は 1.2 µs）、カーネルの起動 70 回 × 40 µs、`cudaMallocAsync` 47 回。
+- 1 段目: 転送をスレッドごとのピン留めの中継バッファ＋`cudaMemcpyAsync` に。19 個の合計 391 → 346 ms、出力はビット単位で同じ。`cudaMemcpyAsync` 1 回の投入にもまだ約 20 µs かかった。
