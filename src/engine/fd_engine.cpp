@@ -72,13 +72,13 @@ FD_EXPORT int fdRenderGPU_CUDA(const FdParamsC* p, const FdFrameC* f, const FdGp
     const fd::Params A = toParams(*p); fd::Frame F = toFrame(*f);
     if (!fd::cuda::waitForStream(w->stream)) { fail(st, fd::cuda::lastError()); return 3; } // (the input world is ready once AE's queued work is done)
     fd::Loops contours; // docs/12 step 6: traced on the device; only the links come to the host
-    if (!fd::cuda::contoursFromWorld(w->src, w->srcPitchPx, w->iw, w->ih, w->ix0 - w->wx0, w->iy0 - w->wy0, bw, bh, fd::contourThreshold(A), contours)) { fail(st, fd::cuda::lastError()); return 3; }
+    if (!fd::cuda::contoursFromWorld(w->src, w->srcPitchPx, w->iw, w->ih, w->ix0 - w->wx0, w->iy0 - w->wy0, bw, bh, fd::contourThreshold(A), contours, (float)w->inLevels)) { fail(st, fd::cuda::lastError()); return 3; }
     F.contours = &contours;
     fd::cuda::Accel* acc = fd::cuda::newAccel();
     fd::Accel* ea = fd::cuda::asEngineAccel(acc);
     fd::Border B; B.keepOnDevice = true; fd::renderBorder(A, F, B, ea); // docs/12: the border stays on the device when it can
     if (B.aborted) { fd::cuda::deleteAccel(acc); fail(st, "stopped"); return 4; } // (nothing is written to the output)
-    fd::cuda::CompositeParams cp; cp.compMode = (int)A.compMode; cp.borderOp = (float)(A.borderOp / 100); cp.srcOp = (float)(A.srcOp / 100); cp.premultiplied = 0;
+    fd::cuda::CompositeParams cp; cp.compMode = (int)A.compMode; cp.borderOp = (float)(A.borderOp / 100); cp.srcOp = (float)(A.srcOp / 100); cp.premultiplied = 0; cp.inLevels = (float)w->inLevels;
     const float *dSP = nullptr, *dSA = nullptr;
     const bool okc = B.onDevice && ea->borderDevice(&dSP, &dSA)
       ? fd::cuda::compositeDevice(w->src, w->srcPitchPx, w->ix0, w->iy0, w->iw, w->ih, w->dst, w->dstPitchPx, w->ox0, w->oy0, w->ow, w->oh, dSP, dSA, bw, bh, w->wx0, w->wy0, cp)

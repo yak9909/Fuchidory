@@ -156,6 +156,8 @@ int main(int argc, char** argv) {
       void* dsrc = fd::cuda::devUpload(world.data(), n * 16); std::vector<float> zero(n * 4, 0.0f); void* ddst = fd::cuda::devUpload(zero.data(), n * 16);
       if (!dsrc || !ddst) { std::fprintf(stderr, "cuda alloc failed\n"); return 1; }
       FdGpuWorlds gw; gw.src = dsrc; gw.srcPitchPx = w; gw.ix0 = 0; gw.iy0 = 0; gw.iw = w; gw.ih = h; gw.dst = ddst; gw.dstPitchPx = w; gw.ox0 = 0; gw.oy0 = 0; gw.ow = w; gw.oh = h; gw.wx0 = 0; gw.wy0 = 0; gw.stream = nullptr;
+      gw.inLevels = (int)num("gpu_in_levels", 0); // D-69: as the host set it for the captured render (FD_CLI_INLEVELS overrides)
+      if (const char* lv = std::getenv("FD_CLI_INLEVELS")) gw.inLevels = std::atoi(lv);
       FdStats st; std::memset(&st, 0, sizeof(st));
       if (rgpu(&pc, &fc, &gw, &st)) { std::fprintf(stderr, "engine error: %s\n", st.error); return 1; } // warm-up (CUDA context, module, pools)
       if (std::getenv("FD_CLI_ABORT_AT")) { FdFrameC fa = fc; fa.abort = testAbort; gAbortCalls = 0; const int rc = rgpu(&pc, &fa, &gw, &st);

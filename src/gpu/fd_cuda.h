@@ -10,14 +10,15 @@ struct CompositeParams {
   int compMode = 0;          // 0 behind, 1 front, 2 inside
   float borderOp = 1, srcOp = 1;
   int premultiplied = 0;     // the GPU worlds' alpha convention: straight in AE 2025 (P-01, measured)
+  float inLevels = 0;        // D-69: >0 = the input as the CPU render sees it in this depth (255: 8 bpc), 0 = as given
 };
 
 // this thread's stream (every kernel here runs on the per-thread default stream) waits for the work queued so far on
 // another stream (AE's; null: nothing to wait for)
 bool waitForStream(void* stream);
 // docs/12 step 6: the contours of a GPU world's alpha (placed at offx, offy in a bw x bh buffer) at threshold T, traced on
-// the device (kernel K1); only the links come to the host
-bool contoursFromWorld(const void* src, int srcPitchPx, int iw, int ih, int offx, int offy, int bw, int bh, double T, fd::Loops& loops);
+// the device (kernel K1); only the links come to the host. inLevels: as CompositeParams::inLevels
+bool contoursFromWorld(const void* src, int srcPitchPx, int iw, int ih, int offx, int offy, int bw, int bh, double T, fd::Loops& loops, float inLevels = 0);
 // border (host, premultiplied r, g, b + alpha over the work buffer) composited with the source into the output world
 bool composite(const void* src, int srcPitchPx, int ix0, int iy0, int iw, int ih,
                void* dst, int dstPitchPx, int ox0, int oy0, int ow, int oh,
