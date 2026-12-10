@@ -29,6 +29,20 @@ private:
   std::vector<std::thread> th_; std::mutex m_; std::condition_variable cv_; std::deque<std::function<void()>> q_; bool stop_ = false;
 };
 
+// items spread over all cores, one at a time (few, heavy items: each may take a helper of its own). f must not call
+// parallelRows / parallelItems itself: a pool thread waiting for helpers queued behind it could wait for ever.
+template <class F> inline void parallelItems(int items, const F& f, int minPerHelper = 1) {
+  ThreadPool& pool = ThreadPool::get();
+  const int helpers = std::min(pool.size(), items / std::max(1, minPerHelper) - 1);
+  if (helpers <= 0) { for (int y = 0; y < items; y++) f(y); return; }
+  struct State { std::atomic<int> next{ 0 }, left{ 0 }; std::mutex m; std::condition_variable cv; } st;
+  st.left = helpers;
+  auto run = [&st, &f, items] { for (;;) { const int y = st.next.fetch_add(1); if (y >= items) break; f(y); } };
+  for (int i = 0; i < helpers; i++) pool.push([&st, run] { run(); std::lock_guard<std::mutex> l(st.m); if (st.left.fetch_sub(1) == 1) st.cv.notify_all(); });
+  run();
+  std::unique_lock<std::mutex> l(st.m); st.cv.wait(l, [&st] { return st.left.load() == 0; });
+}
+
 // rows of a per-pixel loop spread over all cores (every row writes only its own pixels)
 template <class F> inline void parallelRows(int rows, const F& f) {
   ThreadPool& pool = ThreadPool::get();
