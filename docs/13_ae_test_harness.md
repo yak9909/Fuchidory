@@ -83,7 +83,7 @@ pwsh tests/ae/run_test9.ps1                                                     
 ### 4.4 GPU
 
 - 見えないデスクトップの AE でも、aerender でも、プロジェクトの GPU 設定を CUDA にすると Fuchidory の GPU 経路（`PF_Cmd_SMART_RENDER_GPU`）が使われた（smoke・test9、2026-12-10）。aerender はプロジェクトに保存された GPU 設定に従うので、`test9_setup.jsx` は CPU 用と GPU 用の 2 つの aep を保存する。
-- **エフェクトを重ねたとき、2 つ目の入力は CPU では 8 bit（8 bpc のプロジェクト）、GPU では浮動小数で渡る**。しきい値の境目で輪郭が変わるので、CPU と GPU の結果が大きく違うことがある（test9 のフレーム 0）。判定では既知として数だけ出す。
+- **エフェクトを重ねたとき、2 つ目の入力は CPU では 8 bit（8 bpc のプロジェクト）、GPU では浮動小数で渡る**。しきい値の境目で輪郭が変わるので、CPU と GPU の結果が大きく違うことがあった（test9 のフレーム 0）。D-69 で GPU も 8 bpc では入力を 8 bit に丸めるようにし、フレーム 0 も通常どおり判定する。
 
 ### 4.5 その他（2026-12-10）
 

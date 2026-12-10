@@ -20,12 +20,13 @@
 
 ### 進め方（この順）
 
-1. A: GPU の入力を 8 bit に揃える（`FdGpuWorlds::inLevels`、エンジン API 4）。← いまここ
-   - コードは書いた（ブランチ `feat/gpu-inlevels`、commit 済み・未検証）: `src/gpu/fd_cuda.cu` の `inLevel()`（`kExtractAlpha`・`kComposite`）、`fd_cuda.h` の `CompositeParams::inLevels`、`fd_engine_api.h`（API 4、`FdGpuWorlds::inLevels`）、`fd_engine.cpp`、`fuchidory.cpp`（`extra->input->bitdepth == 8` で 255、ログに `bpc`・`levels`、書き出しに `gpu_in_levels`）、`fd_cli.cpp`（`gpu_in_levels` を読む、`FD_CLI_INLEVELS` で上書き）。
+1. A: GPU の入力を 8 bit に揃える（`FdGpuWorlds::inLevels`、エンジン API 4）。**済み（12/10、main にマージ）。** test9 PASS、フレーム 0 は 7400 画素・最大 230/255 → 105 画素・最大 1/255。CPU は基準とビット単位で同じ。記録は docs/09 D-69・docs/results/phase-1.md。
+   - コード: `src/gpu/fd_cuda.cu` の `inLevel()`（`kExtractAlpha`・`kComposite`）、`fd_cuda.h` の `CompositeParams::inLevels`、`fd_engine_api.h`（API 4、`FdGpuWorlds::inLevels`）、`fd_engine.cpp`、`fuchidory.cpp`（`extra->input->bitdepth == 8` で 255、ログに `bpc`・`levels`、書き出しに `gpu_in_levels`）、`fd_cli.cpp`（`gpu_in_levels` を読む、`FD_CLI_INLEVELS` で上書き）。
    - 12/10 9 時台、5 時間枠 93% で止めた（リセット 12/10 12:50）。`build.ps1` は通った（約 12 分、CUDA のヘッダーの変更で fd_cuda.cu の作り直しが重い）。`dist/` は API 4 の新しいもの。
-   - 12/10 の次のセッションは開始時点で 5 時間枠 98% だったため、作業せずに予約だけ立てて終えた。開始時の作業ツリーには未 commit の変更があった（`.gitignore`、`README.md`、`docs/13`、`docs/results/phase-1.md`、`src/host/fd_engine_loader.*`、`src/host/fuchidory.cpp`、`tests/ae/*`、`tools/ae/*`、`tools/aefonts/*`）。再開したら最初に `git diff` で中身を確かめ、前のセッションの作業なら commit する。
-   - **次の 1 手: `pwsh tests/ae/run_test9.ps1` を回す。** GPU の描画で `bitdepth` が本当に 8 で来るか（ログの `bpc`）を test9 で確かめる。32 で来るなら AEGP の `AEGP_GetProjectBitDepth` に替える → フレーム 0 の CPU と GPU の差が消えることを確認 → `check_test9.py` の KNOWN を外す → docs/09 に D-69 → main にマージ。
-2. B: 網点の GPU の単精度の境目を直す（CPU と同じ判定に）。
+   - 12/10 の次のセッションは開始時点で 5 時間枠 98% だったため、作業せずに予約だけ立てて終えた。開始時の作業ツリーには未 commit の変更があった（`.gitignore`、`README.md`、`docs/13`、`docs/results/phase-1.md`、`src/host/fd_engine_loader.*`、`src/host/fuchidory.cpp`、`tests/ae/*`、`tools/ae/*`、`tools/aefonts/*`）。リセット後に見ると差分はなく、改行コードだけの差だった（片付け済み）。5 時間枠の止めは 90% に変えた（利用者、12/10）。
+2. B: 網点の GPU の単精度の境目を直す（CPU と同じ判定に）。← いまここ
+   - **次の 1 手:** 以前の 5 画素（最大 255/255）は `fd_cli` で浮動小数の入力（`gpu_in_levels` なし、`FD_CLI_INLEVELS=0`）を CPU と GPU で描いたときの差。まず `build/test/golden_20261210/dump_gpu` のフレーム 0 の 2 つ目の描画で再現し、網点を出すかどうかの判定（GPU のカーネル）を CPU の式と並べて、どこで単精度になっているかを見る。8 bit の入力でも同じ種類の差が出るかも確かめる。
+   - test9 の GPU で、基準よりフレーム 3・4 が各 1 画素 1/255 違った（原因未確定）。B の調査のついでに、同じ入力を 2 回描いて GPU の結果が毎回同じかを確かめる。
 3. 組み合わせの試験（sweep）を作る。最適化の前の基準（CPU・GPU の出力と時間）を取る。
 4. 最適化（10 ms）。各経路の出力が基準とビット単位で同じことを確かめながら。
    - 分かっていること: エンジンだけ（fd_cli の GPU 経路）で 1 回 4〜59 ms、AE の中では 9〜830 ms。AE の中でだけかかる分（初回の準備・ログ・AE の GPU 処理との取り合いなど）とエンジン自体の両方。
