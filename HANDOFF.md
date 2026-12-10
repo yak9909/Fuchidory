@@ -22,8 +22,8 @@
 
 1. A: GPU の入力を 8 bit に揃える（`FdGpuWorlds::inLevels`、エンジン API 4）。← いまここ
    - コードは書いた（ブランチ `feat/gpu-inlevels`、commit 済み・未検証）: `src/gpu/fd_cuda.cu` の `inLevel()`（`kExtractAlpha`・`kComposite`）、`fd_cuda.h` の `CompositeParams::inLevels`、`fd_engine_api.h`（API 4、`FdGpuWorlds::inLevels`）、`fd_engine.cpp`、`fuchidory.cpp`（`extra->input->bitdepth == 8` で 255、ログに `bpc`・`levels`、書き出しに `gpu_in_levels`）、`fd_cli.cpp`（`gpu_in_levels` を読む、`FD_CLI_INLEVELS` で上書き）。
-   - 12/10 9 時台、`build.ps1` が 10 分を超えて終わる前に 5 時間枠 93% で止めた。**次の 1 手: `.\build.ps1` を回し直して通るか確かめる**（CUDA のヘッダーの変更で fd_cuda.cu の作り直しが重い）。
-   - 次に: GPU の描画で `bitdepth` が本当に 8 で来るか（ログの `bpc`）を test9 で確かめる。32 で来るなら AEGP の `AEGP_GetProjectBitDepth` に替える → フレーム 0 の CPU と GPU の差が消えることを確認 → `check_test9.py` の KNOWN を外す → docs/09 に D-69 → main にマージ。
+   - 12/10 9 時台、5 時間枠 93% で止めた（リセット 12/10 12:50）。`build.ps1` は通った（約 12 分、CUDA のヘッダーの変更で fd_cuda.cu の作り直しが重い）。`dist/` は API 4 の新しいもの。
+   - **次の 1 手: `pwsh tests/ae/run_test9.ps1` を回す。** GPU の描画で `bitdepth` が本当に 8 で来るか（ログの `bpc`）を test9 で確かめる。32 で来るなら AEGP の `AEGP_GetProjectBitDepth` に替える → フレーム 0 の CPU と GPU の差が消えることを確認 → `check_test9.py` の KNOWN を外す → docs/09 に D-69 → main にマージ。
 2. B: 網点の GPU の単精度の境目を直す（CPU と同じ判定に）。
 3. 組み合わせの試験（sweep）を作る。最適化の前の基準（CPU・GPU の出力と時間）を取る。
 4. 最適化（10 ms）。各経路の出力が基準とビット単位で同じことを確かめながら。
