@@ -8,7 +8,7 @@
 extern "C" {
 #endif
 
-#define FD_ENGINE_API_VERSION 3
+#define FD_ENGINE_API_VERSION 4
 
 #if defined(_WIN32) && defined(FD_ENGINE_DLL)
 #define FD_API __declspec(dllexport)
@@ -46,6 +46,7 @@ typedef struct FdGpuWorlds {
   void* dst; int dstPitchPx, ox0, oy0, ow, oh;         // AE GPU output world
   int wx0, wy0;                                        // origin of the work buffer (layer px at the current downsample)
   void* stream;                                        // AE's CUDA stream for this render (PF_GPUDeviceInfo::command_queuePV; may be null)
+  int inLevels;                                        // D-69: 255 = read the input as an 8 bpc CPU render does; 0 = as given
 } FdGpuWorlds;
 
 typedef struct FdStats { double ms; int contours; char error[256]; } FdStats;

@@ -6,13 +6,10 @@ PASS when:
 - all 9 frames of both runs were written;
 - per frame, no pixel differs between CPU and GPU by more than 1% (3/255 in 8 bpc; docs/results/phase-1.md: the GPU in
   single precision, at most 1/255 seen). Pixels that differ at all are counted and printed.
-- except frame 0 (KNOWN): its differences are printed, not judged. There Fuchidory is applied twice on one layer; the
-  second one gets the first one's result from AE as 8 bits on the CPU (8 bpc project) but as floats on the GPU. Its
-  contours then differ near 50% alpha, and the colours along the line and the halftone dots follow (2026-12-10:
-  the CPU input is the GPU input rounded to 8 bits, exactly; fd_cli on the GPU's input on the CPU gives the AE GPU
-  result but for 5 halftone pixels). docs/results/phase-1.md.
+- frame 0 is judged too (since D-69): there Fuchidory is applied twice on one layer and the second one gets the first
+  one's result from AE as 8 bits on the CPU but as floats on the GPU; the GPU now rounds its input to 8 bits in an
+  8 bpc project, as the CPU gets it (before: 7400 px differed, up to 230/255; after: 105 px, 1/255).
 """
-KNOWN = {0: "stacked effects: the 2nd one's input is 8-bit on the CPU, float on the GPU"}
 import re
 import sys
 from pathlib import Path
@@ -62,10 +59,6 @@ for n in range(9):
         continue
     d = np.abs(ca - ga).max(axis=-1) if ca.ndim == 3 else np.abs(ca - ga)
     big = int((d > 0.01).sum())
-    if n in KNOWN:
-        print(f"known frame {n} ({KNOWN[n]}): max diff {d.max() * 255:.2f}/255, {int((d > 0).sum())} px differ, "
-              f"{big} px by more than 1% (not judged)")
-        continue
     check(big == 0, f"frame {n} ({ca.shape[1]}x{ca.shape[0]} {mode}): max diff {d.max() * 255:.2f}/255, "
                     f"{int((d > 0).sum())} px differ, {big} px by more than 1%")
 print("TEST9 PASS" if ok else "TEST9 FAIL")

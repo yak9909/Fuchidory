@@ -29,10 +29,17 @@ static bool ok(cudaError_t e, const char* what) {
   std::snprintf(gErr, sizeof(gErr), "%s: %s", what, cudaGetErrorString(e)); return false;
 }
 
-__global__ void kExtractAlpha(const float4* src, int pitch, int iw, int ih, float* alpha, int bw, int offx, int offy) {
+// D-69: an input value as the CPU render sees it in an 8 bpc project. The host writes 8 bpc as lround(clamp01(v) * 255)
+// and reads it back as byte / 255.0f; this is the same in float, so the CPU and GPU see bit for bit the same input when
+// AE hands the GPU the floats it would have rounded for the CPU (an effect stacked on another). levels 0: v as given.
+__device__ __forceinline__ float inLevel(float v, float levels) {
+  return levels > 0 ? roundf(fminf(fmaxf(v, 0.0f), 1.0f) * levels) / levels : v;
+}
+
+__global__ void kExtractAlpha(const float4* src, int pitch, int iw, int ih, float* alpha, int bw, int offx, int offy, float levels) {
   const int x = blockIdx.x * blockDim.x + threadIdx.x, y = blockIdx.y * blockDim.y + threadIdx.y;
   if (x >= iw || y >= ih) return;
-  alpha[(size_t)(y + offy) * bw + (x + offx)] = src[(size_t)y * pitch + x].w;
+  alpha[(size_t)(y + offy) * bw + (x + offx)] = inLevel(src[(size_t)y * pitch + x].w, levels);
 }
 
 // Device memory through the device's memory pool where it has one (stream-ordered; freed blocks are kept for reuse, up
@@ -65,13 +72,13 @@ __global__ void kK1(int w, int h, double T, const float* a, unsigned long long* 
   const unsigned long long k = atomicAdd(count, (unsigned long long)nl); if (!out || k + nl > cap) return;
   for (int q = 0; q < nl; q++) { fd::ContourLink L; L.a = la[q]; L.b = lb[q]; L.ax = pa[2 * q]; L.ay = pa[2 * q + 1]; L.bx = pb[2 * q]; L.by = pb[2 * q + 1]; out[k + q] = L; }
 }
-bool contoursFromWorld(const void* src, int srcPitchPx, int iw, int ih, int offx, int offy, int bw, int bh, double T, fd::Loops& loops) {
+bool contoursFromWorld(const void* src, int srcPitchPx, int iw, int ih, int offx, int offy, int bw, int bh, double T, fd::Loops& loops, float inLevels) {
   fd::ProfScope ps("contours.device");
   float* d = nullptr; unsigned long long* cnt = nullptr; fd::ContourLink* L = nullptr; const size_t bytes = (size_t)bw * bh * sizeof(float);
   if (!ok(devAlloc((void**)&d, bytes), "cudaMalloc alpha")) return false;
   bool r = ok(devAlloc((void**)&cnt, 8), "cudaMalloc contours") && ok(cudaMemset(d, 0, bytes), "cudaMemset alpha") && ok(cudaMemset(cnt, 0, 8), "cudaMemset contours");
   if (r && iw > 0 && ih > 0) { const dim3 b(16, 16), g((iw + 15) / 16, (ih + 15) / 16);
-    kExtractAlpha<<<g, b>>>((const float4*)src, srcPitchPx, iw, ih, d, bw, offx, offy); r = ok(cudaGetLastError(), "kExtractAlpha"); }
+    kExtractAlpha<<<g, b>>>((const float4*)src, srcPitchPx, iw, ih, d, bw, offx, offy, inLevels); r = ok(cudaGetLastError(), "kExtractAlpha"); }
   const dim3 g1((unsigned)((bw + 1 + 127) / 128), (unsigned)(bh + 1));
   unsigned long long n = 0;
   if (r) { kK1<<<g1, 128>>>(bw, bh, T, d, cnt, nullptr, 0); r = ok(cudaGetLastError(), "kK1") && ok(cudaMemcpy(&n, cnt, 8, cudaMemcpyDeviceToHost), "down contours"); }
@@ -92,7 +99,8 @@ __global__ void kComposite(const float4* src, int sp, int ix0, int iy0, int iw, 
   const int lx = x + ox0, ly = y + oy0;
   float sb = 0, sg = 0, sr = 0, sa = 0;    // straight source
   if (lx >= ix0 && lx < ix0 + iw && ly >= iy0 && ly < iy0 + ih) {
-    const float4 p = src[(size_t)(ly - iy0) * sp + (lx - ix0)]; sa = p.w;
+    float4 p = src[(size_t)(ly - iy0) * sp + (lx - ix0)];
+    p.x = inLevel(p.x, cp.inLevels); p.y = inLevel(p.y, cp.inLevels); p.z = inLevel(p.z, cp.inLevels); p.w = inLevel(p.w, cp.inLevels); sa = p.w;
     if (cp.premultiplied) { if (sa > 1e-6f) { sb = p.x / sa; sg = p.y / sa; sr = p.z / sa; } } else { sb = p.x; sg = p.y; sr = p.z; } }
   const size_t bi = (size_t)(ly - wy0) * bw + (lx - wx0);
   const float as0 = sa, as = as0 * cp.srcOp;

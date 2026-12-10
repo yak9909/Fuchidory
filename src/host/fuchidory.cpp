@@ -474,10 +474,13 @@ PF_Err SmartRenderGPU(PF_InData* in_data, PF_OutData* out_data, PF_SmartRenderEx
       w.dst = outMem; w.dstPitchPx = (int)(out->rowbytes / 16); w.ox0 = (int)ox0; w.oy0 = (int)oy0; w.ow = (int)ow; w.oh = (int)oh; w.wx0 = (int)wx0; w.wy0 = (int)wy0;
       // AE's stream: the engine waits for what AE queued on it (the input world) before it starts on its own stream
       PF_GPUDeviceInfo dev; AEFX_CLR_STRUCT(dev); w.stream = gs->GetDeviceInfo(in_data->effect_ref, extra->input->device_index, &dev) == PF_Err_NONE ? dev.command_queuePV : nullptr;
+      // D-69: in an 8 bpc project the CPU render gets 8-bit input (an effect below gives it rounded) while the GPU gets
+      // floats; read them as the CPU does, so that both draw the same
+      w.inLevels = extra->input->bitdepth == 8 ? 255 : 0;
       FdStats st; std::memset(&st, 0, sizeof(st));
       const int rc = E->renderGPU(&pc, &fr, &w, &st);
-      Log("gpu engine#%d in %ld,%ld %ldx%ld out %ld,%ld %ldx%ld pitch %ld/%ld stream %p rc %d %s %.1f ms", E->generation, (long)ix0, (long)iy0, (long)iw, (long)ih, (long)ox0, (long)oy0, (long)ow, (long)oh,
-          (long)in->rowbytes, (long)out->rowbytes, w.stream, rc, st.error, st.ms);
+      Log("gpu engine#%d in %ld,%ld %ldx%ld out %ld,%ld %ldx%ld pitch %ld/%ld stream %p bpc %d levels %d rc %d %s %.1f ms", E->generation, (long)ix0, (long)iy0, (long)iw, (long)ih, (long)ox0, (long)oy0, (long)ow, (long)oh,
+          (long)in->rowbytes, (long)out->rowbytes, w.stream, (int)extra->input->bitdepth, w.inLevels, rc, st.error, st.ms);
       if (rc == 4) err = PF_Interrupt_CANCEL;
       else if (rc) { PF_SPRINTF(out_data->return_msg, "Fuchidory: %s", st.error); err = rc == 2 ? PF_Err_OUT_OF_MEMORY : PF_Err_INTERNAL_STRUCT_DAMAGED; }
       std::string capDir;
@@ -488,7 +491,8 @@ PF_Err SmartRenderGPU(PF_InData* in_data, PF_OutData* out_data, PF_SmartRenderEx
           for (A_long y = 0; y < fh; y++) for (A_long x = 0; x < fw; x++) { const float* s = &from[((size_t)y * fw + x) * 4]; float* d = &to[((size_t)(y + y0 - wy0) * bw + (x + x0 - wx0)) * 4];
             d[0] = s[2]; d[1] = s[1]; d[2] = s[0]; d[3] = s[3]; } };
         if (!r1 && !r2) { place(wi, ix0, iy0, iw, ih, src); place(wo, ox0, oy0, ow, oh, dst);
-          const std::string id = fdcap::write(capDir, CaptureText(in_data, *R, pc, fr, "gpu", "float32", ix0, iy0, iw, ih, ox0, oy0, ow, oh, wx0, wy0, st, rc, E->generation), bw, bh, src, dst);
+          const std::string id = fdcap::write(capDir, CaptureText(in_data, *R, pc, fr, "gpu", "float32", ix0, iy0, iw, ih, ox0, oy0, ow, oh, wx0, wy0, st, rc, E->generation) +
+            "gpu_in_levels " + std::to_string(w.inLevels) + "\n", bw, bh, src, dst);
           Log("capture %s\\%s", capDir.c_str(), id.c_str()); }
         else Log("capture failed: reading the GPU worlds (%d %d)", r1, r2);
       }
