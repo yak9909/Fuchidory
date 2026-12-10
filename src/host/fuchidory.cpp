@@ -480,6 +480,11 @@ PF_Err SmartRenderGPU(PF_InData* in_data, PF_OutData* out_data, PF_SmartRenderEx
       // floats; read them as the CPU does, so that both draw the same
       w.inLevels = extra->input->bitdepth == 8 ? 255 : 0;
       FdStats st; std::memset(&st, 0, sizeof(st));
+      // debug, FUCHIDORY_TIME_WAIT: how long AE's own queued work on the input takes before Fuchidory can start (reading one
+      // pixel waits for AE's stream first). Changes nothing drawn; only for measuring (12/10)
+      if (Logging() && std::getenv("FUCHIDORY_TIME_WAIT") && E->readGpuWorld && iw > 0 && ih > 0) {
+        float px[4]; const double t0 = NowMs(); const int rr = E->readGpuWorld(inMem, w.srcPitchPx, 1, 1, w.stream, px);
+        Log("gpu wait for AE's input %.1f ms (rc %d)", NowMs() - t0, rr); }
       const int rc = E->renderGPU(&pc, &fr, &w, &st);
       Log("gpu engine#%d in %ld,%ld %ldx%ld out %ld,%ld %ldx%ld pitch %ld/%ld stream %p bpc %d levels %d rc %d %s %.1f ms", E->generation, (long)ix0, (long)iy0, (long)iw, (long)ih, (long)ox0, (long)oy0, (long)ow, (long)oh,
           (long)in->rowbytes, (long)out->rowbytes, w.stream, (int)extra->input->bitdepth, w.inLevels, rc, st.error, st.ms);

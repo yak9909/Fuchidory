@@ -96,6 +96,8 @@ pwsh tests/ae/run_sweep.ps1                                                     
 - **A ドライブ（作業フォルダー）の空きが少ない**（12/10 に約 600 MB）。1080p の TIFF は 1 枚 8 MB、`-Dump` は 1 回で数百 MB。sweep で一度いっぱいになり、aerender が「ディスク容量が不足しています」で止まった。sweep の画像は C の `%LOCALAPPDATA%\fuchidory_test\sweep` に書く（`run_sweep.ps1 -Frames`）。出力モジュールの形式とチャンネルはスクリプトからは読み取り専用で、PNG には変えられない。
 - **AE の TIFF の 4 つ目のチャンネル（不透明度）は「種類の指定なし」（ExtraSamples 0）**。PIL は RGB として読み、不透明度を捨てる。`check_test9.py` は生のまま読む。中身は乗算済み（黒でマット）なので、目で見るときは灰色の上に乗算済みとして重ねる。
 - 判定に既知の差を書ける（`check_test9.py` の `KNOWN`、名前ごと）。sweep の frame 15（段階の補間の切れ目の 1 画素）が既知（回答待ち）。
+- `FUCHIDORY_TIME_WAIT=1`（`FUCHIDORY_LOG` と一緒に）: GPU の描画の前に、AE が入力に積んだ処理を待つ時間をログに出す（`gpu wait for AE's input`）。描画の結果は変わらない。12/10 の test9 では 3 ms 以下。
+- AE の中の時間はばらつきが大きい（同じ版で test9 の GPU の中央値が 53 ms と 30 ms）。速さは何回か回して比べるか、fd_cli（慣らし後の最小）で比べる。
 
 ## 5. 結果の記録
 
