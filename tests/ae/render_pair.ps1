@@ -51,8 +51,10 @@ foreach ($m in "cpu", "gpu") {
     # aerender can exit 0 although its AE died ("Unable to receive"): read the log
     if ($t -match "aerender ERROR|Unable to receive") { Write-Host "WARNING ($m): aerender reported an error (AE host crashed?)" }
     $total = [regex]::Match($t, "合計経過時間 : ([^\r\n]+)")
-    $frames = ([regex]::Matches($t, "\((\d+)\): ")).Count
+    # (not $frames: PowerShell's names ignore case, and that would overwrite -Frames for the next run: 12/10, the GPU's
+    # dumps went to a folder named after the CPU run's frame count)
+    $nDone = ([regex]::Matches($t, "\((\d+)\): ")).Count
     Write-Host ("{0}: {1} frames, render {2} (MFR {3}; with OFF, render / frames = time per frame), aerender exit {4}" -f
-        $m, $frames, $(if ($total.Success) { $total.Groups[1].Value } else { "(no total)" }), $Mfr, $p.ExitCode)
+        $m, $nDone, $(if ($total.Success) { $total.Groups[1].Value } else { "(no total)" }), $Mfr, $p.ExitCode)
 }
 Remove-Item env:FUCHIDORY_CACHE_SALT -ErrorAction SilentlyContinue
