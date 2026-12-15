@@ -2,9 +2,18 @@
 
 `/clear` の後や別のセッションで再開するときは、ここの「再開の手順」から読む。区切りごとに更新して commit・push する。
 
-## 再開の手順（最新: 2026-12-15）
+## 再開の手順（最新: 2026-12-16）
 
-### 12/15 夜の区切り（まずここから）
+### Fuchidory2（12/16、まずここから）
+
+利用者の依頼（12/15）: imozuru の資料（`~/research/2d-stroke-outline/`）を参考に縁取りを一から組み直し、`Fuchidory2.aex` を作る（今の Fuchidory はパストリミングが不安定で崩れがある。質が良ければ移行も考える）。範囲は利用者が「おすすめ（A）」を選んだ: 縁取り＋トリミング＋線端＋破線＋線に沿うグラデーション。破線は「形に固定」（利用者の決定）。利用者は離席中で「判断が要るものは、できることを全部終えてからまとめて報告」。
+
+- 設計 `docs/superpowers/specs/2026-12-15-fuchidory2-design.md`（承認済み）、手順 `docs/superpowers/plans/2026-12-16-fuchidory2.md`、結果 `docs/results/fuchidory2.md`。
+- ブランチ `feat/fuchidory2`（push 済み）。`dist/Fuchidory2.aex` はビルド済み（AE で今の Fuchidory と並べて使える）。
+- 台帳（判断の一覧）: `.superpowers/sdd/2026-12-16-fuchidory2/progress.md`（git の対象外）。
+- 確かめ: `./build.ps1 -Target fd2_tests` → `build/Release/fd2_tests.exe`（61 個）。AE: `tests/ae2/run.ps1`（利用者の AE が閉じているときだけ）→ FD2 PASS。
+
+### 12/15 夜の区切り（今の Fuchidory の高速化）
 
 **済み 5（`feat/batch-contours`）を main にマージ・push した（`7e655ae`）。** 本番用のビルド（`fd_cuda.obj` 12/15 23:10）で AE の test9・sweep を回し、全 160 フレーム（CPU・GPU）が基準と画素で完全に同じ（`compare_golden.py`: pixel data different: 0）。記録は `docs/results/phase-1.md` の「最適化 2」、Clipper の変更は `third_party/clipper2/README_FUCHIDORY.txt` に書いた。
 
