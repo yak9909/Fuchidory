@@ -1,0 +1,71 @@
+#include "check.h"
+#include "shapes.h"
+#include "fd2_render.h"
+#include "fd2_contour.h"
+#include <algorithm>
+using namespace fd2;
+using namespace fd2t;
+
+static std::vector<float> rgbaOf(const Img& a) { std::vector<float> s(a.size() * 4); for (size_t i = 0; i < a.size(); i++) { s[4 * i] = 1; s[4 * i + 1] = 1; s[4 * i + 2] = 1; s[4 * i + 3] = a[i]; } return s; }
+static Image layer(const Img& a, int w, int h, const Params2& p, bool brute = false) { const auto s = rgbaOf(a); return strokeLayer(RenderInput{ s.data(), w, h, Mat2() }, p, brute); }
+static bool finite(const Image& im) { for (float v : im.px) if (!std::isfinite(v)) return false; return true; }
+static double maxAlphaDiff(const Image& a, const Image& b) { double m = 0; for (size_t i = 3; i < a.px.size(); i += 4) m = std::max(m, (double)std::fabs(a.px[i] - b.px[i])); return m; }
+
+static std::vector<Img> shapesSet() { return { rect(200, 200, 50, 50, 150, 150), ring(200, 200, 100, 100, 70, 30), cshape(200, 200, 100, 100, 70, 35, 6) }; }
+
+TEST(render_untrimmed_equals_band) {
+  for (const Img& a : shapesSet()) for (Join j : { Join::Round, Join::Miter }) {
+    Params2 p; p.size = 12; p.join = j; const Image im = layer(a, 200, 200, p); CHECK(finite(im));
+    Params2 q = p; const BandGeom g = buildBand(prepareContours(a.data(), 200, 200, q), q); double worst = 0;
+    for (int y = 0; y < 200; y++) for (int x = 0; x < 200; x++) worst = std::max(worst, std::fabs(im.px[4 * (y * 200 + x) + 3] - bandCoverage(g, x + 0.5, y + 0.5)));
+    CHECK_NEAR(worst, 0, 1e-6);
+    float mx = 0; for (size_t i = 3; i < im.px.size(); i += 4) mx = std::max(mx, im.px[i]); CHECK_NEAR(mx, 1, 1e-6);   // something is drawn
+  }
+}
+TEST(render_trim_full_equals_band) {
+  for (const Img& a : shapesSet()) { Params2 p; p.size = 12; const Image u = layer(a, 200, 200, p); p.trim = true; p.trimStart = 0; p.trimEnd = 1; CHECK_NEAR(maxAlphaDiff(u, layer(a, 200, 200, p)), 0, 1e-9); }
+}
+TEST(render_trim_999_differs_only_near_start) {
+  const Img a = disc(200, 200, 100, 100, 60);
+  for (Cap c : { Cap::Butt, Cap::Round }) {
+    Params2 p; p.size = 12; p.cap = c; const Image u = layer(a, 200, 200, p);
+    p.trim = true; p.trimEnd = 0.999; const Image t = layer(a, 200, 200, p); CHECK(finite(t));
+    // the start point: the top of the centerline circle (radius 66)
+    double far = 0;
+    for (int y = 0; y < 200; y++) for (int x = 0; x < 200; x++) if (std::fabs(u.px[4 * (y * 200 + x) + 3] - t.px[4 * (y * 200 + x) + 3]) > 1e-6) far = std::max(far, std::hypot(x + 0.5 - 100, y + 0.5 - 34));
+    CHECK(far <= 12 + 2);
+    CHECK_NEAR(t.px[4 * (100 * 200 + 166) + 3], 1, 1e-9);   // (166, 100): on the centerline at the right, drawn
+  }
+}
+TEST(render_trim_zero_empty) {
+  const Img a = disc(200, 200, 100, 100, 60);
+  for (double s : { 0.0, 0.3 }) for (Cap c : { Cap::Butt, Cap::Round, Cap::Square }) {
+    Params2 p; p.size = 12; p.cap = c; p.trim = true; p.trimStart = s; p.trimEnd = s; const Image t = layer(a, 200, 200, p);
+    double m = 0; for (size_t i = 3; i < t.px.size(); i += 4) m = std::max(m, (double)t.px[i]); CHECK_NEAR(m, 0, 0);
+  }
+}
+TEST(render_grid_matches_bruteforce) {
+  for (const Img& a : shapesSet()) for (int mode = 0; mode < 3; mode++) {
+    Params2 p; p.size = 12; p.fill = Fill::Along; p.repeat = 2;
+    if (mode >= 1) { p.trim = true; p.trimStart = 0.1; p.trimEnd = 0.7; p.cap = Cap::Round; }
+    if (mode == 2) { p.dash = true; p.dashLen = 15; p.gapLen = 7; p.join = Join::Miter; }
+    const Image g = layer(a, 200, 200, p, false), b = layer(a, 200, 200, p, true);
+    CHECK(g.px == b.px);
+  }
+}
+TEST(render_composite_modes) {
+  const int w = 120, h = 120; const Img a = disc(w, h, 60, 60, 30);
+  std::vector<float> src(w * h * 4); for (int i = 0; i < w * h; i++) { src[4 * i] = 1; src[4 * i + 1] = 0; src[4 * i + 2] = 0; src[4 * i + 3] = a[i] * 0.5f; }
+  Params2 p; p.size = 10; p.threshold = 0.2; p.position = Position::Center; p.color = { 1, 1, 1, 1 };
+  std::vector<float> out(w * h * 4);
+  auto px = [&](int x, int y, int c) { return out[4 * (y * w + x) + c]; };
+  p.composite = Composite::Behind; render(RenderInput{ src.data(), w, h, Mat2() }, p, out.data());
+  CHECK_NEAR(px(60, 60, 0), 1, 1e-6); CHECK_NEAR(px(60, 60, 1), 0, 1e-6);       // the source's middle: red
+  CHECK(px(60, 31, 1) > 0.4);                                                   // on the contour: the white stroke shows under the half-transparent red
+  p.composite = Composite::Front; render(RenderInput{ src.data(), w, h, Mat2() }, p, out.data());
+  CHECK_NEAR(px(60, 31, 1), 1, 1e-6);                                           // white on top
+  CHECK_NEAR(px(60, 60, 1), 0, 1e-6);
+  p.composite = Composite::Inside; render(RenderInput{ src.data(), w, h, Mat2() }, p, out.data());
+  CHECK_NEAR(px(60, 26, 3), 0, 1e-6);                                           // outside the source: nothing
+  CHECK_NEAR(px(5, 5, 0), 0, 0); CHECK_NEAR(px(5, 5, 3), 0, 0);                 // transparent stays 0 (straight output)
+}
