@@ -107,32 +107,34 @@ namespace Clipper2Lib {
 	//displays, which is the orientation used in Clipper's development.
 	///////////////////////////////////////////////////////////////////
 
-	struct Active {
+	// Fuchidory: the fields every scanbeam reads for every edge come first (one 64-byte cache line), the rest after them.
+	struct alignas(64) Active {
 		Point64 bot;
 		Point64 top;
 		int64_t curr_x = 0;		//current (updated at every new scanline)
 		double dx = 0.0;
-		int wind_dx = 1;			//1 or -1 depending on winding direction
-		int wind_cnt = 0;
-		int wind_cnt2 = 0;		//winding count of the opposite polytype
-		OutRec* outrec = nullptr;
 		//AEL: 'active edge list' (Vatti's AET - active edge table)
 		//     a linked list of all edges (from left to right) that are present
 		//     (or 'active') within the current scanbeam (a horizontal 'beam' that
 		//     sweeps from bottom to top over the paths in the clipping operation).
-		Active* prev_in_ael = nullptr;
 		Active* next_in_ael = nullptr;
-		//SEL: 'sorted edge list' (Vatti's ST - sorted table)
-		//     linked list used when sorting edges into their new positions at the
-		//     top of scanbeams, but also (re)used to process horizontals.
-		Active* prev_in_sel = nullptr;
+		JoinWith join_with = JoinWith::None;
+		int wind_dx = 1;			//1 or -1 depending on winding direction
+		// ---- 64 bytes
+		Active* prev_in_ael = nullptr;
+		int wind_cnt = 0;
+		int wind_cnt2 = 0;		//winding count of the opposite polytype
+		OutRec* outrec = nullptr;
+		//SEL: 'sorted edge list' (Vatti's ST - sorted table): the horizontals still to be processed
+		//     (the edges' new order at the top of a scanbeam is sorted in ClipperBase::sort_ instead)
 		Active* next_in_sel = nullptr;
-		Active* jump = nullptr;
 		Vertex* vertex_top = nullptr;
 		LocalMinima* local_min = nullptr;  // the bottom of an edge 'bound' (also Vatti)
 		bool is_left_bound = false;
-		JoinWith join_with = JoinWith::None;
 	};
+
+	// Fuchidory: an edge and its x at the top of the scanbeam (ClipperBase::BuildIntersectList)
+	struct SortEdge { int64_t x; Active* e; };
 
 	struct LocalMinima {
 		Vertex* vertex;
@@ -210,6 +212,7 @@ namespace Clipper2Lib {
 		std::vector<Vertex*> vertex_lists_;
 		std::priority_queue<int64_t> scanline_list_;
 		IntersectNodeList intersect_nodes_;
+		std::vector<SortEdge> sort_, sort_tmp_;
     HorzSegmentList horz_seg_list_;
 		std::vector<HorzJoin> horz_join_list_;
 		void Reset();
@@ -232,7 +235,7 @@ namespace Clipper2Lib {
 		inline void UpdateEdgeIntoAEL(Active *e);
 		void IntersectEdges(Active &e1, Active &e2, const Point64& pt);
 		inline void DeleteFromAEL(Active &e);
-		inline void AdjustCurrXAndCopyToSEL(const int64_t top_y);
+		bool AdjustCurrX(const int64_t top_y);
 		void DoIntersections(const int64_t top_y);
 		void AddNewIntersectNode(Active &e1, Active &e2, const int64_t top_y);
 		bool BuildIntersectList(const int64_t top_y);
