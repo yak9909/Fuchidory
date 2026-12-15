@@ -97,7 +97,7 @@ static void halftone(float* SP, float* SA, const std::vector<float>& NC, int bw,
 }
 
 namespace {
-struct Island { Loops S, C, N, F, outer, inner; std::vector<int> tables; std::vector<PathTable> FT; };
+struct Island { Loops S, C, N, F, nearL, blurL, outer, inner; std::vector<int> tables; std::vector<PathTable> FT; };
 }
 
 void renderBorder(const Params& A, const Frame& Fr, Border& out, Accel* accel) {
@@ -158,11 +158,20 @@ void renderBorder(const Params& A, const Frame& Fr, Border& out, Accel* accel) {
   // A-4 / A-5 edges per island
   const bool isGrad = A.fill == Fill::Gradient, trimming = A.trimOn || A.dashOn;
   const bool needPath = trimming || (isGrad && A.gshape == GShape::Along);
-  std::vector<Island> islands;
+  const double B = clampd(A.blur, 0, 200) / 100 * size; const bool useBlur = B / aaW > 1.5;
+  std::vector<Island> islands, all;
   if (size > 0) for (const auto& gl : groups) {
     Island I; I.S = gl;
     I.C = polyOn ? polygonize(gl, A, w2l, l2w, A.frame, farOuter, 1.5 * mDet(w2l) * aaW, 0.5 * size * mDet(w2l), std::fabs(Df) * mDet(w2l)) : gl;
-    I.N = offsetLoops(gl, Dn, join, ml); I.F = offsetLoops(I.C, Df, join, ml);
+    all.push_back(std::move(I)); }
+  // each island's edges (N, F), the near edge half a pixel out (nearL: its mask) and the blur's edge (blurL), all at once:
+  // none depends on another
+  parallelItems((int)all.size() * 4, [&](int k) { Island& I = all[k / 4];
+    if (k % 4 == 0) I.F = offsetLoops(I.C, Df, join, ml);
+    else if (k % 4 == 1) I.nearL = offsetLoops(I.S, Dn + (farOuter ? -0.5 : 0.5) * aaW, join, ml);
+    else if (k % 4 == 2) I.N = offsetLoops(I.S, Dn, join, ml);
+    else if (useBlur) I.blurL = offsetLoops(I.C, Df + (farOuter ? -1 : 1) * B / 2, join, ml); });
+  for (auto& I : all) {
     I.outer = farOuter ? I.F : I.N; I.inner = farOuter ? I.N : I.F;
     if (I.outer.empty()) continue;
     islands.push_back(std::move(I));
@@ -313,7 +322,6 @@ void renderBorder(const Params& A, const Frame& Fr, Border& out, Accel* accel) {
   tick("path");
 
   // ===== pixel stage (A-5 .. A-9) =====
-  const double B = clampd(A.blur, 0, 200) / 100 * size; const bool useBlur = B / aaW > 1.5;
   if (A.htOn) { NC.assign(npx, farOuter ? 1.0f : 0.0f); if (devBorder && !accel->ncBegin(farOuter ? 1.0f : 0.0f)) toHost(); }
   std::vector<float> lut; if (isGrad) lut = buildLUT(A.stops, A.interp, 2048);
   const double ang = A.linAngle * PI / 180, ldx = std::cos(ang), ldy = std::sin(ang);
@@ -342,8 +350,7 @@ void renderBorder(const Params& A, const Frame& Fr, Border& out, Accel* accel) {
     for (int attempt = 0; attempt < 2; attempt++) { bool devFail = false; // (attempt 1: the device failed partway, the island again on the host)
     const bool pathMode = (trimming || (gAlong && !outlineMode)) && !I.tables.empty();
     const bool blurPath = useBlur && pathMode, acc = pathMode && gAlong;
-    const Loops nearL = offsetLoops(I.S, Dn + (farOuter ? -0.5 : 0.5) * aaW, join, ml);
-    Loops blurL; if (useBlur) blurL = offsetLoops(I.C, Df + (farOuter ? -1 : 1) * B / 2, join, ml);
+    const Loops &nearL = I.nearL, &blurL = I.blurL;
     const bool acrossMode = isGrad && A.gshape == GShape::Across;
     // docs/12 step 2: an island's masks on the device, when the border is there; step 4: an island drawn per contour
     // (pathMode) is drawn there too (devPath: its V and colour sums stay on the device)

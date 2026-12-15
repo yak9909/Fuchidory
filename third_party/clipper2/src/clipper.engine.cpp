@@ -199,25 +199,6 @@ namespace Clipper2Lib {
   }
 
 
-  inline Active* ExtractFromSEL(Active* ae)
-  {
-    Active* res = ae->next_in_sel;
-    if (res)
-      res->prev_in_sel = ae->prev_in_sel;
-    ae->prev_in_sel->next_in_sel = res;
-    return res;
-  }
-
-
-  inline void Insert1Before2InSEL(Active* ae1, Active* ae2)
-  {
-    ae1->prev_in_sel = ae2->prev_in_sel;
-    if (ae1->prev_in_sel)
-      ae1->prev_in_sel->next_in_sel = ae1;
-    ae1->next_in_sel = ae2;
-    ae2->prev_in_sel = ae1;
-  }
-
   inline bool IsMaxima(const Vertex& v)
   {
     return ((v.flags & VertexFlags::LocalMax) != VertexFlags::None);
@@ -2101,21 +2082,23 @@ namespace Clipper2Lib {
   }
 
 
-  inline void ClipperBase::AdjustCurrXAndCopyToSEL(const int64_t top_y)
+  // Fuchidory: each edge's x at the top of the scanbeam, also laid side by side in sort_ (in AEL order). Returns whether
+  // any edge has to change places.
+  bool ClipperBase::AdjustCurrX(const int64_t top_y)
   {
-    Active* e = actives_;
-    sel_ = e;
-    while (e)
+    sort_.clear();
+    bool sorted = true;
+    int64_t prev_x = std::numeric_limits<int64_t>::min();
+    for (Active* e = actives_; e; e = e->next_in_ael)
     {
-      e->prev_in_sel = e->prev_in_ael;
-      e->next_in_sel = e->next_in_ael;
-      e->jump = e->next_in_sel;
-      if (e->join_with == JoinWith::Left)
-        e->curr_x = e->prev_in_ael->curr_x; // also avoids complications
-      else
-        e->curr_x = TopX(*e, top_y);
-      e = e->next_in_ael;
+      // (join_with Left: the x of the edge before it, which also avoids complications)
+      const int64_t x = e->join_with == JoinWith::Left ? prev_x : TopX(*e, top_y);
+      e->curr_x = x;
+      if (x < prev_x) sorted = false;
+      sort_.push_back(SortEdge{ x, e });
+      prev_x = x;
     }
+    return !sorted;
   }
 
   bool ClipperBase::ExecuteInternal(ClipType ct, FillRule fillrule, bool use_polytrees)
@@ -2385,54 +2368,37 @@ namespace Clipper2Lib {
 
     //Calculate edge positions at the top of the current scanbeam, and from this
     //we will determine the intersections required to reach these new positions.
-    AdjustCurrXAndCopyToSEL(top_y);
+    if (!AdjustCurrX(top_y)) return false;
     //Find all edge intersections in the current scanbeam using a stable merge
     //sort that ensures only adjacent edges are intersecting. Intersect info is
     //stored in FIntersectList ready to be processed in ProcessIntersectList.
     //Re merge sorts see https://stackoverflow.com/a/46319131/359538
-
-    Active* left = sel_, * right, * l_end, * r_end, * curr_base, * tmp;
-
-    while (left && left->jump)
+    // Fuchidory: the same bottom-up merge sort as the original's linked lists (runs of 1, 2, 4 ... edges merged in pairs
+    // from the left, an intersection for every remaining left edge, last first, when a right edge goes before them), so
+    // intersect_nodes_ holds the same nodes in the same order (std::sort after this is not stable: the order matters).
+    // On arrays, and runs already in order are left as they are.
+    const size_t n = sort_.size();
+    sort_tmp_.resize(n);
+    SortEdge* a = sort_.data(), * t = sort_tmp_.data();
+    for (size_t run = 1; run < n; run *= 2)
     {
-      Active* prev_base = nullptr;
-      while (left && left->jump)
+      for (size_t lo = 0; lo + run < n; lo += 2 * run)
       {
-        curr_base = left;
-        right = left->jump;
-        l_end = right;
-        r_end = right->jump;
-        left->jump = r_end;
-        while (left != l_end && right != r_end)
+        const size_t mid = lo + run, hi = std::min(n, mid + run);
+        if (a[mid - 1].x <= a[mid].x) continue;
+        size_t l = lo, r = mid, o = lo;
+        while (l < mid && r < hi)
         {
-          if (right->curr_x < left->curr_x)
+          if (a[r].x < a[l].x)
           {
-            tmp = right->prev_in_sel;
-            for (; ; )
-            {
-              AddNewIntersectNode(*tmp, *right, top_y);
-              if (tmp == left) break;
-              tmp = tmp->prev_in_sel;
-            }
-
-            tmp = right;
-            right = ExtractFromSEL(tmp);
-            l_end = right;
-            Insert1Before2InSEL(tmp, left);
-            if (left == curr_base)
-            {
-              curr_base = tmp;
-              curr_base->jump = r_end;
-              if (!prev_base) sel_ = curr_base;
-              else prev_base->jump = curr_base;
-            }
+            for (size_t k = mid; k-- > l; ) AddNewIntersectNode(*a[k].e, *a[r].e, top_y);
+            t[o++] = a[r++];
           }
-          else left = left->next_in_sel;
+          else t[o++] = a[l++];
         }
-        prev_base = curr_base;
-        left = r_end;
+        while (l < mid) t[o++] = a[l++];
+        std::copy(t + lo, t + o, a + lo);  // (what is left of the right run is in place)
       }
-      left = sel_;
     }
     return intersect_nodes_.size() > 0;
   }
