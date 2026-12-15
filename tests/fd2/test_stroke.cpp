@@ -84,6 +84,18 @@ TEST(stroke_no_seam_at_vertices) {
   for (int i = 10; i < 20; i++) for (double r : { 52.0, 48.0 }) { const double t = i * PI / 180, x = 100 + r * std::sin(t), y = 100 - r * std::cos(t);   // on a vertex's radius, 2 px out / in
     CHECK_NEAR(pieceDistance(P, s, 5, Cap::Butt, x, y).sd, -3, 0.01); }
 }
+// a hairpin path (a thin slit): as the end moves on past the U-turn, the end plane must not cut the other leg away
+TEST(stroke_end_past_u_turn_keeps_area) {
+  Path P; P.contour = 0; P.pts = { 0, 0, 100, 0, 100, 6, 0, 6 }; P.cum = arcTable(P.pts); P.L = P.cum.back();
+  Params2 p; p.size = 16; p.cap = Cap::Round; double prev = -1; bool mono = true;
+  for (double b = 98; b <= 125; b += 0.5) {
+    const PieceShape s = shapeOf(Interval{ 0, 40, b, EndKind::Trim, EndKind::Trim, false }, p); int n = 0;
+    for (int y = -12; y <= 18; y++) for (int x = 20; x <= 115; x++) if (pieceDistance(P, s, 8, Cap::Round, x + 0.5, y + 0.5).sd <= 0) n++;
+    if (n < prev) { mono = false; std::printf("  area %d -> %d at b = %.1f\n", (int)prev, n, b); }
+    prev = n;
+  }
+  CHECK(mono);
+}
 TEST(stroke_cap_color) {
   const Path P = bigSquare(); const PieceShape s = shape(20, 50, Cap::Round);
   CHECK_NEAR(at(P, s, Cap::Round, 20, 0).s, 20, 1e-9);

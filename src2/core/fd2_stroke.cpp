@@ -108,8 +108,12 @@ StrokeSample evalPrim(const Prim& q, double px, double py) {
       const double ex = q.bx - q.ax, ey = q.by - q.ay, len = hyp(ex, ey); if (len < 1e-12) return { BIG, q.s0 };
       const double tx = ex / len, ty = ey / len, u = dx * tx + dy * ty, v = -dx * ty + dy * tx, t = clampd(u / len, 0, 1);
       double sd = hyp(u - t * len, v) - q.h;
-      if (q.clipA) sd = std::max(sd, -((px - q.cax) * q.ctax + (py - q.cay) * q.ctay));
-      if (q.clipB) sd = std::max(sd, (px - q.cbx) * q.ctbx + (py - q.cby) * q.ctby);
+      // the end planes cut only the capsule's round ends (u outside [0, len]): those are what could reach past a cut. The
+      // body is never cut, so a leg that comes back past the end (a U-turn in a thin slit) is not cut away
+      if (u < 0 || u > len) {
+        if (q.clipA) sd = std::max(sd, -((px - q.cax) * q.ctax + (py - q.cay) * q.ctay));
+        if (q.clipB) sd = std::max(sd, (px - q.cbx) * q.ctbx + (py - q.cby) * q.ctby);
+      }
       return { sd, q.s0 + t * (q.s1 - q.s0) };
     }
     case PrimKind::Disk: return { hyp(dx, dy) - q.h, q.s0 };
