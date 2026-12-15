@@ -8,7 +8,7 @@ using namespace fd2t;
 
 static std::vector<float> rgbaOf(const Img& a) { std::vector<float> s(a.size() * 4); for (size_t i = 0; i < a.size(); i++) { s[4 * i] = 1; s[4 * i + 1] = 1; s[4 * i + 2] = 1; s[4 * i + 3] = a[i]; } return s; }
 static Image layer(const Img& a, int w, int h, const Params2& p, bool brute = false) { const auto s = rgbaOf(a); return strokeLayer(RenderInput{ s.data(), w, h, Mat2() }, p, brute); }
-static bool finite(const Image& im) { for (size_t i = 0; i < im.px.size(); i++) { const float v = im.px[i]; if (!std::isfinite(v) || v < 0 || v > 1 + 1e-6) return false; } return true; }
+static bool finite(const Image& im) { for (size_t i = 0; i < im.px.size(); i++) { const float v = im.px[i]; if (!std::isfinite(v) || v < 0 || v > 1 + 1e-6) { std::printf("  bad value %g at pixel %d channel %d\n", v, (int)(i / 4), (int)(i % 4)); return false; } } return true; }
 static double maxAlphaDiff(const Image& a, const Image& b) { double m = 0; for (size_t i = 3; i < a.px.size(); i += 4) m = std::max(m, (double)std::fabs(a.px[i] - b.px[i])); return m; }
 
 static std::vector<Img> shapesSet() { return { rect(200, 200, 50, 50, 150, 150), ring(200, 200, 100, 100, 70, 30), cshape(200, 200, 100, 100, 70, 35, 6) }; }
@@ -104,6 +104,19 @@ TEST(render_grid_matches_bruteforce) {
     if (mode == 2) { p.dash = true; p.dashLen = 15; p.gapLen = 7; p.join = Join::Miter; }
     const Image g = layer(a, 200, 200, p, false), b = layer(a, 200, 200, p, true);
     CHECK(g.px == b.px);
+  }
+}
+// thin bars with an inside stroke wider than they are (no centerline: their colour comes from the nearest paths)
+TEST(render_grid_matches_bruteforce_thin) {
+  Img a = rect(200, 200, 30, 30, 170, 36);
+  for (int i = 0; i < 5; i++) a = unite(a, rect(200, 200, 30 + 30 * i, 50, 34 + 30 * i, 180));
+  a = unite(a, ring(200, 200, 100, 120, 40, 25));
+  for (int mode = 0; mode < 3; mode++) {
+    Params2 p; p.size = 20; p.position = Position::Inside; p.fill = Fill::Along; p.repeat = 2;
+    if (mode >= 1) { p.dash = true; p.dashLen = 12; p.gapLen = 6; p.cap = Cap::Round; }
+    if (mode == 2) { p.trim = true; p.trimEnd = 0.6; }
+    const Image g = layer(a, 200, 200, p, false), b = layer(a, 200, 200, p, true);
+    CHECK(finite(g)); CHECK(g.px == b.px);
   }
 }
 TEST(render_composite_modes) {

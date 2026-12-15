@@ -21,6 +21,15 @@ struct BoxGrid {
       for (int cy = cy0; cy <= cy1; cy++) for (int cx = cx0; cx <= cx1; cx++) cells[(size_t)cy * nx + cx].push_back(i);
     }
   }
+  // every item whose box (grown by expand) touches the square of half size R around (x, y), each once, ascending
+  void around(double x, double y, double R, std::vector<int>& out) const {
+    out.clear();
+    if (brute) { out = all; return; }
+    const int cx0 = std::max(0, (int)std::floor((x - R) / cell)), cy0 = std::max(0, (int)std::floor((y - R) / cell));
+    const int cx1 = std::min(nx - 1, (int)std::floor((x + R) / cell)), cy1 = std::min(ny - 1, (int)std::floor((y + R) / cell));
+    for (int cy = cy0; cy <= cy1; cy++) for (int cx = cx0; cx <= cx1; cx++) { const auto& c = cells[(size_t)cy * nx + cx]; out.insert(out.end(), c.begin(), c.end()); }
+    std::sort(out.begin(), out.end()); out.erase(std::unique(out.begin(), out.end()), out.end());
+  }
   const std::vector<int>& at(double x, double y) const {
     if (brute) return all;
     static const std::vector<int> none;
@@ -49,14 +58,32 @@ struct RowEdges {
   struct Sweep {
     struct X { double xc; int dir, id, idx; };
     std::vector<X> xs; std::vector<int> base; size_t p0 = 0, p1 = 0; double y = 0;
+    std::vector<int> rowIds;                  // the ids with a crossing in this row (each once)
+    std::vector<double> lo, hi;               // per id: the leftmost / rightmost crossing in this row (valid for rowIds)
+    std::vector<std::pair<int, int>> corr;    // after move(): (id, winding change) of the edges crossing within a hair of x
     void start(const RowEdges& R, int row, double yy, int nIds) {
-      y = yy; xs.clear(); base.assign(nIds, 0); p0 = p1 = 0;
+      y = yy; xs.clear(); base.assign(nIds, 0); p0 = p1 = 0; rowIds.clear();
+      if ((int)lo.size() != nIds) { lo.assign(nIds, 0); hi.assign(nIds, 0); }
       const std::vector<int>& L = R.brute ? R.all : R.rows[row];
       for (int i : L) { const Edge& e = R.edges[i]; int dir;
         if (e.ay <= y && e.by > y) dir = 1; else if (e.by <= y && e.ay > y) dir = -1; else continue;
-        xs.push_back({ e.ax + (e.bx - e.ax) * (y - e.ay) / (e.by - e.ay), dir, e.id, i }); base[e.id] += dir; }
+        const double xc = e.ax + (e.bx - e.ax) * (y - e.ay) / (e.by - e.ay);
+        xs.push_back({ xc, dir, e.id, i }); base[e.id] += dir; }
       std::sort(xs.begin(), xs.end(), [](const X& a, const X& b) { return a.xc < b.xc || (a.xc == b.xc && a.idx < b.idx); });
+      std::vector<char> seen(nIds, 0);
+      for (const X& c : xs) { if (!seen[c.id]) { seen[c.id] = 1; rowIds.push_back(c.id); lo[c.id] = c.xc; } hi[c.id] = c.xc; }
+      std::sort(rowIds.begin(), rowIds.end());
     }
+    // moves to x (x must not decrease between calls); then wind(id) is id's winding number at (x, y)
+    void move(const RowEdges& R, double x) {
+      const double tol = 1e-6 * (1 + std::fabs(x));
+      while (p1 < xs.size() && xs[p1].xc <= x + tol) { base[xs[p1].id] -= xs[p1].dir; p1++; }
+      while (p0 < xs.size() && xs[p0].xc < x - tol) p0++;
+      corr.clear();
+      for (size_t i = p0; i < p1; i++) { const Edge& e = R.edges[xs[i].idx]; const double isLeft = (e.bx - e.ax) * (y - e.ay) - (x - e.ax) * (e.by - e.ay);
+        if (xs[i].dir > 0 ? isLeft > 0 : isLeft < 0) corr.push_back({ e.id, xs[i].dir }); }
+    }
+    int wind(int id) const { int w = base[id]; for (const auto& c : corr) if (c.first == id) w += c.second; return w; }
     // x must not decrease between calls; w gets every id's winding number at (x, y)
     void at(const RowEdges& R, double x, int* w) {
       const double tol = 1e-6 * (1 + std::fabs(x));

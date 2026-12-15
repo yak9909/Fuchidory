@@ -37,7 +37,15 @@ static void toLabCached(const RGBA& c, float& L, float& A, float& B) {
   cache[next] = { c.r, c.g, c.b, L, A, B, true }; next = (next + 1) & 3;
 }
 
+static inline float c01(float v) { return v < 0 ? 0.f : v > 1 ? 1.f : v; }
 RGBA mixColor(const Params2& p, const RGBA& c0, const RGBA& c1, double t) {
+  // the ends exactly (no round trip through OKLab), and the mix kept inside 0..1 (OKLab mixes can leave the sRGB gamut slightly)
+  if (t <= 0) return c0;
+  if (t >= 1) return c1;
+  const RGBA m = mixColorRaw(p, c0, c1, t);
+  return { c01(m.r), c01(m.g), c01(m.b), c01(m.a) };
+}
+RGBA mixColorRaw(const Params2& p, const RGBA& c0, const RGBA& c1, double t) {
   const float a = (float)(c0.a + (c1.a - c0.a) * t);
   if (p.interp == Interp::RGB) return { (float)(c0.r + (c1.r - c0.r) * t), (float)(c0.g + (c1.g - c0.g) * t), (float)(c0.b + (c1.b - c0.b) * t), a };
   float L0, A0, B0, L1, A1, B1; toLabCached(c0, L0, A0, B0); toLabCached(c1, L1, A1, B1);
