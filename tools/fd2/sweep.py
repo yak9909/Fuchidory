@@ -100,7 +100,7 @@ def cmd_trim(argv):
         elif vary == 'start':
             s = ['trim=1', 'trimStart=%.6f' % t, 'trimEnd=1']
         else:
-            s = ['trim=1', 'trimOffsetDeg=%.6f' % (360 * t)]
+            s = ['trim=1', 'trimStart=0', 'trimEnd=0.5', 'trimOffsetDeg=%.6f' % (360 * t)]
         run(alpha, w, h, tmp, s + sets)
         areas.append(float(load(tmp, w, h)[..., 3].sum()))
     a = np.array(areas); d = np.abs(np.diff(a)); mean = d.mean() if d.size else 0
@@ -109,7 +109,7 @@ def cmd_trim(argv):
     print('area: first %.1f last %.1f; step change mean %.2f max %.2f at step %d; jumps (>20x mean): %s' % (a[0], a[-1], mean, d.max(), int(np.argmax(d)), jumps[:20]))
     for i in worst:
         t = i / steps
-        s = ['trim=1'] + (['trimStart=0', 'trimEnd=%.6f' % t] if vary == 'end' else ['trimStart=%.6f' % t, 'trimEnd=1'] if vary == 'start' else ['trimOffsetDeg=%.6f' % (360 * t)])
+        s = ['trim=1'] + (['trimStart=0', 'trimEnd=%.6f' % t] if vary == 'end' else ['trimStart=%.6f' % t, 'trimEnd=1'] if vary == 'start' else ['trimStart=0', 'trimEnd=0.5', 'trimOffsetDeg=%.6f' % (360 * t)])
         run(alpha, w, h, tmp, s + sets); to_png(load(tmp, w, h), os.path.join(outdir, 'step%04d.png' % i), True)
     os.remove(tmp)
     return jumps

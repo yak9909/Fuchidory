@@ -30,6 +30,12 @@ TEST(stroke_square_cap) {
   CHECK_NEAR(at(P, s, Cap::Square, 20.5, 4.5).sd, -0.5, 1e-9);
   CHECK_NEAR(at(P, s, Cap::Square, 19.5, 0).sd, 0.5, 1e-9);
 }
+TEST(stroke_square_cap_no_seam) {   // where the cap meets the inner line the stroke is deep inside, not at an edge
+  const Path P = bigSquare(); const PieceShape s = shape(20, 50, Cap::Square);
+  CHECK(at(P, s, Cap::Square, 25, 0).sd <= -0.5);   // full coverage (the reported depth may be less than the true one)
+  CHECK(at(P, s, Cap::Square, 45, 2).sd <= -0.5);
+  CHECK(at(P, s, Cap::Square, 25, 4.6).sd <= -0.4);
+}
 TEST(stroke_dash_cap_sticks_out) {
   const Path P = bigSquare(); const PieceShape s = shape(20, 50, Cap::Round, 5, EndKind::DashOwn, EndKind::DashOwn);
   CHECK_NEAR(at(P, s, Cap::Round, 15, 0).sd, 0, 1e-9);

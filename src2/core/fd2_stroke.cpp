@@ -115,7 +115,8 @@ StrokeSample evalPrim(const Prim& q, double px, double py) {
     case PrimKind::Disk: return { hyp(dx, dy) - q.h, q.s0 };
     case PrimKind::CapRound: case PrimKind::CapSquare: {
       const double u = dx * q.bx + dy * q.by, v = -dx * q.by + dy * q.bx;
-      const double sd = q.kind == PrimKind::CapRound ? hyp(dx, dy) - q.h : sdBox(u - q.h / 2, v, q.h / 2, q.h);
+      // (the square cap's box reaches 1 px back into the inner line, so the two overlap: no thin seam where they meet)
+      const double sd = q.kind == PrimKind::CapRound ? hyp(dx, dy) - q.h : sdBox(u - (q.h - 1) / 2, v, (q.h + 1) / 2, q.h);
       return { sd, q.s0 + (q.s1 - q.s0) * clampd(u / q.h, 0, 1) };
     }
     default: {
