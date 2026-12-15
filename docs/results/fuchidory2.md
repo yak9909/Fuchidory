@@ -1,5 +1,8 @@
 # Fuchidory2 の検証記録（2026-12-16）
 
+> **12/16 の追記**: この記録の「仕組み」と掃引の結果は、やり直す前の版のもの。利用者の指摘で線の作り方を変えた（`docs/superpowers/specs/2026-12-16-fuchidory2-reference-stroke.md`）。
+> やり直した後: `fd2_tests` 54 個合格。AE の試験 PASS（110 フレーム、8 bpc の 1 回の描画は中央値 48 ms・最大 516 ms。前は 55 ms・3.8 秒）。文字 1564×451 でサイズ 2→62・トリミング 0→100% を動かして消えた面積は 0（前は 1 歩で最大 934）。AE の標準の線（線端なし）との違いは縁のアンチエイリアスだけ（被覆率が 0.25 より違う画素が中央値約 500）。
+
 設計: [docs/superpowers/specs/2026-12-15-fuchidory2-design.md](../superpowers/specs/2026-12-15-fuchidory2-design.md)、手順: [docs/superpowers/plans/2026-12-16-fuchidory2.md](../superpowers/plans/2026-12-16-fuchidory2.md)。
 
 ## できたもの
