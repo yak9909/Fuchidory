@@ -1,0 +1,74 @@
+// fd2_cli - draws Fuchidory2 outside After Effects.
+//   fd2_cli <params.txt|-> <alpha.f32> <w> <h> <out.f32> [--layer] [--set key=value ...]
+// params: one "key value" per line, keys = Params2 members (enums by name, colours r,g,b,a). The source is white with the
+// given alpha. Output: straight RGBA f32 (w x h x 4), or with --layer the stroke alone, premultiplied. Prints the time (ms,
+// the best of FD2_REPS runs, default 1).
+#include "fd2_render.h"
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <map>
+#include <sstream>
+#include <string>
+#include <vector>
+
+using namespace fd2;
+
+static bool setParam(Params2& p, const std::string& k, const std::string& v) {
+  auto num = [&] { return std::atof(v.c_str()); };
+  auto boo = [&] { return v == "1" || v == "true" || v == "on"; };
+  auto col = [&](RGBA& c) { float a[4] = { 1, 1, 1, 1 }; std::sscanf(v.c_str(), "%f,%f,%f,%f", &a[0], &a[1], &a[2], &a[3]); c = { a[0], a[1], a[2], a[3] }; };
+  if (k == "threshold") p.threshold = num(); else if (k == "smoothing") p.smoothing = num();
+  else if (k == "position") p.position = v == "center" ? Position::Center : v == "inside" ? Position::Inside : Position::Outside;
+  else if (k == "size") p.size = num(); else if (k == "distance") p.distance = num();
+  else if (k == "join") p.join = v == "miter" ? Join::Miter : v == "bevel" ? Join::Bevel : Join::Round;
+  else if (k == "miterLimit") p.miterLimit = num(); else if (k == "antialias") p.antialias = boo();
+  else if (k == "fill") p.fill = v == "along" ? Fill::Along : Fill::Solid;
+  else if (k == "color") col(p.color); else if (k == "colorA") col(p.colorA); else if (k == "colorB") col(p.colorB);
+  else if (k == "interp") p.interp = v == "rgb" ? Interp::RGB : Interp::OKLab;
+  else if (k == "repeat") p.repeat = num(); else if (k == "gradOffset") p.gradOffset = num(); else if (k == "seamBlur") p.seamBlur = num();
+  else if (k == "gradWhole") p.gradWhole = boo();
+  else if (k == "trim") p.trim = boo(); else if (k == "trimStart") p.trimStart = num(); else if (k == "trimEnd") p.trimEnd = num();
+  else if (k == "trimOffsetDeg") p.trimOffsetDeg = num();
+  else if (k == "multi") p.multi = v == "individual" ? MultiMode::Individual : MultiMode::Simultaneous;
+  else if (k == "order") p.order = v == "largest" ? Order::Largest : v == "left" ? Order::Left : v == "top" ? Order::Top : Order::TopLeft;
+  else if (k == "startDeg") p.startDeg = num(); else if (k == "clockwise") p.clockwise = boo();
+  else if (k == "dash") p.dash = boo(); else if (k == "dashLen") p.dashLen = num(); else if (k == "gapLen") p.gapLen = num();
+  else if (k == "dashOffset") p.dashOffset = num(); else if (k == "dashAdjust") p.dashAdjust = boo();
+  else if (k == "cap") p.cap = v == "round" ? Cap::Round : v == "square" ? Cap::Square : Cap::Butt;
+  else if (k == "composite") p.composite = v == "front" ? Composite::Front : v == "inside" ? Composite::Inside : Composite::Behind;
+  else if (k == "strokeOpacity") p.strokeOpacity = num(); else if (k == "sourceOpacity") p.sourceOpacity = num();
+  else if (k == "scale") p.scale = num();
+  else return false;
+  return true;
+}
+
+int main(int argc, char** argv) {
+  if (argc < 6) { std::fprintf(stderr, "usage: fd2_cli <params.txt|-> <alpha.f32> <w> <h> <out.f32> [--layer] [--set key=value ...]\n"); return 2; }
+  Params2 p; bool layer = false;
+  if (std::strcmp(argv[1], "-") != 0) {
+    std::ifstream f(argv[1]); if (!f) { std::fprintf(stderr, "cannot read %s\n", argv[1]); return 2; }
+    std::string line; while (std::getline(f, line)) { std::istringstream ls(line); std::string k, v; if (!(ls >> k >> v)) continue; if (!setParam(p, k, v)) std::fprintf(stderr, "unknown key %s\n", k.c_str()); }
+  }
+  for (int i = 6; i < argc; i++) {
+    if (!std::strcmp(argv[i], "--layer")) layer = true;
+    else if (!std::strcmp(argv[i], "--set") && i + 1 < argc) { const std::string kv = argv[++i]; const size_t e = kv.find('='); if (e == std::string::npos || !setParam(p, kv.substr(0, e), kv.substr(e + 1))) { std::fprintf(stderr, "bad --set %s\n", kv.c_str()); return 2; } }
+  }
+  const int w = std::atoi(argv[3]), h = std::atoi(argv[4]);
+  std::vector<float> alpha((size_t)w * h);
+  { std::ifstream f(argv[2], std::ios::binary); if (!f.read(reinterpret_cast<char*>(alpha.data()), alpha.size() * 4)) { std::fprintf(stderr, "cannot read %s (%dx%d floats)\n", argv[2], w, h); return 2; } }
+  std::vector<float> src((size_t)w * h * 4); for (size_t i = 0; i < alpha.size(); i++) { src[4 * i] = src[4 * i + 1] = src[4 * i + 2] = 1; src[4 * i + 3] = alpha[i]; }
+  const RenderInput in{ src.data(), w, h, Mat2() };
+  std::vector<float> out((size_t)w * h * 4);
+  const int reps = std::getenv("FD2_REPS") ? std::max(1, std::atoi(std::getenv("FD2_REPS"))) : 1; double best = 1e30;
+  for (int r = 0; r < reps; r++) {
+    const auto t0 = std::chrono::steady_clock::now();
+    if (layer) { const Image im = strokeLayer(in, p); out = im.px; } else render(in, p, out.data());
+    best = std::min(best, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+  }
+  { std::ofstream f(argv[5], std::ios::binary); f.write(reinterpret_cast<const char*>(out.data()), out.size() * 4); }
+  std::printf("%.2f ms\n", best);
+  return 0;
+}

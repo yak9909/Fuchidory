@@ -14,7 +14,9 @@ struct Prim {
   double h, half;          // half width; ellipse: half length along the tangent
   double bbox[4];          // x0, y0, x1, y1 of the area where sd <= 0 (plus nothing)
 };
-std::vector<Prim> buildPrims(const Path&, const PieceShape&, double h, Cap cap);
+// tuck: the inner line's boxes and join discs are this much wider (the renderer passes 0.5: the band's near edge is tucked
+// half a pixel under the source, and B clips the other side). Caps and ellipses keep h, so their tips stay where D-55 puts them
+std::vector<Prim> buildPrims(const Path&, const PieceShape&, double h, Cap cap, double tuck = 0);
 StrokeSample evalPrim(const Prim&, double px, double py);
 // min over all primitives (the one with the smallest sd gives s)
 StrokeSample pieceDistance(const Path&, const PieceShape&, double h, Cap cap, double px, double py);

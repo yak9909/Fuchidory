@@ -52,7 +52,7 @@ double sdBox(double u, double v, double hu, double hv) {   // box centred at 0 w
 void setBox(Prim& q, double r) { q.bbox[0] = q.ax - r; q.bbox[1] = q.ay - r; q.bbox[2] = q.ax + r; q.bbox[3] = q.ay + r; }
 } // namespace
 
-std::vector<Prim> buildPrims(const Path& P, const PieceShape& S, double h, Cap cap) {
+std::vector<Prim> buildPrims(const Path& P, const PieceShape& S, double h, Cap cap, double tuck) {
   std::vector<Prim> out; if (h <= 0) return out;
   if (S.ellipse) {
     Prim q{}; q.kind = cap == Cap::Square ? PrimKind::EllipseSquare : PrimKind::EllipseRound;
@@ -72,10 +72,11 @@ std::vector<Prim> buildPrims(const Path& P, const PieceShape& S, double h, Cap c
   }
   const int m = (int)xs.size(), segs = closed ? m : m - 1;
   for (int i = 0; i < segs; i++) { const int j = (i + 1) % m;
-    Prim q{}; q.kind = PrimKind::Seg; q.ax = xs[i]; q.ay = ys[i]; q.bx = xs[j]; q.by = ys[j]; q.s0 = ss[i]; q.s1 = closed && j == 0 ? P.L : ss[j]; q.h = h;
-    q.bbox[0] = std::min(q.ax, q.bx) - h; q.bbox[1] = std::min(q.ay, q.by) - h; q.bbox[2] = std::max(q.ax, q.bx) + h; q.bbox[3] = std::max(q.ay, q.by) + h;
+    const double hb = h + tuck;
+    Prim q{}; q.kind = PrimKind::Seg; q.ax = xs[i]; q.ay = ys[i]; q.bx = xs[j]; q.by = ys[j]; q.s0 = ss[i]; q.s1 = closed && j == 0 ? P.L : ss[j]; q.h = hb;
+    q.bbox[0] = std::min(q.ax, q.bx) - hb; q.bbox[1] = std::min(q.ay, q.by) - hb; q.bbox[2] = std::max(q.ax, q.bx) + hb; q.bbox[3] = std::max(q.ay, q.by) + hb;
     out.push_back(q); }
-  for (int i = closed ? 0 : 1; i < (closed ? m : m - 1); i++) { Prim q{}; q.kind = PrimKind::Disk; q.ax = xs[i]; q.ay = ys[i]; q.s0 = ss[i]; q.h = h; setBox(q, h); out.push_back(q); }
+  for (int i = closed ? 0 : 1; i < (closed ? m : m - 1); i++) { Prim q{}; q.kind = PrimKind::Disk; q.ax = xs[i]; q.ay = ys[i]; q.s0 = ss[i]; q.h = h + tuck; setBox(q, h + tuck); out.push_back(q); }
   if (!closed && cap != Cap::Butt) {
     // outward tangents at both ends: along the inner line, or the path's tangent when the inner line has no length
     double t0x, t0y, t1x, t1y;

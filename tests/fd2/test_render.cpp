@@ -37,6 +37,14 @@ TEST(render_trim_999_differs_only_near_start) {
     CHECK_NEAR(t.px[4 * (100 * 200 + 166) + 3], 1, 1e-9);   // (166, 100): on the centerline at the right, drawn
   }
 }
+// a round cap stays round down to the source: no flat sliver of the half-pixel tuck along the inner edge beside the cap
+TEST(render_no_sliver_beside_cap) {
+  const Img a = disc(200, 200, 100, 100, 60);
+  Params2 p; p.size = 12; p.cap = Cap::Round; p.trim = true; p.trimEnd = 0.25; const Image t = layer(a, 200, 200, p);
+  // the start cap's disc: centre ~(106, 34.3), radius 6. (101..103, 40) lies on the inner edge, inside [0, h] of s but outside the disc
+  double m = 0; for (int x = 100; x <= 102; x++) m = std::max(m, (double)t.px[4 * (40 * 200 + x) + 3]);
+  CHECK_NEAR(m, 0, 0.02);
+}
 TEST(render_trim_zero_empty) {
   const Img a = disc(200, 200, 100, 100, 60);
   for (double s : { 0.0, 0.3 }) for (Cap c : { Cap::Butt, Cap::Round, Cap::Square }) {

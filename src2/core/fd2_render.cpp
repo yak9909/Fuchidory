@@ -78,11 +78,11 @@ Scene makeScene(const RenderInput& in, const Params2& p, bool brute) {
   for (size_t j = 0; j < S.ps.paths.size(); j++) {
     const Path& P = S.ps.paths[j]; Params2 q = p; q.cap = Cap::Butt;
     const PieceShape sh = shapeOf(Interval{ (int)j, 0, P.L, EndKind::Trim, EndKind::Trim, true }, q);
-    for (const Prim& pr : buildPrims(P, sh, h, Cap::Butt)) { S.fullOfContour[P.contour].push_back((int)S.full.size()); S.full.push_back({ pr, P.contour, (int)j, true }); }
+    for (const Prim& pr : buildPrims(P, sh, h, Cap::Butt, 0.5)) { S.fullOfContour[P.contour].push_back((int)S.full.size()); S.full.push_back({ pr, P.contour, (int)j, true }); }
   }
   if (!S.vis.all) for (const Interval& I : S.vis.iv) {
     const Path& P = S.ps.paths[I.path]; const PieceShape sh = shapeOf(I, p); const bool blur = I.closed || (I.a < P.L && I.b > P.L);
-    for (const Prim& pr : buildPrims(P, sh, h, p.cap)) S.piece.push_back({ pr, P.contour, I.path, blur });
+    for (const Prim& pr : buildPrims(P, sh, h, p.cap, 0.5)) S.piece.push_back({ pr, P.contour, I.path, blur });
   }
   S.colorReach = 1 + (p.fill == Fill::Along ? 0.5 * S.E.W : 0);
   std::vector<double> boxes; const double cell = std::max(8.0, std::min(64.0, 2 * h));
