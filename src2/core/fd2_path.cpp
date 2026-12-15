@@ -1,7 +1,6 @@
-// Fuchidory2 - centerline paths (design 4.3, 4.4)
+// Fuchidory2 - the paths that are trimmed, dashed and stroked
 #include "fd2_path.h"
 #include "fd2_contour.h"
-#include "fd2_offset.h"
 #include <algorithm>
 #include <limits>
 #include <numeric>
@@ -48,23 +47,12 @@ Loop toLayer(const Loop& p, const Mat2& M) { Loop o(p.size()); for (size_t i = 0
 } // namespace
 
 PathSet buildPaths(const BandGeom& g, const Params2& p, const Mat2& M) {
-  PathSet S; S.emptyContour.assign(g.contours.size(), 0);
-  const double Dc = g.E.Dc;
+  // the path is the contour itself (Skia, Rive, Lottie and AE stroke the path they are given): it does not depend on the
+  // size, so the start point, the order, the cuts and the dashes stay where they are while the size changes
+  PathSet S;
   for (size_t k = 0; k < g.contours.size(); k++) {
-    const Loop& c = g.contours[k]; const double sk = g.outer[k] ? 1 : -1;
-    Loops loops;
-    if (std::fabs(Dc) < 1e-6) loops.push_back(c);
-    else {
-      const Loop region = g.outer[k] ? c : revPts(c);
-      loops = offsetLoopsD(Loops{ region }, sk * Dc, Join::Round, 2.0);
-      // D-62: drop false loops Clipper leaves in narrow inlets (every point much closer to the contour than |Dc|)
-      const double need = std::fabs(Dc) - 0.5;
-      loops.erase(std::remove_if(loops.begin(), loops.end(), [&](const Loop& l) {
-        for (size_t i = 0; i + 1 < l.size(); i += 2) if (distToLoop(c, l[i], l[i + 1]) >= need) return false;
-        return true; }), loops.end());
-    }
-    if (loops.empty()) { S.emptyContour[k] = 1; continue; }
-    for (Loop& l : loops) {
+    Loop l = g.contours[k];
+    {
       // direction in layer coordinates: on screen (y down) a positive shoelace area runs clockwise
       if ((area(toLayer(l, M)) > 0) != p.clockwise) l = revPts(l);
       const RingPos rp = startOnRing(toLayer(l, M), p.startDeg);

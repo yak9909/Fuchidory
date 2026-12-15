@@ -1,4 +1,4 @@
-// Fuchidory2 - the border's range (design 4.2): B for the whole fill, B_k per contour.
+// Fuchidory2 - the border's range (design 4.2): B for the whole fill.
 // Both edges are polygons (Clipper offsets of the fill, round joins: arc error <= 0.02 px; the far edge with the chosen join),
 // so a pixel needs only its inside / outside state and, within one pixel of an edge, the distance to it.
 #pragma once
@@ -11,7 +11,6 @@ struct BandGeom {                  // one render's geometry, read only
   Loops contours;                  // after smoothing / corner rebuild
   std::vector<int> outer;          // 1: contours[k] is an outer contour, 0: a hole
   Loops nearEdge, farEdge;         // B's edges: the fill offset by Dn' (= Dn - sigma 0.5: tucked under the source) and by Df
-  std::vector<Loops> nearEdgeK, farEdgeK;   // contour k's own band: its region P_k offset by sigma_k Dn', sigma_k Df
   Edges E;
   double sigma;                    // +1: the far edge lies outside the near one (outside, centre), -1: inside
   bool aa;
@@ -27,7 +26,8 @@ inline double bandFromSd(const BandGeom& g, double sdNear, double sdFar, double 
 // direct evaluation (every segment; for tests - the renderer uses the same formulas with a grid)
 double fillSignedDistance(const BandGeom&, double px, double py);
 double bandCoverage(const BandGeom&, double px, double py);
-double contourBandCoverage(const BandGeom&, int k, double px, double py);
+// contour k's own near edge (its region alone, offset as nearEdge): its stroke shows on one side of it
+Loops nearEdgeOf(const BandGeom&, int k);
 
 double distToLoop(const Loop& p, double x, double y);
 double sdLoops(const Loops& loops, double x, double y);      // signed distance to the region the loops enclose (non-zero winding)

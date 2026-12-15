@@ -21,7 +21,7 @@ Edges edgesOf(const Params2& p) {
     case Position::Center: Dn = D - S / 2; Df = D + S / 2; break;
     default: Dn = -D; Df = -D - S; break;
   }
-  return Edges{ Dn, Df, (Dn + Df) / 2, S, S / 2 };
+  return Edges{ Dn, Df, (Dn + Df) / 2, S, S / 2, std::max(std::fabs(Dn), std::fabs(Df)) };
 }
 
 namespace {

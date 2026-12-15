@@ -4,7 +4,7 @@ using namespace fd2;
 
 static PathSet fake(std::vector<double> Ls) {
   PathSet S; for (size_t i = 0; i < Ls.size(); i++) { Path P; P.contour = (int)i; P.L = Ls[i]; P.cum = { 0, Ls[i] }; S.paths.push_back(P); S.order.push_back((int)i); }
-  S.emptyContour.assign(Ls.size(), 0); return S;
+  return S;
 }
 static Params2 trimP(double s, double e, double off = 0) { Params2 p; p.trim = true; p.trimStart = s; p.trimEnd = e; p.trimOffsetDeg = off; return p; }
 // the visible length on path j, and the number of intervals there
@@ -75,19 +75,16 @@ TEST(dash_offset_moves) {
   bool found = false; for (auto& i : v.iv) if (std::fabs(i.a - 5) < 1e-9 && std::fabs(i.b - 15) < 1e-9) found = true; CHECK(found);
 }
 
-TEST(cap_shape) {
-  Params2 p; p.size = 10; p.cap = Cap::Round; const PathSet S = fake({ 100 });
+TEST(cap_shape) {   // the reach of an outside border is its size
+  Params2 p; p.size = 5; p.cap = Cap::Round; const double L = 100;
   Interval I{ 0, 20, 50, EndKind::Trim, EndKind::Trim, false };
-  PieceShape s = shapeOf(I, p); CHECK(!s.ellipse); CHECK_NEAR(s.ia, 25, 1e-9); CHECK_NEAR(s.ib, 45, 1e-9); CHECK_NEAR(s.tipA, 20, 1e-9); CHECK_NEAR(s.tipB, 50, 1e-9);
-  I.a = 20; I.b = 28; s = shapeOf(I, p); CHECK(s.ellipse); CHECK_NEAR(s.ellipseS, 24, 1e-9); CHECK_NEAR(s.ellipseHalf, 4, 1e-9);
-  I.ka = I.kb = EndKind::DashOwn; s = shapeOf(I, p); CHECK(!s.ellipse); CHECK_NEAR(s.ia, 20, 1e-9); CHECK_NEAR(s.ib, 28, 1e-9); CHECK_NEAR(s.tipA, 15, 1e-9); CHECK_NEAR(s.tipB, 33, 1e-9);
-  p.cap = Cap::Butt; I = Interval{ 0, 20, 50, EndKind::Trim, EndKind::Trim, false }; s = shapeOf(I, p); CHECK_NEAR(s.ia, 20, 1e-9); CHECK_NEAR(s.ib, 50, 1e-9);
+  PieceShape s = shapeOf(I, p, L); CHECK_NEAR(s.ia, 25, 1e-9); CHECK_NEAR(s.ib, 45, 1e-9); CHECK_NEAR(s.tipA, 20, 1e-9); CHECK_NEAR(s.tipB, 50, 1e-9);
+  I.b = 28; s = shapeOf(I, p, L); CHECK_NEAR(s.ia, 24, 1e-9); CHECK_NEAR(s.ib, 24, 1e-9); CHECK_NEAR(s.tipA, 20, 1e-9); CHECK_NEAR(s.tipB, 28, 1e-9);   // back to back
+  I.ka = I.kb = EndKind::DashOwn; s = shapeOf(I, p, L); CHECK_NEAR(s.ia, 20, 1e-9); CHECK_NEAR(s.ib, 28, 1e-9); CHECK_NEAR(s.tipA, 15, 1e-9); CHECK_NEAR(s.tipB, 33, 1e-9);
+  p.cap = Cap::Butt; I = Interval{ 0, 20, 50, EndKind::Trim, EndKind::Trim, false }; s = shapeOf(I, p, L); CHECK_NEAR(s.ia, 20, 1e-9); CHECK_NEAR(s.ib, 50, 1e-9);
 }
-
-TEST(empty_contour_rule) {
-  PathSet S = fake({ 100 }); S.emptyContour = { 0, 1 };
-  CHECK(visibleIntervals(S, Params2()).emptyShown[1] == 1);
-  CHECK(visibleIntervals(S, trimP(0.2, 0.5)).emptyShown[1] == 0);
-  Params2 d; d.dash = true; d.cap = Cap::Round; CHECK(visibleIntervals(S, d).emptyShown[1] == 1);
-  d.cap = Cap::Butt; CHECK(visibleIntervals(S, d).emptyShown[1] == 0);
+TEST(cap_short_loop_and_last_percent) {
+  Params2 p; p.size = 50; p.cap = Cap::Round;
+  PieceShape s = shapeOf(Interval{ 0, 0, 36, EndKind::Trim, EndKind::Trim, false }, p, 40); CHECK_NEAR(s.ia, 5, 1e-9); CHECK_NEAR(s.ib, 31, 1e-9);   // L / 8
+  p.size = 5; s = shapeOf(Interval{ 0, 0, 99.5, EndKind::Trim, EndKind::Trim, false }, p, 100); CHECK_NEAR(s.tipA, -2.5, 1e-6); CHECK_NEAR(s.tipB, 102, 1e-6);
 }

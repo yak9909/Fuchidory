@@ -13,18 +13,18 @@ struct Interval {
 struct Visible {
   bool all = false;                     // everything visible: draw the plain range B (no trimming, no dashes)
   std::vector<Interval> iv;
-  std::vector<uint8_t> emptyShown;      // per contour without a centerline (D-64): 1 shows its B_k whole
 };
 Visible visibleIntervals(const PathSet&, const Params2&);
 
-// an interval with the cap rules applied: the inner line [ia, ib] (none when ellipse), caps from ia back to tipA and from
-// ib on to tipB (none for butt ends or closed loops); short round / square pieces become one ellipse / rectangle
+// an interval with the cap rules applied: the inner line [ia, ib] (a point when ia == ib) and the caps from ia back to tipA
+// and from ib on to tipB (no depth: butt ends, closed loops)
 struct PieceShape {
   int path; double a, b;                // the interval (colour of the tips: a and b)
   double ia, ib, tipA, tipB;
-  bool ellipse; double ellipseS, ellipseHalf;
   bool closed;
 };
-PieceShape shapeOf(const Interval&, const Params2&);
+// L: the path's length. Over the last 1 % of a closed path the caps move out of the interval until they meet, so the gap
+// closes smoothly (Material Components CircularDrawingDelegate, ROUND_CAP_RAMP_DOWN_THRESHHOLD)
+PieceShape shapeOf(const Interval&, const Params2&, double L);
 
 } // namespace fd2

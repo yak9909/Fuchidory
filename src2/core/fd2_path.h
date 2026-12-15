@@ -1,4 +1,5 @@
-// Fuchidory2 - the centerline paths (design 4.3, 4.4): each contour's region offset by Dc (round), every resulting loop a path.
+// Fuchidory2 - the paths that are trimmed, dashed and stroked: the source's contours themselves, with a start point,
+// a direction and an order (layer coordinates).
 #pragma once
 #include "fd2_band.h"
 
@@ -14,7 +15,6 @@ struct Path {
 struct PathSet {
   std::vector<Path> paths;
   std::vector<int> order;            // path indices in the order chosen by p.order
-  std::vector<uint8_t> emptyContour; // 1: contour k has no centerline (D-64)
 };
 PathSet buildPaths(const BandGeom& g, const Params2& p, const Mat2& bufToLayer);
 // point and unit tangent at arc length s (wrapped into [0, L))

@@ -35,7 +35,8 @@ struct Params2 {
 };
 
 // the border's edges as signed distances from the fill (design 4.2), after scale. W = Df - Dn in absolute value, h = W / 2
-struct Edges { double Dn, Df, Dc, W, h; };
+// R: how far the border reaches from the contour (the half width of the line drawn along it)
+struct Edges { double Dn, Df, Dc, W, h, R; };
 Edges edgesOf(const Params2& p);
 
 } // namespace fd2

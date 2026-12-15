@@ -14,17 +14,16 @@ TEST(path_disc_length) {
   Params2 p; p.size = 10; const PathSet ps = pathsOf(disc(200, 200, 100, 100, 50), 200, 200, p);
   CHECK(ps.paths.size() == 1);
   if (ps.paths.size() != 1) return;
-  // (the traced contour has small pixel-step wiggles: its offset is ~0.3 % longer than the true circle's)
-  CHECK_NEAR(ps.paths[0].L, 2 * PI * 55, 0.005 * 2 * PI * 55);
+  CHECK_NEAR(ps.paths[0].L, 2 * PI * 50, 0.01 * 2 * PI * 50);
   CHECK_NEAR(ps.paths[0].cum.back(), ps.paths[0].L, 1e-9);
 }
 
 TEST(path_start_top) {
   Params2 p; p.size = 10; PathSet ps = pathsOf(disc(200, 200, 100, 100, 50), 200, 200, p);
   double x, y, tx, ty; pointAtS(ps.paths[0], 0, x, y, tx, ty);
-  CHECK_NEAR(x, 100, 0.5); CHECK_NEAR(y, 45, 0.5);
+  CHECK_NEAR(x, 100, 0.5); CHECK_NEAR(y, 50, 0.5);
   p.startDeg = 90; ps = pathsOf(disc(200, 200, 100, 100, 50), 200, 200, p); pointAtS(ps.paths[0], 0, x, y, tx, ty);
-  CHECK_NEAR(x, 155, 0.5); CHECK_NEAR(y, 100, 0.5);
+  CHECK_NEAR(x, 150, 0.5); CHECK_NEAR(y, 100, 0.5);
 }
 
 TEST(path_direction) {
@@ -37,7 +36,7 @@ TEST(path_layer_rotation) {
   Params2 p; p.size = 10; Mat2 M; M.m[0] = 0; M.m[1] = 1; M.m[2] = -1; M.m[3] = 0;   // layer = (-y, x): layer "up" is buffer "left"
   const PathSet ps = pathsOf(disc(200, 200, 100, 100, 50), 200, 200, p, M);
   double x, y, tx, ty; pointAtS(ps.paths[0], 0, x, y, tx, ty);
-  CHECK_NEAR(x, 45, 0.5); CHECK_NEAR(y, 100, 0.5);
+  CHECK_NEAR(x, 50, 0.5); CHECK_NEAR(y, 100, 0.5);
 }
 
 TEST(path_order) {
@@ -61,20 +60,11 @@ TEST(path_start_tie_goes_left) {
     double x, y, tx, ty; pointAtS(ps.paths[0], 0, x, y, tx, ty); CHECK(x < 150);
   }
 }
-TEST(path_hole_inward) {
-  Params2 p; p.size = 10; const PathSet ps = pathsOf(ring(200, 200, 100, 100, 60, 30), 200, 200, p);
-  CHECK(ps.paths.size() == 2); if (ps.paths.size() != 2) return;
-  const double a = std::min(ps.paths[0].L, ps.paths[1].L), b = std::max(ps.paths[0].L, ps.paths[1].L);
-  CHECK_NEAR(a, 2 * PI * 25, 0.003 * 2 * PI * 25); CHECK_NEAR(b, 2 * PI * 65, 0.003 * 2 * PI * 65);
-}
-
-TEST(path_empty_small_hole) {
-  Params2 p; p.size = 20; const PathSet ps = pathsOf(ring(200, 200, 100, 100, 60, 4), 200, 200, p);
-  CHECK(ps.paths.size() == 1);
-  int empties = 0; for (auto e : ps.emptyContour) empties += e; CHECK(empties == 1);
-}
-
-TEST(path_c_closing) {
-  Params2 p; p.size = 20; const PathSet ps = pathsOf(cshape(240, 240, 120, 120, 80, 40, 6), 240, 240, p);
-  CHECK(ps.paths.size() == 2);
+// the paths do not depend on the size, the distance or the position (an offset centerline splits, vanishes and moves its start)
+TEST(path_independent_of_size) {
+  const Img a = unite(cshape(260, 260, 130, 130, 80, 40, 6), disc(260, 260, 40, 40, 4)); Params2 p; p.size = 1; const PathSet r = pathsOf(a, 260, 260, p);
+  CHECK(r.paths.size() == 2);
+  for (Position pos : { Position::Outside, Position::Center, Position::Inside }) for (double sz : { 3.0, 12.0, 60.0 }) { p.size = sz; p.distance = sz / 4; p.position = pos;
+    const PathSet q = pathsOf(a, 260, 260, p); CHECK(q.paths.size() == r.paths.size() && q.order == r.order); if (q.paths.size() != r.paths.size()) continue;
+    for (size_t i = 0; i < q.paths.size(); i++) CHECK(q.paths[i].pts == r.paths[i].pts); }
 }

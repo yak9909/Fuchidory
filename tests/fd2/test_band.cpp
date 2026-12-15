@@ -2,7 +2,6 @@
 #include "shapes.h"
 #include "fd2_band.h"
 #include "fd2_contour.h"
-#include <random>
 using namespace fd2;
 using namespace fd2t;
 
@@ -42,26 +41,11 @@ TEST(band_inside_no_hole_bleed) {
   Params2 p; p.size = 20; p.position = Position::Inside; const BandGeom g = bandOf(a, 300, 300, p);
   CHECK_NEAR(bandCoverage(g, 150, 125), 0, 1e-9);   // in the hole, 15 px from the disc and 25 px from the ring: transparent
   CHECK_NEAR(bandCoverage(g, 150, 55), 1, 1e-9);    // inside the ring's body, 5 px from its outer edge
-  for (size_t k = 0; k < g.contours.size(); k++) CHECK_NEAR(contourBandCoverage(g, (int)k, 150, 125), 0, 1e-9);
 }
 
 TEST(band_gap_distance) {
   const Img a = unite(rect(300, 300, 50, 100, 144, 200), rect(300, 300, 150, 100, 250, 200));   // a 6 px gap at x 144..150
   Params2 p; p.size = 10; p.distance = 4; const BandGeom g = bandOf(a, 300, 300, p);
   CHECK_NEAR(bandCoverage(g, 147, 150), 0, 1e-9);
-  for (size_t k = 0; k < g.contours.size(); k++) CHECK_NEAR(contourBandCoverage(g, (int)k, 147, 150), 0, 1e-9);
 }
 
-static void unionEqualsBand(Join join) {
-  const Img a = unite(unite(rect(300, 300, 60, 60, 160, 160), disc(300, 300, 200, 190, 50)), ring(300, 300, 90, 230, 40, 15));
-  for (Position pos : { Position::Outside, Position::Center, Position::Inside }) {
-    Params2 p; p.size = 14; p.distance = 2; p.position = pos; p.join = join; const BandGeom g = bandOf(a, 300, 300, p);
-    std::mt19937 rng(7); std::uniform_real_distribution<double> U(20, 280); double worst = 0;
-    for (int i = 0; i < 4000; i++) { const double x = U(rng), y = U(rng); double m = 0;
-      for (size_t k = 0; k < g.contours.size(); k++) m = std::max(m, contourBandCoverage(g, (int)k, x, y));
-      worst = std::max(worst, std::fabs(m - bandCoverage(g, x, y))); }
-    CHECK_NEAR(worst, 0, 0.02);   // the edges are polygons with arcs within 0.02 px: per contour and all together differ that much
-  }
-}
-TEST(bandk_union_equals_band_round) { unionEqualsBand(Join::Round); }
-TEST(bandk_union_equals_band_miter) { unionEqualsBand(Join::Miter); }

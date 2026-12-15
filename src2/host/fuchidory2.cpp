@@ -26,7 +26,7 @@
 #include <windows.h>
 
 #define FD2_NAME "Fuchidory2"
-#define FD2_DESCRIPTION "Border / outline effect, rebuilt: the centerline is trimmed, then stroked."
+#define FD2_DESCRIPTION "Border / outline effect, rebuilt: the contour is trimmed, then stroked."
 
 namespace {
 

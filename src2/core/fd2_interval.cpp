@@ -67,10 +67,9 @@ Set dashSet(double L, const Params2& p) {
 } // namespace
 
 Visible visibleIntervals(const PathSet& S, const Params2& p) {
-  Visible v; v.emptyShown.assign(S.emptyContour.size(), 0);
+  Visible v;
   const double s0 = std::min(1.0, std::max(0.0, std::min(p.trimStart, p.trimEnd))), s1 = std::min(1.0, std::max(0.0, std::max(p.trimStart, p.trimEnd)));
   const bool trimEmpty = p.trim && s1 - s0 < 1e-12, trimFull = !p.trim || s1 - s0 >= 1 - 1e-12;
-  for (size_t k = 0; k < S.emptyContour.size(); k++) v.emptyShown[k] = !trimFull ? 0 : p.dash ? (p.cap != Cap::Butt) : 1;
   if (trimFull && !p.dash) { v.all = true; return v; }
   if (trimEmpty) return v;
   double off = p.trimOffsetDeg / 360; off -= std::floor(off);
@@ -95,15 +94,21 @@ Visible visibleIntervals(const PathSet& S, const Params2& p) {
   return v;
 }
 
-PieceShape shapeOf(const Interval& I, const Params2& p) {
-  const double h = edgesOf(p).h;
-  PieceShape s{}; s.path = I.path; s.a = I.a; s.b = I.b; s.closed = I.closed; s.ellipse = false;
-  s.ia = I.a; s.ib = I.b; s.tipA = I.a; s.tipB = I.b;
+PieceShape shapeOf(const Interval& I, const Params2& p, double L) {
+  const double h = edgesOf(p).R;   // how far the line reaches from the contour = a cap's full depth
+  PieceShape s{}; s.path = I.path; s.a = I.a; s.b = I.b; s.closed = I.closed;
+  s.ia = s.tipA = I.a; s.ib = s.tipB = I.b;
   if (I.closed || p.cap == Cap::Butt) return s;
-  s.tipA = I.ka == EndKind::Trim ? I.a : I.a - h;
-  s.tipB = I.kb == EndKind::Trim ? I.b : I.b + h;
-  if (s.tipB - s.tipA >= 2 * h) { s.ia = s.tipA + h; s.ib = s.tipB - h; }
-  else { s.ellipse = true; s.ellipseS = (s.tipA + s.tipB) / 2; s.ellipseHalf = (s.tipB - s.tipA) / 2; s.ia = s.ib = s.ellipseS; }
+  // a cut end: the cap lies inside the interval (D-55), flatter on a loop that is short for the line's reach (it would eat
+  // the loop up); a dash's own end: the full cap beyond the dash (D-56, AE)
+  const double e = L > 0 ? std::min(h, L / 8) : h;
+  const double ramp = L > 0 ? std::min(1.0, std::max(0.0, ((I.b - I.a) / L - 0.99) / 0.01)) : 0;
+  double dA = e, dB = e;
+  if (I.ka == EndKind::Trim) s.tipA = I.a - e * ramp; else { s.tipA = I.a - h; dA = h; }
+  if (I.kb == EndKind::Trim) s.tipB = I.b + e * ramp; else { s.tipB = I.b + h; dB = h; }
+  const double len = s.tipB - s.tipA;
+  if (len < dA + dB) { const double k = len / (dA + dB); dA *= k; dB *= k; }   // too short for both caps: they flatten, back to back
+  s.ia = s.tipA + dA; s.ib = std::max(s.ia, s.tipB - dB);
   return s;
 }
 

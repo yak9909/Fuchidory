@@ -31,11 +31,6 @@ BandGeom buildBand(const Loops& contours, const Params2& p) {
   // (an offset of 0 returns the loops themselves)
   g.nearEdge = offsetLoopsD(contours, Dn2, Join::Round, 2.0);
   g.farEdge = offsetLoopsD(contours, g.E.Df, p.join, p.miterLimit);
-  for (size_t k = 0; k < contours.size(); k++) {
-    const double sk = g.outer[k] ? 1 : -1; const Loop region = g.outer[k] ? contours[k] : revPts(contours[k]);
-    g.nearEdgeK.push_back(offsetLoopsD(Loops{ region }, sk * Dn2, Join::Round, 2.0));
-    g.farEdgeK.push_back(offsetLoopsD(Loops{ region }, sk * g.E.Df, p.join, p.miterLimit));
-  }
   return g;
 }
 
@@ -46,10 +41,9 @@ double bandCoverage(const BandGeom& g, double px, double py) {
   return bandFromSd(g, sdLoops(g.nearEdge, px, py), sdLoops(g.farEdge, px, py));
 }
 
-double contourBandCoverage(const BandGeom& g, int k, double px, double py) {
-  const double B = bandCoverage(g, px, py); if (B <= 0) return 0;
-  const double sk = g.outer[k] ? 1 : -1;
-  return std::min(B, bandFromSd(g, sdLoops(g.nearEdgeK[k], px, py), sdLoops(g.farEdgeK[k], px, py), sk));
+Loops nearEdgeOf(const BandGeom& g, int k) {
+  const double sk = g.outer[k] ? 1 : -1; const Loop region = g.outer[k] ? g.contours[k] : revPts(g.contours[k]);
+  return offsetLoopsD(Loops{ region }, sk * (g.E.Dn - g.sigma * 0.5), Join::Round, 2.0);
 }
 
 } // namespace fd2

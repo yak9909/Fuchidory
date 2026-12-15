@@ -34,10 +34,9 @@ TEST(seam_not_blurred_at_trim_end) {
 TEST(pathcolor_concave_corner) {
   // a loop with a concave corner at (100,100): the legs (0,100)->(100,100) and (100,100)->(100,0) fold toward x<100, y<100
   Path P; P.contour = 0; P.pts = { 0, 100, 100, 100, 100, 0, 200, 0, 200, 200, 0, 200 }; P.cum = arcTable(P.pts); P.L = P.cum.back();
-  Params2 p = grad(0.2, 4); p.size = 16; const double h = 8;
-  const PieceShape S = shapeOf(Interval{ 0, 0, P.L, EndKind::Trim, EndKind::Trim, true }, p);
-  const auto prims = buildPrims(P, S, h, Cap::Butt);
-  auto colorAt = [&](double x, double y) { std::vector<NearSeg> near; for (const auto& q : prims) { const StrokeSample r = evalPrim(q, x, y); near.push_back({ r.sd, r.s }); } return pathColor(p, near, P.L, p.size, true, true); };
+  Params2 p = grad(0.2, 4); p.size = 16;
+  std::vector<ColorSeg> segs; colorSegs(P, Interval{ 0, 0, P.L, EndKind::Trim, EndKind::Trim, true }, segs);
+  auto colorAt = [&](double x, double y) { std::vector<NearSeg> near; for (const auto& q : segs) { NearSeg n; nearestOn(q, x, y, n.d, n.s); near.push_back(n); } return pathColor(p, near, P.L, p.size, true, true); };
   double cross = 0, straight = 0;
   for (int i = 0; i < 60; i++) {   // across the bisector, 4 px inside the corner
     const double u0 = -3 + i * 0.1, u1 = u0 + 0.1;

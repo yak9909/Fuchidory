@@ -1,29 +1,23 @@
-// Fuchidory2 - the stroke of one visible piece (design 4.8): signed distance (negative inside) and the colour position s.
-// A piece is broken into primitives (segment rectangles, join discs, caps, ellipse) so the renderer can bin them in a grid.
+// Fuchidory2 - the stroke of the visible pieces, as polygons (docs/superpowers/specs/2026-12-16-fuchidory2-reference-stroke.md).
+// The path is the source's own contour. A piece [a, b] is cut out of it by arc length (Skia SkContourMeasure::getSegment,
+// Rive TrimPath, Lottie applyTrimPath) and thickened by the local stroke-to-fill method (Nehab 2020, section 2 and fig. 6a):
+// a quad per segment, the outer join, the inner join, the caps - every part oriented the same way - and their union.
 #pragma once
 #include "fd2_interval.h"
 
 namespace fd2 {
 
-struct StrokeSample { double sd; double s; };
-enum class PrimKind { Seg, Disk, CapRound, CapSquare, EllipseRound, EllipseSquare };
-struct Prim {
-  PrimKind kind;
-  double ax, ay, bx, by;   // Seg: A -> B. Disk / caps / ellipse: centre (ax, ay), unit tangent (bx, by) (caps: pointing outward)
-  double s0, s1;           // Seg: s at A, B. Disk: s. Caps: s at the root, s at the tip. Ellipse: s at the back tip, the front tip
-  double h, half;          // half width; ellipse: half length along the tangent
-  // Seg: a capsule (round joins come from the round ends; the minimum over capsules is the exact distance to the line).
-  // Near the inner line's ends it is cut by the end planes: clipA keeps dot(p - (cax, cay), (ctax, ctay)) >= 0, clipB keeps
-  // dot(p - (cbx, cby), (ctbx, ctby)) <= 0
-  bool clipA, clipB; double cax, cay, ctax, ctay, cbx, cby, ctbx, ctby;
-  double bbox[4];          // x0, y0, x1, y1 of the area where sd <= 0 (plus nothing)
-};
-// tuck: the inner line's boxes and join discs are this much wider (the renderer passes 0.5: the band's near edge is tucked
-// half a pixel under the source, and B clips the other side). Caps and ellipses keep h, so their tips stay where D-55 puts them
-std::vector<Prim> buildPrims(const Path&, const PieceShape&, double h, Cap cap, double tuck = 0);
-StrokeSample evalPrim(const Prim&, double px, double py);
-// min over all primitives (the one with the smallest sd gives s)
-StrokeSample pieceDistance(const Path&, const PieceShape&, double h, Cap cap, double px, double py);
+// the piece's area: every point within R of the line along its normal, to both sides; joins as chosen, caps as S says
+Loops strokePiece(const Path&, const PieceShape& S, double R, Join join, double miterLimit, Cap cap);
+
+Loops uniteLoops(const Loops& parts);                        // non-zero union
+Loops clipLoops(const Loops& a, const Loops& b, bool keep);   // keep: a inside b, else a outside b
+
 double strokeCoverage(double sd, bool aa);
+
+// colour: the nearest point of a visible piece's own stretch of the path gives the position s
+struct ColorSeg { double ax, ay, bx, by, s0, s1; int path; bool blur; };
+void colorSegs(const Path&, const Interval&, std::vector<ColorSeg>& out);   // s runs on past L when the interval crosses the start
+void nearestOn(const ColorSeg&, double x, double y, double& d, double& s);
 
 } // namespace fd2

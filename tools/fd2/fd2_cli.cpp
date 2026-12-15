@@ -4,6 +4,9 @@
 // given alpha. Output: straight RGBA f32 (w x h x 4), or with --layer the stroke alone, premultiplied. Prints the time (ms,
 // the best of FD2_REPS runs, default 1).
 #include "fd2_render.h"
+#include "fd2_band.h"
+#include "fd2_interval.h"
+#include "fd2_path.h"
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -61,6 +64,13 @@ int main(int argc, char** argv) {
   { std::ifstream f(argv[2], std::ios::binary); if (!f.read(reinterpret_cast<char*>(alpha.data()), alpha.size() * 4)) { std::fprintf(stderr, "cannot read %s (%dx%d floats)\n", argv[2], w, h); return 2; } }
   std::vector<float> src((size_t)w * h * 4); for (size_t i = 0; i < alpha.size(); i++) { src[4 * i] = src[4 * i + 1] = src[4 * i + 2] = 1; src[4 * i + 3] = alpha[i]; }
   const RenderInput in{ src.data(), w, h, Mat2() };
+  if (std::getenv("FD2_DUMP")) {   // the paths and the visible pieces, one per line (to see why a step jumps)
+    const PathSet ps = buildPaths(buildBand(prepareContours(alpha.data(), w, h, p), p), p, in.bufToLayer);
+    if (const char* cf = std::getenv("FD2_CONTOURS")) { std::ofstream f(cf); f.precision(9); for (const Path& P : ps.paths) { const Loop& l = P.pts; for (size_t i = 0; i < l.size(); i++) f << (i ? " " : "") << l[i]; f << "\n"; } }
+    const Visible vis = visibleIntervals(ps, p);
+    for (size_t j = 0; j < ps.paths.size(); j++) { const Path& P = ps.paths[j]; std::printf("path %d contour %d L %.3f start %.3f %.3f\n", (int)j, P.contour, P.L, P.pts[0], P.pts[1]); }
+    for (const Interval& I : vis.iv) { const PieceShape s = shapeOf(I, p, ps.paths[I.path].L); std::printf("piece path %d a %.3f b %.3f inner %.3f %.3f\n", I.path, I.a, I.b, s.ia, s.ib); }
+  }
   std::vector<float> out((size_t)w * h * 4);
   const int reps = std::getenv("FD2_REPS") ? std::max(1, std::atoi(std::getenv("FD2_REPS"))) : 1; double best = 1e30;
   for (int r = 0; r < reps; r++) {
