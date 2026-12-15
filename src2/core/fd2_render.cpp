@@ -47,12 +47,13 @@ bool visibleAt(const Scene& S, int path, double s) {
 // the colour of contour k's stroke at (x, y) from the candidates cand (indices into list), with its weight distance
 RGBA contourColor(const Scene& S, const std::vector<Tagged>& list, const std::vector<int>& cand, double x, double y, double& dOut) {
   const Params2& p = S.p; dOut = INF;
-  std::vector<int> paths; std::vector<std::vector<NearSeg>> near; std::vector<char> blur;
+  thread_local std::vector<int> paths; thread_local std::vector<std::vector<NearSeg>> near; thread_local std::vector<char> blur;   // reused
+  paths.clear(); blur.clear(); for (auto& v : near) v.clear();
   for (int i : cand) { const Tagged& t = list[i];
-    if (t.q.kind == PrimKind::Disk) continue;   // a join's wedge switches on and off abruptly; the boxes next to it give the same s
+    if (t.q.kind == PrimKind::Disk) continue;   // (no join discs are built any more; kept for safety)
     const StrokeSample r = evalPrim(t.q, x, y);
     size_t k = 0; while (k < paths.size() && paths[k] != t.path) k++;
-    if (k == paths.size()) { paths.push_back(t.path); near.emplace_back(); blur.push_back(0); }
+    if (k == paths.size()) { paths.push_back(t.path); if (near.size() < paths.size()) near.emplace_back(); blur.push_back(0); }
     near[k].push_back({ r.sd, r.s }); if (t.blur) blur[k] = 1; dOut = std::min(dOut, r.sd); }
   if (paths.empty()) return p.fill == Fill::Solid ? p.color : gradientAt(p, 0);
   if (p.fill == Fill::Solid) return p.color;
@@ -95,10 +96,11 @@ Scene makeScene(const RenderInput& in, const Params2& p, bool brute) {
   boxesOf(S.piece, boxes); S.pieceGrid.build(boxes, S.colorReach, in.w, in.h, cell, brute);
   boxesOf(S.full, boxes); S.fullGrid.build(boxes, S.colorReach, in.w, in.h, cell, brute);
   // the edge polygons
-  const size_t K = S.g.contours.size(); S.nIds = (int)(2 + 2 * K);
+  // (per-contour ranges only matter when trimming or dashing)
+  const size_t K = S.g.contours.size(); S.nIds = S.vis.all ? 2 : (int)(2 + 2 * K);
   for (const auto& l : S.g.nearEdge) S.rows.add(l, 0);
   for (const auto& l : S.g.farEdge) S.rows.add(l, 1);
-  for (size_t k = 0; k < K; k++) { for (const auto& l : S.g.nearEdgeK[k]) S.rows.add(l, (int)(2 + 2 * k)); for (const auto& l : S.g.farEdgeK[k]) S.rows.add(l, (int)(3 + 2 * k)); }
+  if (!S.vis.all) for (size_t k = 0; k < K; k++) { for (const auto& l : S.g.nearEdgeK[k]) S.rows.add(l, (int)(2 + 2 * k)); for (const auto& l : S.g.farEdgeK[k]) S.rows.add(l, (int)(3 + 2 * k)); }
   S.rows.build(in.h, brute);
   for (const Edge& e : S.rows.edges) S.edgeBox.insert(S.edgeBox.end(), { std::min(e.ax, e.bx), std::min(e.ay, e.by), std::max(e.ax, e.bx), std::max(e.ay, e.by) });
   S.edgeGrid.build(S.edgeBox, 1.0, in.w, in.h, 16, brute);
@@ -123,15 +125,18 @@ Image strokeLayer(const RenderInput& in, const Params2& p, bool brute) {
   parallelRows(in.h, [&](int y) {
     std::vector<int> wind(S.nIds); std::vector<double> d2(S.nIds); std::vector<int> cand;
     const double py = y + 0.5;
+    RowEdges::Sweep sweep; sweep.start(S.rows, y, py, S.nIds);
+    const bool solid = p.fill == Fill::Solid;
     for (int x = 0; x < in.w; x++) {
       const double px = x + 0.5;
-      std::fill(wind.begin(), wind.end(), 0); S.rows.winding(y, px, py, wind.data());
+      sweep.at(S.rows, px, wind.data());
       std::fill(d2.begin(), d2.end(), INF);
       for (int i : S.edgeGrid.at(px, py)) { const Edge& e = S.rows.edges[i]; d2[e.id] = std::min(d2[e.id], segD2(px, py, e.ax, e.ay, e.bx, e.by)); }
       auto sd = [&](int id) { const double d = std::min(1.0, std::sqrt(d2[id])); return wind[id] != 0 ? -d : d; };
       const double B = bandFromSd(S.g, sd(0), sd(1)); if (B <= 0) continue;
       double cov = 0, wsum = 0, r = 0, g = 0, b = 0, a = 0; const double tau = std::max(1e-6, 0.15 * S.E.W);
-      if (S.vis.all) {
+      if (S.vis.all && solid) { cov = B; r = p.color.r; g = p.color.g; b = p.color.b; a = p.color.a; wsum = 1; }
+      else if (S.vis.all) {
         cov = B;
         cand.clear(); for (int i : S.fullGrid.at(px, py)) cand.push_back(i);
         double dm = INF; for (int i : cand) dm = std::min(dm, evalPrim(S.full[i].q, px, py).sd);
@@ -160,6 +165,7 @@ Image strokeLayer(const RenderInput& in, const Params2& p, bool brute) {
             }
             covk = std::min(covk, Bk);   // the stroke never leaves its range
             if (covk <= 0) continue;
+            if (solid) { cov = std::max(cov, covk); r += p.color.r * covk; g += p.color.g * covk; b += p.color.b * covk; a += p.color.a * covk; wsum += covk; continue; }
             cand.clear();
             if (!fromFull) { for (int i : pc) if (S.piece[i].contour == (int)k) cand.push_back(i);
               double dm = INF; for (int i : cand) dm = std::min(dm, evalPrim(S.piece[i].q, px, py).sd);

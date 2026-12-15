@@ -28,10 +28,19 @@ void oklabToSrgb(float L, float A, float B, float& r, float& g, float& b) {
   b = (float)toSrgb(-0.0041960863 * l3 - 0.7034186147 * m3 + 1.7076147010 * s3);
 }
 
+// srgbToOklab remembered for the last few colours of this thread (the same inputs give the same outputs: only faster)
+static void toLabCached(const RGBA& c, float& L, float& A, float& B) {
+  struct Entry { float r, g, b, L, A, B; bool used; };
+  thread_local Entry cache[4] = {}; thread_local int next = 0;
+  for (const Entry& e : cache) if (e.used && e.r == c.r && e.g == c.g && e.b == c.b) { L = e.L; A = e.A; B = e.B; return; }
+  srgbToOklab(c.r, c.g, c.b, L, A, B);
+  cache[next] = { c.r, c.g, c.b, L, A, B, true }; next = (next + 1) & 3;
+}
+
 RGBA mixColor(const Params2& p, const RGBA& c0, const RGBA& c1, double t) {
   const float a = (float)(c0.a + (c1.a - c0.a) * t);
   if (p.interp == Interp::RGB) return { (float)(c0.r + (c1.r - c0.r) * t), (float)(c0.g + (c1.g - c0.g) * t), (float)(c0.b + (c1.b - c0.b) * t), a };
-  float L0, A0, B0, L1, A1, B1; srgbToOklab(c0.r, c0.g, c0.b, L0, A0, B0); srgbToOklab(c1.r, c1.g, c1.b, L1, A1, B1);
+  float L0, A0, B0, L1, A1, B1; toLabCached(c0, L0, A0, B0); toLabCached(c1, L1, A1, B1);
   RGBA o; oklabToSrgb((float)(L0 + (L1 - L0) * t), (float)(A0 + (A1 - A0) * t), (float)(B0 + (B1 - B0) * t), o.r, o.g, o.b); o.a = a; return o;
 }
 RGBA gradientAt(const Params2& p, double f) { return mixColor(p, p.colorA, p.colorB, std::min(1.0, std::max(0.0, f))); }
@@ -71,14 +80,15 @@ RGBA pathColor(const Params2& p, const std::vector<NearSeg>& near, double L, dou
   if (size <= 0) return colorAtS(p, sStar, L, blurStartSeam);
   // every weight depends only on the pixel's position (distances, and s measured from the distance-weighted mean position
   // sRef, not from the nearest candidate, which can change abruptly), so the colour is continuous
-  std::vector<double> dls(near.size()), ws(near.size(), 0.0); double sw = 0, swd = 0;
+  thread_local std::vector<double> dls, ws; thread_local std::vector<std::pair<double, double>> far;   // reused (no allocation per pixel)
+  dls.assign(near.size(), 0.0); ws.assign(near.size(), 0.0); far.clear(); double sw = 0, swd = 0;
   for (size_t i = 0; i < near.size(); i++) {
     const double wd = std::max(0.0, 1 - (near[i].d - dmin) / (0.5 * size)); if (wd <= 0) continue;
     double dl = near[i].s - sStar; if (periodic && L > 0) { dl = std::fmod(dl, L); if (dl > L / 2) dl -= L; else if (dl < -L / 2) dl += L; }
     dls[i] = dl; ws[i] = wd * wd; sw += ws[i]; swd += ws[i] * dl;
   }
   const double ref = swd / sw;
-  double num = 0, den = 0; std::vector<std::pair<double, double>> far;   // (weight, s)
+  double num = 0, den = 0;   // far: (weight, s)
   for (size_t i = 0; i < near.size(); i++) { if (ws[i] <= 0) continue;
     const double gd = std::max(0.0, 1 - std::fabs(dls[i] - ref) / (2 * size)), g = gd * gd;
     num += ws[i] * g * dls[i]; den += ws[i] * g;

@@ -44,6 +44,29 @@ struct RowEdges {
       const int r0 = std::max(0, (int)std::floor(lo - 0.5) - 1), r1 = std::min(h - 1, (int)std::ceil(hi - 0.5) + 1);
       for (int r = r0; r <= r1; r++) rows[r].push_back((int)i); }
   }
+  // A left-to-right sweep over one row: the edges crossing it sorted by where they cross. An edge counts for x below its crossing
+  // (windingAt's test, solved for x); within a hair of the crossing windingAt's own arithmetic decides, so the result is the same.
+  struct Sweep {
+    struct X { double xc; int dir, id, idx; };
+    std::vector<X> xs; std::vector<int> base; size_t p0 = 0, p1 = 0; double y = 0;
+    void start(const RowEdges& R, int row, double yy, int nIds) {
+      y = yy; xs.clear(); base.assign(nIds, 0); p0 = p1 = 0;
+      const std::vector<int>& L = R.brute ? R.all : R.rows[row];
+      for (int i : L) { const Edge& e = R.edges[i]; int dir;
+        if (e.ay <= y && e.by > y) dir = 1; else if (e.by <= y && e.ay > y) dir = -1; else continue;
+        xs.push_back({ e.ax + (e.bx - e.ax) * (y - e.ay) / (e.by - e.ay), dir, e.id, i }); base[e.id] += dir; }
+      std::sort(xs.begin(), xs.end(), [](const X& a, const X& b) { return a.xc < b.xc || (a.xc == b.xc && a.idx < b.idx); });
+    }
+    // x must not decrease between calls; w gets every id's winding number at (x, y)
+    void at(const RowEdges& R, double x, int* w) {
+      const double tol = 1e-6 * (1 + std::fabs(x));
+      while (p1 < xs.size() && xs[p1].xc <= x + tol) { base[xs[p1].id] -= xs[p1].dir; p1++; }
+      while (p0 < xs.size() && xs[p0].xc < x - tol) p0++;
+      std::copy(base.begin(), base.end(), w);
+      for (size_t i = p0; i < p1; i++) { const Edge& e = R.edges[xs[i].idx]; const double isLeft = (e.bx - e.ax) * (y - e.ay) - (x - e.ax) * (e.by - e.ay);
+        if (xs[i].dir > 0 ? isLeft > 0 : isLeft < 0) w[e.id] += xs[i].dir; }
+    }
+  };
   // adds each id's winding number at (x, y) (y = row + 0.5) into w
   void winding(int row, double x, double y, int* w) const {
     const std::vector<int>& L = brute ? all : rows[row];
