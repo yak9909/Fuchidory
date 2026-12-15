@@ -7,6 +7,7 @@
 #include "fd2_band.h"
 #include "fd2_interval.h"
 #include "fd2_path.h"
+#include "fd2_trim.h"
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -65,11 +66,18 @@ int main(int argc, char** argv) {
   std::vector<float> src((size_t)w * h * 4); for (size_t i = 0; i < alpha.size(); i++) { src[4 * i] = src[4 * i + 1] = src[4 * i + 2] = 1; src[4 * i + 3] = alpha[i]; }
   const RenderInput in{ src.data(), w, h, Mat2() };
   if (std::getenv("FD2_DUMP")) {   // the paths and the visible pieces, one per line (to see why a step jumps)
-    const PathSet ps = buildPaths(buildBand(prepareContours(alpha.data(), w, h, p), p), p, in.bufToLayer);
+    const BandGeom g = buildBand(prepareContours(alpha.data(), w, h, p), p);
+    const PathSet ps = buildPaths(g, p, in.bufToLayer);
     if (const char* cf = std::getenv("FD2_CONTOURS")) { std::ofstream f(cf); f.precision(9); for (const Path& P : ps.paths) { const Loop& l = P.pts; for (size_t i = 0; i < l.size(); i++) f << (i ? " " : "") << l[i]; f << "\n"; } }
-    const Visible vis = visibleIntervals(ps, p);
-    for (size_t j = 0; j < ps.paths.size(); j++) { const Path& P = ps.paths[j]; std::printf("path %d contour %d L %.3f start %.3f %.3f\n", (int)j, P.contour, P.L, P.pts[0], P.pts[1]); }
-    for (const Interval& I : vis.iv) { const PieceShape s = shapeOf(I, p, ps.paths[I.path].L); std::printf("piece path %d a %.3f b %.3f inner %.3f %.3f\n", I.path, I.a, I.b, s.ia, s.ib); }
+    std::vector<TrimMeasure> m; for (const Path& P : ps.paths) m.push_back(measureOf(P, g, edgesOf(p).Dc));
+    const Visible vis = visibleIntervals(withCentreLengths(ps, m), p);
+    for (size_t j = 0; j < ps.paths.size(); j++) { const Path& P = ps.paths[j]; std::printf("path %d contour %d L %.3f Lc %.3f start %.3f %.3f\n", (int)j, P.contour, P.L, m[j].Lc, P.pts[0], P.pts[1]); }
+    if (const char* me = std::getenv("FD2_MEASURE")) {   // per edge of path FD2_MEASURE: start, length, turn at its start, cuts, centre part
+      const int j = std::atoi(me); const TrimMeasure& M = m[j]; const double dc = edgesOf(p).Dc;
+      for (size_t e = 0; e < M.l.size(); e++) std::printf("edge %d at %.2f %.2f l %.3f th %.3f cs %.3f ce %.3f Vs %.3f Ve %.3f\n", (int)e, M.ex[e], M.ey[e], M.l[e], M.th[e], M.cutStart((int)e, dc), M.cutEnd((int)e, dc), M.Vs[e], M.Ve[e]); }
+    // a, b: on the contour; centre: on the border's centre line (where the trimming is measured)
+    for (const Interval& I : vis.iv) { const PieceShape s = shapeOf(I, p, m[I.path].Lc); const Path& P = ps.paths[I.path];
+      std::printf("piece path %d a %.3f b %.3f centre %.3f %.3f inner %.3f %.3f\n", I.path, contourS(P, m[I.path], I.a), contourS(P, m[I.path], I.b), I.a, I.b, s.ia, s.ib); }
   }
   std::vector<float> out((size_t)w * h * 4);
   const int reps = std::getenv("FD2_REPS") ? std::max(1, std::atoi(std::getenv("FD2_REPS"))) : 1; double best = 1e30;

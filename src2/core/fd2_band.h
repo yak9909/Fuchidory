@@ -26,8 +26,6 @@ inline double bandFromSd(const BandGeom& g, double sdNear, double sdFar, double 
 // direct evaluation (every segment; for tests - the renderer uses the same formulas with a grid)
 double fillSignedDistance(const BandGeom&, double px, double py);
 double bandCoverage(const BandGeom&, double px, double py);
-// contour k's own near edge (its region alone, offset as nearEdge): its stroke shows on one side of it
-Loops nearEdgeOf(const BandGeom&, int k);
 
 double distToLoop(const Loop& p, double x, double y);
 double sdLoops(const Loops& loops, double x, double y);      // signed distance to the region the loops enclose (non-zero winding)

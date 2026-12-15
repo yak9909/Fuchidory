@@ -22,8 +22,9 @@ struct PieceShape {
   int path; double a, b;                // the interval (colour of the tips: a and b)
   double ia, ib, tipA, tipB;
   bool closed;
+  double k;                             // the caps' scale (1, or less on a piece too short for its two caps)
 };
-// L: the path's length. Over the last 1 % of a closed path the caps move out of the interval until they meet, so the gap
+// positions and L: lengths on the border's centre line (fd2_trim.h). L: the path's length. Over the last 1 % of a closed path the caps move out of the interval until they meet, so the gap
 // closes smoothly (Material Components CircularDrawingDelegate, ROUND_CAP_RAMP_DOWN_THRESHHOLD)
 PieceShape shapeOf(const Interval&, const Params2&, double L);
 

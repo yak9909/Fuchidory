@@ -95,19 +95,20 @@ Visible visibleIntervals(const PathSet& S, const Params2& p) {
 }
 
 PieceShape shapeOf(const Interval& I, const Params2& p, double L) {
-  const double h = edgesOf(p).R;   // how far the line reaches from the contour = a cap's full depth
-  PieceShape s{}; s.path = I.path; s.a = I.a; s.b = I.b; s.closed = I.closed;
+  // a cap's depth: half the border's width, as AE's Offset Paths -> Trim Paths -> Stroke (width = size) draws it
+  // (spec 2026-12-16-fuchidory2-nearest-offset-trim.md 2.3); positions are lengths on the border's centre line
+  const double h = edgesOf(p).h;
+  PieceShape s{}; s.path = I.path; s.a = I.a; s.b = I.b; s.closed = I.closed; s.k = 1;
   s.ia = s.tipA = I.a; s.ib = s.tipB = I.b;
-  if (I.closed || p.cap == Cap::Butt) return s;
-  // a cut end: the cap lies inside the interval (D-55), flatter on a loop that is short for the line's reach (it would eat
-  // the loop up); a dash's own end: the full cap beyond the dash (D-56, AE)
-  const double e = L > 0 ? std::min(h, L / 8) : h;
+  if (I.closed || p.cap == Cap::Butt || h <= 0) return s;
+  // a cut end: the cap lies inside the interval (D-55); a dash's own end: the full cap beyond the dash (D-56, AE)
   const double ramp = L > 0 ? std::min(1.0, std::max(0.0, ((I.b - I.a) / L - 0.99) / 0.01)) : 0;
-  double dA = e, dB = e;
-  if (I.ka == EndKind::Trim) s.tipA = I.a - e * ramp; else { s.tipA = I.a - h; dA = h; }
-  if (I.kb == EndKind::Trim) s.tipB = I.b + e * ramp; else { s.tipB = I.b + h; dB = h; }
-  const double len = s.tipB - s.tipA;
-  if (len < dA + dB) { const double k = len / (dA + dB); dA *= k; dB *= k; }   // too short for both caps: they flatten, back to back
+  if (I.ka == EndKind::Trim) s.tipA = I.a - h * ramp; else s.tipA = I.a - h;
+  if (I.kb == EndKind::Trim) s.tipB = I.b + h * ramp; else s.tipB = I.b + h;
+  double dA = h, dB = h; const double len = s.tipB - s.tipA;
+  // too short for both caps: they shrink, depth and width alike, to a small round dot that grows with the piece
+  // (the research prototype stroke_proto.py: dot(V / 2, V / 2))
+  if (len < dA + dB) { s.k = len / (dA + dB); dA *= s.k; dB *= s.k; }
   s.ia = s.tipA + dA; s.ib = std::max(s.ia, s.tipB - dB);
   return s;
 }

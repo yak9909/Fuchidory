@@ -75,16 +75,16 @@ TEST(dash_offset_moves) {
   bool found = false; for (auto& i : v.iv) if (std::fabs(i.a - 5) < 1e-9 && std::fabs(i.b - 15) < 1e-9) found = true; CHECK(found);
 }
 
-TEST(cap_shape) {   // the reach of an outside border is its size
+TEST(cap_shape) {   // a cap's depth is half the border's width (AE: Offset Paths -> Trim Paths -> Stroke of the size)
   Params2 p; p.size = 5; p.cap = Cap::Round; const double L = 100;
   Interval I{ 0, 20, 50, EndKind::Trim, EndKind::Trim, false };
-  PieceShape s = shapeOf(I, p, L); CHECK_NEAR(s.ia, 25, 1e-9); CHECK_NEAR(s.ib, 45, 1e-9); CHECK_NEAR(s.tipA, 20, 1e-9); CHECK_NEAR(s.tipB, 50, 1e-9);
-  I.b = 28; s = shapeOf(I, p, L); CHECK_NEAR(s.ia, 24, 1e-9); CHECK_NEAR(s.ib, 24, 1e-9); CHECK_NEAR(s.tipA, 20, 1e-9); CHECK_NEAR(s.tipB, 28, 1e-9);   // back to back
-  I.ka = I.kb = EndKind::DashOwn; s = shapeOf(I, p, L); CHECK_NEAR(s.ia, 20, 1e-9); CHECK_NEAR(s.ib, 28, 1e-9); CHECK_NEAR(s.tipA, 15, 1e-9); CHECK_NEAR(s.tipB, 33, 1e-9);
+  PieceShape s = shapeOf(I, p, L); CHECK_NEAR(s.ia, 22.5, 1e-9); CHECK_NEAR(s.ib, 47.5, 1e-9); CHECK_NEAR(s.tipA, 20, 1e-9); CHECK_NEAR(s.tipB, 50, 1e-9); CHECK_NEAR(s.k, 1, 1e-12);
+  I.b = 24; s = shapeOf(I, p, L); CHECK_NEAR(s.ia, 22, 1e-9); CHECK_NEAR(s.ib, 22, 1e-9); CHECK_NEAR(s.k, 0.8, 1e-9);   // too short: a smaller dot
+  I.b = 28; I.ka = I.kb = EndKind::DashOwn; s = shapeOf(I, p, L); CHECK_NEAR(s.ia, 20, 1e-9); CHECK_NEAR(s.ib, 28, 1e-9); CHECK_NEAR(s.tipA, 17.5, 1e-9); CHECK_NEAR(s.tipB, 30.5, 1e-9);
   p.cap = Cap::Butt; I = Interval{ 0, 20, 50, EndKind::Trim, EndKind::Trim, false }; s = shapeOf(I, p, L); CHECK_NEAR(s.ia, 20, 1e-9); CHECK_NEAR(s.ib, 50, 1e-9);
 }
 TEST(cap_short_loop_and_last_percent) {
   Params2 p; p.size = 50; p.cap = Cap::Round;
-  PieceShape s = shapeOf(Interval{ 0, 0, 36, EndKind::Trim, EndKind::Trim, false }, p, 40); CHECK_NEAR(s.ia, 5, 1e-9); CHECK_NEAR(s.ib, 31, 1e-9);   // L / 8
-  p.size = 5; s = shapeOf(Interval{ 0, 0, 99.5, EndKind::Trim, EndKind::Trim, false }, p, 100); CHECK_NEAR(s.tipA, -2.5, 1e-6); CHECK_NEAR(s.tipB, 102, 1e-6);
+  PieceShape s = shapeOf(Interval{ 0, 0, 36, EndKind::Trim, EndKind::Trim, false }, p, 40); CHECK_NEAR(s.ia, 18, 1e-9); CHECK_NEAR(s.ib, 18, 1e-9); CHECK_NEAR(s.k, 0.72, 1e-9);
+  p.size = 5; s = shapeOf(Interval{ 0, 0, 99.5, EndKind::Trim, EndKind::Trim, false }, p, 100); CHECK_NEAR(s.tipA, -1.25, 1e-6); CHECK_NEAR(s.tipB, 100.75, 1e-6);
 }

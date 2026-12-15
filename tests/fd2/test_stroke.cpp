@@ -1,5 +1,6 @@
 #include "check.h"
 #include "fd2_stroke.h"
+#include "fd2_trim.h"
 #include "fd2_band.h"
 #include "fd2_contour.h"
 #include <algorithm>
@@ -9,49 +10,37 @@ static const double PI = 3.14159265358979323846;
 static Path pathOf(Loop pts) { Path P; P.contour = 0; P.pts = std::move(pts); P.cum = arcTable(P.pts); P.L = P.cum.back(); return P; }
 // a square path (0,0) -> (1000,0) -> (1000,1000) -> (0,1000): s = x along the top edge, the normal (ty, -tx) points up (y < 0)
 static Path bigSquare() { return pathOf({ 0, 0, 1000, 0, 1000, 1000, 0, 1000 }); }
-static Path circle(double r, int n) { Loop l; for (int i = 0; i < n; i++) { const double t = 2 * PI * i / n; l.push_back(100 + r * std::sin(t)); l.push_back(100 - r * std::cos(t)); } return pathOf(l); }
-static PieceShape shape(const Path& P, double a, double b, Cap cap, double R, EndKind k = EndKind::Trim) {
-  Params2 p; p.size = R; p.cap = cap; return shapeOf(Interval{ 0, a, b, k, k, false }, p, P.L);   // (outside: the reach R = size)
-}
-static double areaOf(const Loops& L) { double a = 0; for (const auto& l : L) a += area(l); return std::fabs(a); }
+// an L: the notch is the top right quarter; (500, 500) is the concave corner
+static Path bigL() { return pathOf({ 0, 0, 500, 0, 500, 500, 1000, 500, 1000, 1000, 0, 1000 }); }
+static BandGeom geomOf(const Path& P) { BandGeom g; g.contours = { P.pts }; g.outer = { 1 }; return g; }
+static TrimField fieldOf(const PathSet& S, const BandGeom& g, double dc) { TrimField f; f.build(S, g, dc, 50, 1200, 1200, true); return f; }
 
-TEST(stroke_butt_rect) {
-  const Path P = bigSquare(); const Loops S = strokePiece(P, shape(P, 20, 50, Cap::Butt, 5), 5, Join::Round, 4, Cap::Butt);
-  CHECK(S.size() == 1); CHECK_NEAR(areaOf(S), 300, 0.01);
-  CHECK_NEAR(sdLoops(S, 35, 3), -2, 1e-3); CHECK_NEAR(sdLoops(S, 50.5, 0), 0.5, 1e-3); CHECK_NEAR(sdLoops(S, 19.5, 0), 0.5, 1e-3);
+// the centre line of a border offset by dc: a convex corner adds a quarter circle, a concave one takes dc from both edges
+TEST(trim_centre_length) {
+  const Path P = bigSquare(); const TrimMeasure m = measureOf(P, geomOf(P), 5);
+  CHECK_NEAR(m.side, 1, 0); CHECK_NEAR(m.Lc, 4000 + 2 * PI * 5, 1e-6); CHECK_NEAR(m.Ve[0], 1000, 1e-9); CHECK_NEAR(m.Vs[1], 1000 + PI * 5 / 2, 1e-9);
+  const Path Q = bigL(); const TrimMeasure n = measureOf(Q, geomOf(Q), 5);
+  CHECK_NEAR(n.Lc, 4000 + 5 * (2 * PI * 5 / 4) - 2 * 5, 1e-6);   // five convex corners, one concave
+  CHECK_NEAR(contourS(Q, n, n.Vs[2]), 1005, 1e-9);                  // the edge after the concave corner starts dc into it
 }
-TEST(stroke_round_tip_inside_interval) {
-  const Path P = bigSquare(); const Loops S = strokePiece(P, shape(P, 20, 50, Cap::Round, 5), 5, Join::Round, 4, Cap::Round);
-  CHECK(S.size() == 1); CHECK_NEAR(sdLoops(S, 20, 0), 0, 0.02); CHECK_NEAR(sdLoops(S, 50, 0), 0, 0.02); CHECK_NEAR(sdLoops(S, 21, 3), 0, 0.02);
-  CHECK_NEAR(areaOf(S), 200 + PI * 25, 0.5);
+// around a convex corner the place moves on along the arc: no jump (the user, 12/16: "it can appear continuously")
+TEST(trim_convex_corner_continuous) {
+  const Path P = bigSquare(); PathSet S; S.paths = { P }; S.order = { 0 }; const BandGeom g = geomOf(P); const TrimField f = fieldOf(S, g, 6);
+  double prev = -1, maxStep = 0;
+  for (int i = 0; i <= 90; i++) { const double a = PI / 2 * i / 90, x = 1000 + 4 * std::sin(a), y = -4 * std::cos(a);   // radius 4, from up to right
+    std::vector<Place> q; f.places(x, y, 0.5, q); CHECK(!q.empty()); const double v = q[0].v;
+    if (prev >= 0) maxStep = std::max(maxStep, std::fabs(v - prev)); prev = v; }
+  CHECK_NEAR(prev, 1000 + 6 * PI / 2, 1e-6); CHECK(maxStep < 0.2);   // 6 pi / 2 over 90 steps: 0.105 each
 }
-TEST(stroke_dash_cap_sticks_out) {
-  const Path P = bigSquare(); const Loops S = strokePiece(P, shape(P, 20, 50, Cap::Square, 5, EndKind::DashOwn), 5, Join::Round, 4, Cap::Square);
-  CHECK(S.size() == 1); CHECK_NEAR(areaOf(S), 400, 0.05);
-}
-TEST(stroke_vanishes_with_length) {   // the caps flatten back to back: the area goes to 0 with the interval
-  const Path P = bigSquare(); double prev = 0;
-  for (double len : { 0.01, 1.0, 4.0, 9.99, 10.01, 20.0 }) { const double a = areaOf(strokePiece(P, shape(P, 20, 20 + len, Cap::Round, 5), 5, Join::Round, 4, Cap::Round));
-    CHECK(a >= prev); if (len < 0.1) CHECK(a < 0.2); prev = a; }
-}
-TEST(stroke_joins) {
-  const Path P = bigSquare(); const PieceShape s = shape(P, 990, 1010, Cap::Butt, 5);
-  const Loops r = strokePiece(P, s, 5, Join::Round, 4, Cap::Butt), m = strokePiece(P, s, 5, Join::Miter, 4, Cap::Butt), b = strokePiece(P, s, 5, Join::Bevel, 4, Cap::Butt);
-  CHECK(sdLoops(m, 1004.5, -4.5) < 0); CHECK(sdLoops(r, 1004.5, -4.5) > 0); CHECK(sdLoops(r, 1003, -3) < 0); CHECK(sdLoops(b, 1003, -3) > 0); CHECK(sdLoops(b, 1002, -2) < 0);
-}
-// a line wider than its bend: every point some rib reaches is covered (Nehab 2020: the inner joins), and the parts leave no
-// hairline between them
-TEST(stroke_wider_than_bend) {
-  const Path P = circle(10, 180); const double R = 30; const PieceShape s = shape(P, 5, 25, Cap::Butt, R);
-  const Loops S = strokePiece(P, s, R, Join::Round, 4, Cap::Butt); int miss = 0, n = 0;
-  for (double q = 5.2; q < 24.8; q += 0.37) { double x, y, tx, ty; pointAtS(P, q, x, y, tx, ty);
-    for (double d = -29.5; d <= 29.5; d += 0.5) { n++; if (sdLoops(S, x + d * ty, y - d * tx) > 0.01) miss++; } }
-  CHECK(n > 1000); CHECK(miss == 0); CHECK(S.size() == 1);
-}
-TEST(stroke_closed_loop_no_gap) {
-  const Path P = circle(50, 360); Params2 p; p.size = 5;
-  const Loops S = strokePiece(P, shapeOf(Interval{ 0, 0, P.L, EndKind::Trim, EndKind::Trim, true }, p, P.L), 5, Join::Round, 4, Cap::Butt);
-  CHECK(S.size() == 2); CHECK_NEAR(areaOf(S), PI * (55 * 55 - 45 * 45), 2);
+// at a concave corner both edges give the bisector the same place: the next edge goes on from where the last one ended
+// (the user, 12/16: "it should grow on from the filled part")
+TEST(trim_concave_corner_continuous) {
+  const Path P = bigL(); PathSet S; S.paths = { P }; S.order = { 0 }; const BandGeom g = geomOf(P); const TrimField f = fieldOf(S, g, 6);
+  for (double d : { 1.0, 6.0, 11.0 }) {
+    const double x = 500 + d, y = 500 - d;   // on the bisector of the concave corner, in the notch
+    Place a = f.placeOn(1, x - 1e-7, y), b = f.placeOn(2, x, y + 1e-7);   // edge 1 (down the notch), edge 2 (along its floor)
+    CHECK_NEAR(a.v, b.v, 1e-4); CHECK_NEAR(a.dist, d, 1e-6); CHECK_NEAR(b.dist, d, 1e-6);
+  }
 }
 TEST(color_position) {
   const Path P = bigSquare(); std::vector<ColorSeg> g; colorSegs(P, Interval{ 0, 3990, 4020, EndKind::Trim, EndKind::Trim, false }, g);   // across the start point

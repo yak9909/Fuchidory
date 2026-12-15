@@ -105,19 +105,23 @@ TEST(render_grid_matches_bruteforce_thin) {
     CHECK(finite(g)); CHECK(g.px == b.px);
   }
 }
-// While only the size grows, nothing of a trimmed border may go away (a centerline offset by half the size split, vanished
-// and moved its start point here); while only the trim end grows, neither. Outside, centre, inside; butt and round caps
+// While only the trim end grows, nothing of a trimmed border may go away. While only the size grows, the cuts may slide a
+// little - the trimming is measured on the border's centre line, whose length grows with the size, as with AE's Offset
+// Paths -> Trim Paths - but never jump: a step loses far less than it gains (before 12/16 a centerline offset by half the
+// size split and vanished here, and the step lost more than it gained). Outside, centre, inside; butt and round caps
 TEST(render_growing_never_loses) {
   std::vector<Img> shapes = shapesSet(); shapes.push_back(unite(unite(disc(200, 200, 60, 100, 34), disc(200, 200, 140, 100, 34)), rect(200, 200, 60, 97, 140, 103)));
   auto lost = [](const Image& a, const Image& b) { double t = 0; for (size_t i = 3; i < a.px.size(); i += 4) t += std::max(0.f, a.px[i] - b.px[i]); return t; };
   for (size_t k = 0; k < shapes.size(); k++) for (Position pos : { Position::Outside, Position::Center, Position::Inside }) for (Cap cap : { Cap::Butt, Cap::Round }) {
     Params2 p; p.position = pos; p.cap = cap; p.trim = true; Image prev; double worstS = 0, worstT = 0;
-    p.trimEnd = 0.4; for (double sz = 2; sz <= 50; sz += 1) { p.size = sz; const Image im = layer(shapes[k], 200, 200, p); if (sz > 2) worstS = std::max(worstS, lost(prev, im)); prev = im; }
+    p.trimEnd = 0.4; for (double sz = 2; sz <= 50; sz += 1) { p.size = sz; const Image im = layer(shapes[k], 200, 200, p);
+      // (lost beyond half the gain; + 50 px: once the border fills an inside up, a step gains nothing and the cuts still slide,
+      // e.g. a radial cut in a disc turns a little as the disc's share of the centre line shrinks; a jump loses hundreds)
+      if (sz > 2) { const double l = lost(prev, im), g = lost(im, prev); worstS = std::max(worstS, l - 0.5 * g - 50); } prev = im; }
     p.size = 16; for (int i = 0; i <= 50; i++) { p.trimEnd = i / 50.0; const Image im = layer(shapes[k], 200, 200, p); if (i) worstT = std::max(worstT, lost(prev, im)); prev = im; }
-    // (round caps: while the piece is shorter than its two caps they flatten back to back and their middle moves on, D-55)
-    // (centre: both halves of a cap show, and a wider line has a rounder, deeper one)
-    const double tolS = cap == Cap::Round && pos == Position::Center ? 5 : 1, tolT = cap == Cap::Round ? 60 : 1;
-    if (worstS > tolS || worstT > tolT) std::printf("  shape %d position %d cap %d: size %.1f trim %.1f\n", (int)k, (int)pos, (int)cap, worstS, worstT);
+    // (round caps: a piece shorter than its two caps is a dot whose middle moves on as it grows)
+    const double tolS = 0, tolT = cap == Cap::Round ? 10 : 1;
+    if (worstS > tolS || worstT > tolT) std::printf("  shape %d position %d cap %d: size %.2f (lost - gained / 2 - 50) trim %.1f\n", (int)k, (int)pos, (int)cap, worstS, worstT);
     CHECK(worstS <= tolS); CHECK(worstT <= tolT);
   }
 }
