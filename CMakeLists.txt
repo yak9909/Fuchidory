@@ -97,6 +97,25 @@ add_executable(fd2_tests ${FD2_TEST_SRC})
 target_link_libraries(fd2_tests PRIVATE fd2_core)
 add_executable(fd2_cli tools/fd2/fd2_cli.cpp)
 target_link_libraries(fd2_cli PRIVATE fd2_core)
+# the After Effects plugin (dist/Fuchidory2.aex, CPU only)
+set(PIPL2_SRC ${CMAKE_SOURCE_DIR}/src2/host/Fuchidory2PiPL.r)
+set(PIPL2_RC ${CMAKE_BINARY_DIR}/Fuchidory2PiPL.rc)
+add_custom_command(OUTPUT ${PIPL2_RC}
+  COMMAND cl /nologo /I "${AESDK_ROOT}/Headers" /EP "${PIPL2_SRC}" > "${CMAKE_BINARY_DIR}/Fuchidory2PiPL.rr"
+  COMMAND "${AESDK_ROOT}/Resources/PiPLtool.exe" Fuchidory2PiPL.rr Fuchidory2PiPL.rrc
+  COMMAND cl /nologo /D "MSWindows" /EP Fuchidory2PiPL.rrc > Fuchidory2PiPL.rc
+  WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
+  DEPENDS ${PIPL2_SRC}
+  COMMENT "Compiling the Fuchidory2 PiPL")
+add_library(Fuchidory2 MODULE src2/host/fuchidory2.cpp ${PIPL2_RC})
+target_link_libraries(Fuchidory2 PRIVATE fd2_core)
+target_include_directories(Fuchidory2 PRIVATE "${AESDK_ROOT}/Headers" "${AESDK_ROOT}/Headers/SP" "${AESDK_ROOT}/Util" "${AESDK_ROOT}/Resources")
+target_compile_definitions(Fuchidory2 PRIVATE MSWindows WIN32 _WINDOWS _CRT_SECURE_NO_WARNINGS)
+set_target_properties(Fuchidory2 PROPERTIES SUFFIX ".aex"
+  RUNTIME_OUTPUT_DIRECTORY_RELEASE ${CMAKE_SOURCE_DIR}/dist LIBRARY_OUTPUT_DIRECTORY_RELEASE ${CMAKE_SOURCE_DIR}/dist)
+if(MSVC)
+  target_compile_options(Fuchidory2 PRIVATE /W3 /O2 /utf-8)
+endif()
 if(MSVC)
   target_compile_options(fd2_core PRIVATE /W3 /O2 /fp:precise /utf-8)
   target_compile_options(fd2_tests PRIVATE /W3 /O2 /fp:precise /utf-8)
