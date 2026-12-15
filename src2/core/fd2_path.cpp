@@ -17,8 +17,12 @@ struct RingPos { int i; double u; };
 RingPos startOnRing(const Loop& p, double deg) {
   const int n = (int)(p.size() / 2); const double th = deg * PI / 180, dx = std::sin(th), dy = -std::cos(th), tol = 1;
   auto hAt = [&](int i) { return p[2 * i] * dx + p[2 * i + 1] * dy; };
-  double hmax = -std::numeric_limits<double>::infinity(); int im = 0; for (int i = 0; i < n; i++) { const double hv = hAt(i); if (hv > hmax) { hmax = hv; im = i; } }
+  double hmax = -std::numeric_limits<double>::infinity(); for (int i = 0; i < n; i++) hmax = std::max(hmax, hAt(i));
   const double lim = hmax - tol; const auto cum = arcTable(p); const double L = cum[n];
+  // among the points within tol of the outermost, the one farthest to the left of the direction (AE: a tie goes to the left),
+  // so two tops at nearly the same height do not swap with every small move
+  int im = 0; double gmax = -std::numeric_limits<double>::infinity();
+  for (int i = 0; i < n; i++) if (hAt(i) >= lim) { const double g = p[2 * i] * dy - p[2 * i + 1] * dx; if (g > gmax) { gmax = g; im = i; } }
   int a = im, b = im, steps = 0;
   while (steps < n - 1 && hAt((a - 1 + n) % n) >= lim) { a = (a - 1 + n) % n; steps++; }
   while (steps < n - 1 && hAt((b + 1) % n) >= lim) { b = (b + 1) % n; steps++; }

@@ -51,6 +51,16 @@ TEST(path_order) {
   p.order = Order::Largest; ps = pathsOf(a, 300, 200, p); CHECK(ps.paths[ps.order[0]].L > ps.paths[ps.order[1]].L);
 }
 
+// two tops within 1 px of each other: the start point stays on the left one (AE: "highest point; a tie goes to the left")
+TEST(path_start_tie_goes_left) {
+  for (double dy : { 0.0, 0.3, -0.3, 0.8 }) {
+    // one contour: two discs joined by a bar; the right disc dy px higher or lower
+    const Img a = unite(unite(disc(300, 200, 90, 110, 45), disc(300, 200, 210, 110 - dy, 45)), rect(300, 200, 90, 106, 210, 114));
+    Params2 p; p.size = 10; const PathSet ps = pathsOf(a, 300, 200, p);
+    CHECK(ps.paths.size() == 1); if (ps.paths.size() != 1) continue;
+    double x, y, tx, ty; pointAtS(ps.paths[0], 0, x, y, tx, ty); CHECK(x < 150);
+  }
+}
 TEST(path_hole_inward) {
   Params2 p; p.size = 10; const PathSet ps = pathsOf(ring(200, 200, 100, 100, 60, 30), 200, 200, p);
   CHECK(ps.paths.size() == 2); if (ps.paths.size() != 2) return;
