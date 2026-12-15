@@ -72,6 +72,24 @@ TEST(render_dash_overlap_colour_continuous) {
   std::printf("  colour steps: median %.4f max %.4f\n", med, mx);
   CHECK(mx <= 15 * med);   // a blurred repeat seam (20 % of a repeat) is itself 6-12x steeper than the gradient
 }
+// "whole" gradient base: a piece running past its path's start point keeps that path's colours (99.9 % vs 100 %: only the
+// start points differ)
+TEST(render_whole_gradient_past_start) {
+  const Img a = unite(disc(300, 160, 80, 80, 45), disc(300, 160, 220, 80, 45));
+  Params2 p; p.size = 10; p.fill = Fill::Along; p.gradWhole = true; p.trim = true; p.trimOffsetDeg = 180;
+  p.trimEnd = 1; const Image u = layer(a, 300, 160, p);
+  p.trimEnd = 0.999; const Image t = layer(a, 300, 160, p);
+  int far = 0;
+  for (int y = 0; y < 160; y++) for (int x = 0; x < 300; x++) {
+    const float* q = &u.px[4 * (y * 300 + x)]; const float* r = &t.px[4 * (y * 300 + x)];
+    if (q[3] < 0.999f || r[3] < 0.999f) continue;
+    double m = 0; for (int c = 0; c < 3; c++) m = std::max(m, (double)std::fabs(q[c] - r[c]));
+    // the start points: the tops of the centerline circles (radius 50): (80, 30) and (220, 30)
+    if (m > 0.05 && std::min(std::hypot(x + 0.5 - 80, y + 0.5 - 30), std::hypot(x + 0.5 - 220, y + 0.5 - 30)) > 16) far++;
+  }
+  CHECK(far == 0);
+  if (far) std::printf("  %d pixels away from the start points changed colour\n", far);
+}
 TEST(render_trim_zero_empty) {
   const Img a = disc(200, 200, 100, 100, 60);
   for (double s : { 0.0, 0.3 }) for (Cap c : { Cap::Butt, Cap::Round, Cap::Square }) {
