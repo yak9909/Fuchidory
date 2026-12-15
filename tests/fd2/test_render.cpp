@@ -121,6 +121,20 @@ TEST(render_growing_never_loses) {
     CHECK(worstS <= tolS); CHECK(worstT <= tolT);
   }
 }
+// A trimmed outside border stays on the side of the stretch it belongs to: a thin bar (8 px) trimmed along its top edge
+// only gets no line under it, however wide the line (the user, 12/16: "the border spreads inward too and spills out as the
+// size grows"). A point of the border belongs to its nearest point of the contour (Schmidt 2013 eq. 1; redraw's t / sdf;
+// the research prototype stroke_proto.py), not to every stretch whose perpendicular passes through it
+TEST(render_trim_no_spill_through_thin_parts) {
+  const Img a = rect(200, 200, 20, 96, 180, 104);
+  for (double sz : { 16.0, 30.0, 60.0 }) for (Cap cap : { Cap::Butt, Cap::Round }) {
+    Params2 p; p.size = sz; p.cap = cap; p.trim = true; p.trimEnd = 0.15; const Image im = layer(a, 200, 200, p);
+    double above = 0, below = 0;
+    for (int y = 0; y < 200; y++) for (int x = 0; x < 200; x++) { const double v = im.px[4 * ((size_t)y * 200 + x) + 3]; if (y < 96) above += v; if (y >= 104) below += v; }
+    if (below > 0.5) std::printf("  size %.0f cap %d: %.1f under the bar (%.1f above)\n", sz, (int)cap, below, above);
+    CHECK(above > 100); CHECK(below <= 0.5);
+  }
+}
 // just below 100 % the whole border is drawn but for the cut at the start point: no hairline anywhere else
 TEST(render_no_hairlines) {
   for (const Img& a : shapesSet()) for (Position pos : { Position::Outside, Position::Center, Position::Inside }) for (Join j : { Join::Round, Join::Miter }) {
