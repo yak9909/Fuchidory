@@ -74,7 +74,8 @@ static bool stageFlush() {
 }
 #define FD_LAUNCH(k, ...) (void)stageFlush(), k<<<__VA_ARGS__>>>
 // the data's place on the device (sent with the next launch), or null when it is too large for the stage
-static const void* stageUp(const void* h, size_t bytes, bool& r, const char* what) {
+// (stageReserve: the place only, to be filled through *host before the next launch)
+static void* stageReserve(size_t bytes, void** host, bool& r, const char* what) {
   Stage& s = gStage; const size_t kCap = 8u << 20;
   if (!s.tried) { s.tried = true;
     if (cudaHostAlloc((void**)&s.p, kCap, cudaHostAllocDefault) == cudaSuccess && cudaMalloc((void**)&s.d, kCap) == cudaSuccess) s.cap = kCap;
@@ -84,8 +85,11 @@ static const void* stageUp(const void* h, size_t bytes, bool& r, const char* wha
   if (at + bytes > s.cap) { // a new lap: what is laid goes now, then wait until every copy and kernel of the last lap is done
     if (!stageFlush() || !ok(cudaStreamSynchronize(cudaStreamPerThread), what)) { r = false; return nullptr; }
     s.pos = s.sent = 0; at = 0; }
-  std::memcpy(s.p + at, h, bytes); s.pos = at + bytes;
+  *host = s.p + at; s.pos = at + bytes;
   return s.d + at;
+}
+static const void* stageUp(const void* h, size_t bytes, bool& r, const char* what) {
+  void* at = nullptr; void* d = stageReserve(bytes, &at, r, what); if (d) std::memcpy(at, h, bytes); return d;
 }
 
 // The kernels run on the per-thread default stream (nvcc --default-stream per-thread), so frames AE draws at once do not
@@ -201,14 +205,36 @@ __global__ void kKPrep(FdKPrepP P, const float* nearM, const float* farBlur, con
   fd_kprep_item(m, &P, nearM, farBlur, farM, base, V);
 }
 
-// docs/12 step 4: one contour's band drawn on the device (src/kernels/fd_k_path.h, fd_k_smooth.h); one item per pixel
-// of the contour's window (or per line, per cell)
-__global__ void kPathMemb2(int n, const float* a2, const float* b2, float* memb2) {
-  const int q = blockIdx.x * blockDim.x + threadIdx.x; if (q >= n) return; fd_k4_memb2(q, a2, b2, memb2);
+// docs/12 step 4: an island's contours drawn on the device (src/kernels/fd_k_path.h, fd_k_smooth.h), many contours per
+// launch: every launch costs some 65 us of waiting under WDDM whatever its size, and one island has 5 to 13 of them per
+// contour. Each contour is a PathJob with buffers of its own. A block of threads belongs to one job (map: block -> job;
+// b0, c0: the job's first block), one item per pixel of the contour's window (or per row, per cell). The items' arithmetic
+// is the kernels' own; kb67 lays the contours into an island pixel in their order, as one launch after the other did.
+struct PathJob { FdPathP P; FdTable T; FdAlongP C; FdPathB b; int n, nc, b0, c0, kh, R; int* used; int* cellN; int* cellItems;
+                 const float* Ls; float *X, *Y, *X2, *Y2, *sG; const float *a2, *b2; float* memb2; };
+struct RasterJob { int mh, mw, b0; const double* pieces; const int* rowStart; const int* rowItems; float* acc; float* out; };
+#define FD_JOB_Q const int j = map[blockIdx.x]; const PathJob* J = jobs + j; const int q = ((int)blockIdx.x - J->b0) * (int)blockDim.x + (int)threadIdx.x; if (q >= J->n) return
+__global__ void kbRaster(const RasterJob* jobs, const int* map) {
+  const RasterJob* J = jobs + map[blockIdx.x]; const int y = ((int)blockIdx.x - J->b0) * (int)blockDim.x + (int)threadIdx.x; if (y >= J->mh) return;
+  fd_k2_row(y, J->mw, J->pieces, J->rowStart, J->rowItems, J->acc + (size_t)y * (J->mw + 2), J->out + (size_t)y * J->mw);
 }
-__global__ void kPathBand(int n, FdPathP P, FdTable T, FdPathB b, int* used) {
-  const int q = blockIdx.x * blockDim.x + threadIdx.x; if (q >= n) return;
-  if (fd_k4_band(q, &P, &b)) { fd_k4_near(q, &P, &T, &b); if (used) used[fd_pathCell(&P, q)] = 1; }
+__global__ void kbMemb2(const PathJob* jobs, const int* map) { FD_JOB_Q; fd_k4_memb2(q, J->a2, J->b2, J->memb2); }
+__global__ void kbBand(const PathJob* jobs, const int* map) { FD_JOB_Q;
+  if (fd_k4_band(q, &J->P, &J->b)) { fd_k4_near(q, &J->P, &J->T, &J->b); if (J->used) J->used[fd_pathCell(&J->P, q)] = 1; }
+}
+__global__ void kbK5Init(const PathJob* jobs, const int* map) { FD_JOB_Q; fd_k5_init(q, J->b.lab, J->b.sRaw, J->Ls, J->X, J->Y); }
+__global__ void kbK5Px(const PathJob* jobs, const int* map, int horiz) { FD_JOB_Q; // rows into X2, Y2, then columns back
+  if (horiz) fd_k5_px(q, 1, J->P.kw, J->kh, J->R, J->b.lab, J->X, J->Y, J->X2, J->Y2); else fd_k5_px(q, 0, J->P.kw, J->kh, J->R, J->b.lab, J->X2, J->Y2, J->X, J->Y);
+}
+__global__ void kbK5Out(const PathJob* jobs, const int* map) { FD_JOB_Q; fd_k5_out(q, J->b.lab, J->X, J->Y, J->Ls, J->sG); }
+__global__ void kbCells(const PathJob* jobs, const int* map) {
+  const PathJob* J = jobs + map[blockIdx.x]; const int c = ((int)blockIdx.x - J->c0) * (int)blockDim.x + (int)threadIdx.x; if (c >= J->nc) return;
+  fd_k6_cell(c, &J->P, &J->T, J->used, J->cellN, J->cellItems);
+}
+__global__ void kb67(const PathJob* jobs, int nj, int mw, int mh) { // one thread per island pixel
+  const int x = blockIdx.x * blockDim.x + threadIdx.x, y = blockIdx.y * blockDim.y + threadIdx.y; if (x >= mw || y >= mh) return;
+  for (int j = 0; j < nj; j++) { const PathJob* J = jobs + j; const int kx = x - (J->P.Kx0 - J->P.bx0), ky = y - (J->P.Ky0 - J->P.by0);
+    if (kx >= 0 && kx < J->P.kw && ky >= 0 && ky < J->kh) fd_k67_item(ky * J->P.kw + kx, &J->P, &J->T, &J->C, &J->b); }
 }
 __global__ void kK5Init(int n, const int* lab, const float* s, const float* Ls, float* X, float* Y) {
   const int i = blockIdx.x * blockDim.x + threadIdx.x; if (i >= n) return; fd_k5_init(i, lab, s, Ls, X, Y);
@@ -218,12 +244,6 @@ __global__ void kK5Px(int n, int horiz, int w, int h, int R, const int* lab, con
 }
 __global__ void kK5Out(int n, const int* lab, const float* X, const float* Y, const float* Ls, float* sS) {
   const int i = blockIdx.x * blockDim.x + threadIdx.x; if (i >= n) return; fd_k5_out(i, lab, X, Y, Ls, sS);
-}
-__global__ void kPathCells(int nc, FdPathP P, FdTable T, const int* used, int* cellN, int* cellItems) {
-  const int c = blockIdx.x * blockDim.x + threadIdx.x; if (c >= nc) return; fd_k6_cell(c, &P, &T, used, cellN, cellItems);
-}
-__global__ void kPath67(int n, FdPathP P, FdTable T, FdAlongP C, FdPathB b) {
-  const int q = blockIdx.x * blockDim.x + threadIdx.x; if (q >= n) return; fd_k67_item(q, &P, &T, &C, &b);
 }
 __global__ void kPathDbg(int q, FdPathP P, FdTable T, FdPathB b) { // debug: one pixel's feet and the pieces' answers
   FdFoot F[FD_MAXF]; const int nf = fd_feet(q, &P, &T, &b, F); const float sc = b.sG ? b.sG[q] : b.sRaw[q];
@@ -445,7 +465,7 @@ struct Accel : public fd::Accel {
   }
   bool pathBegin(int hasV2, int acc) override {
     if (failHere("pathBegin")) return false;
-    pathOn = false; if (!islandReady) return false;
+    pathOn = false; pathClear(); if (!islandReady) return false;
     const size_t n = (size_t)islandW * islandH; bool r = true;
     r = ok(cudaMemsetAsync(bufs[37].p, 0, n * 4, 0), "clear V");
     if (hasV2) { float* V2 = needT<float>(48, n, r, "path"); if (r) r = ok(cudaMemsetAsync(V2, 0, n * 4, 0), "clear V2"); }
@@ -453,95 +473,129 @@ struct Accel : public fd::Accel {
     if (r) { pathOn = true; pathV2 = hasV2; pathAcc = acc; }
     return r;
   }
+  // The contours given since pathBegin and not yet drawn. Their host data is gathered in blob, their device buffers are
+  // places in one block (devBytes; the cells' marks apart in usedInts, cleared at once); until pathFlush a job's pointers
+  // hold offsets into these (0: null, so each starts past 0). pathFlush sends the blob in one piece and launches each
+  // kernel once for all of them.
+  std::vector<PathJob> jobs; std::vector<RasterJob> rjobs; std::vector<char> blob; size_t devBytes = 64, usedInts = 16; bool jobsAlong = false, jobsBlur = false;
+  const float* blobLutOf = nullptr; size_t blobLut = 0;
+  void pathClear() { jobs.clear(); rjobs.clear(); blob.assign(16, 0); devBytes = 64; usedInts = 16; jobsAlong = jobsBlur = false; blobLutOf = nullptr; }
+  template <class T> T* blobNew(size_t count, size_t* at) { const size_t o = (blob.size() + 15) & ~(size_t)15; blob.resize(o + std::max<size_t>(1, count) * sizeof(T)); *at = o; return (T*)(blob.data() + o); }
+  template <class T> const T* blobAdd(const T* h, size_t count) { size_t at; T* d = blobNew<T>(count, &at); if (count) std::memcpy(d, h, count * sizeof(T)); return (const T*)at; }
+  template <class T> T* devNew(size_t count) { const size_t o = devBytes; devBytes += (std::max<size_t>(1, count) * sizeof(T) + 63) & ~(size_t)63; return (T*)o; }
+  template <class T> static void fix(T*& p, const void* base) { if (p) p = (T*)((size_t)base + (size_t)p); }
+  static int* atUsed(size_t i) { return (int*)(i * 4); }
+  const float* rasterAdd(const RasterIn& R, int mw, int mh) {
+    RasterJob J; J.mh = mh; J.mw = mw; J.b0 = 0; J.out = devNew<float>((size_t)mw * mh); J.acc = devNew<float>((size_t)mh * (mw + 2));
+    if (R.nPieces) { J.pieces = blobAdd(R.pieces, (size_t)R.nPieces * 4); J.rowStart = blobAdd(R.rowStart, (size_t)mh + 1); J.rowItems = blobAdd(R.rowItems, (size_t)R.nItems); }
+    else { J.pieces = nullptr; J.rowStart = nullptr; J.rowItems = nullptr; } // (cleared)
+    rjobs.push_back(J); return J.out;
+  }
   bool pathContour(const PathIn& in) override {
     if (failHere("pathContour")) return false;
     if (!pathOn) return false;
     const fd::PathTable& T = *in.T; const FdPathPd& Pd = *in.P; const int kw = (int)Pd.kw, kh = in.kh, n = T.n; const size_t nq = (size_t)kw * kh;
     if (!nq || n <= 0 || (Pd.usePieces && in.np <= 0)) return true; // (every piece trimmed away: nothing of it shows)
-    bool r = true; const bool prof = fd::Prof::get().on; auto sync = [&] { if (prof) cudaDeviceSynchronize(); };
-    // the band's edges (and the blur's) rasterized on the device
-    std::unique_ptr<fd::ProfScope> ps(new fd::ProfScope("path.raster"));
-    const float* mMax = rasterDev(in.maxR, kw, kh, 54, r); const float* mMin = in.hasMin && r ? rasterDev(in.minR, kw, kh, 55, r) : nullptr;
-    float* memb2 = nullptr;
-    if (r && Pd.blurPath) { const float* a2 = in.hasMax2 ? rasterDev(in.max2R, kw, kh, 56, r) : nullptr; const float* b2 = in.hasMin2 && r ? rasterDev(in.min2R, kw, kh, 57, r) : nullptr;
-      memb2 = needT<float>(59, nq, r, "path"); if (r) { FD_LAUNCH(kPathMemb2, blocks(nq, 256), 256)((int)nq, a2, b2, memb2); r = ok(cudaGetLastError(), "kPathMemb2"); } }
-    sync(); ps.reset(new fd::ProfScope("path.upload"));
+    if (pathAcc && (!in.lut || in.lutN < 2)) return false;
+    fd::ProfScope ps("path.gather");
+    PathJob J; std::memset(&J, 0, sizeof(J)); J.n = (int)nq; J.kh = kh; J.R = in.smoothR;
+    // the band's edges (and the blur's)
+    const float* mMax = rasterAdd(in.maxR, kw, kh); const float* mMin = in.hasMin ? rasterAdd(in.minR, kw, kh) : nullptr;
+    if (Pd.blurPath) { J.a2 = in.hasMax2 ? rasterAdd(in.max2R, kw, kh) : nullptr; J.b2 = in.hasMin2 ? rasterAdd(in.min2R, kw, kh) : nullptr; J.memb2 = devNew<float>(nq); jobsBlur = true; }
     // the contour relative to its first point (single precision), as one block of arrays
-    const double ox = T.pts[0], oy = T.pts[1];
-    std::vector<float> h((size_t)n * 17);
-    float *hp = h.data(), *hu = hp + 2 * n, *hn = hu + 2 * n, *hl = hn + 2 * n, *ht = hl + n, *hs = ht + n, *ha = hs + n, *hA = ha + n, *hS = hA + n, *hc = hS + n, *he = hc + n, *h0 = he + n, *h1 = h0 + n;
-    for (int i = 0; i < n; i++) { hp[2 * i] = (float)(T.pts[2 * i] - ox); hp[2 * i + 1] = (float)(T.pts[2 * i + 1] - oy); hu[2 * i] = (float)T.u[2 * i]; hu[2 * i + 1] = (float)T.u[2 * i + 1];
-      hn[2 * i] = (float)T.nr[2 * i]; hn[2 * i + 1] = (float)T.nr[2 * i + 1]; hl[i] = (float)T.len[i]; ht[i] = (float)T.theta[i]; hs[i] = (float)T.sh[i]; ha[i] = (float)T.arc[i];
-      hA[i] = (float)T.Sarc[i]; hS[i] = (float)T.Sseg[i]; hc[i] = (float)T.c[i]; he[i] = (float)(T.Sseg[i] + T.c[i]);
-      const int pa = (i - 1 + n) % n; double s0 = T.Sseg[pa] + T.len[pa] - T.sh[pa]; if (i == 0) s0 -= T.L; h0[i] = (float)s0; h1[i] = (float)(T.Sseg[i] - T.sh[i]); }
-    const float* dT = upT<float>(64, h.data(), h.size(), r, "path table"); const signed char* dConv = upT<signed char>(65, (const signed char*)T.conv.data(), (size_t)n, r, "path table");
-    if (!r) return false;
-    FdTable tv; tv.n = n; tv.L = (float)T.L; tv.Dc = (float)T.Dc; tv.aD = (float)T.aD; tv.pts = dT; tv.u = dT + 2 * n; tv.nr = dT + 4 * n; tv.len = dT + 6 * n; tv.theta = dT + 7 * n;
-    tv.sh = dT + 8 * n; tv.arc = dT + 9 * n; tv.Sarc = dT + 10 * n; tv.Sseg = dT + 11 * n; tv.c = dT + 12 * n; tv.Send = dT + 13 * n; tv.vs0 = dT + 14 * n; tv.vs1 = dT + 15 * n; tv.conv = dConv;
-    { // the contour as the CPU has it (double, absolute) for the decisions single precision cannot make (fd_feet)
-      std::vector<double> hd((size_t)n * 7); std::memcpy(hd.data(), T.pts.data(), (size_t)n * 16); std::memcpy(hd.data() + 2 * n, T.u.data(), (size_t)n * 16); std::memcpy(hd.data() + 4 * n, T.len.data(), (size_t)n * 8);
-      std::memcpy(hd.data() + 5 * n, T.sh.data(), (size_t)n * 8); std::memcpy(hd.data() + 6 * n, T.c.data(), (size_t)n * 8);
-      const double* dD = upT<double>(80, hd.data(), hd.size(), r, "path table"); tv.ptsD = dD; tv.uD = dD ? dD + 2 * n : nullptr; tv.lenD = dD ? dD + 4 * n : nullptr; tv.shD = dD ? dD + 5 * n : nullptr; tv.cD = dD ? dD + 6 * n : nullptr; }
-    if (!r) return false;
-    FdPathP P; FD_PARAMS_COPY(FD_PATH_FIELDS, P, Pd);
+    const double ox = T.pts[0], oy = T.pts[1]; size_t hAt = 0;
+    { float* hp = blobNew<float>((size_t)n * 16, &hAt);
+      float *hu = hp + 2 * n, *hn = hu + 2 * n, *hl = hn + 2 * n, *ht = hl + n, *hs = ht + n, *ha = hs + n, *hA = ha + n, *hS = hA + n, *hc = hS + n, *he = hc + n, *h0 = he + n, *h1 = h0 + n;
+      for (int i = 0; i < n; i++) { hp[2 * i] = (float)(T.pts[2 * i] - ox); hp[2 * i + 1] = (float)(T.pts[2 * i + 1] - oy); hu[2 * i] = (float)T.u[2 * i]; hu[2 * i + 1] = (float)T.u[2 * i + 1];
+        hn[2 * i] = (float)T.nr[2 * i]; hn[2 * i + 1] = (float)T.nr[2 * i + 1]; hl[i] = (float)T.len[i]; ht[i] = (float)T.theta[i]; hs[i] = (float)T.sh[i]; ha[i] = (float)T.arc[i];
+        hA[i] = (float)T.Sarc[i]; hS[i] = (float)T.Sseg[i]; hc[i] = (float)T.c[i]; he[i] = (float)(T.Sseg[i] + T.c[i]);
+        const int pa = (i - 1 + n) % n; double s0 = T.Sseg[pa] + T.len[pa] - T.sh[pa]; if (i == 0) s0 -= T.L; h0[i] = (float)s0; h1[i] = (float)(T.Sseg[i] - T.sh[i]); } }
+    const float* dT = (const float*)hAt; FdTable& tv = J.T; // (offsets: plain additions, as with pointers)
+    tv.n = n; tv.L = (float)T.L; tv.Dc = (float)T.Dc; tv.aD = (float)T.aD; tv.pts = dT; tv.u = dT + 2 * n; tv.nr = dT + 4 * n; tv.len = dT + 6 * n; tv.theta = dT + 7 * n;
+    tv.sh = dT + 8 * n; tv.arc = dT + 9 * n; tv.Sarc = dT + 10 * n; tv.Sseg = dT + 11 * n; tv.c = dT + 12 * n; tv.Send = dT + 13 * n; tv.vs0 = dT + 14 * n; tv.vs1 = dT + 15 * n;
+    tv.conv = blobAdd((const signed char*)T.conv.data(), (size_t)n);
+    // the contour as the CPU has it (double, absolute) for the decisions single precision cannot make (fd_feet)
+    tv.ptsD = blobAdd(T.pts.data(), (size_t)n * 2); tv.uD = blobAdd(T.u.data(), (size_t)n * 2); tv.lenD = blobAdd(T.len.data(), (size_t)n); tv.shD = blobAdd(T.sh.data(), (size_t)n); tv.cD = blobAdd(T.c.data(), (size_t)n);
+    FdPathP& P = J.P; FD_PARAMS_COPY(FD_PATH_FIELDS, P, Pd); FD_PARAMS_COPY(FD_ALONG_FIELDS, J.C, *in.C);
     // pixels counted from the window's corner, work space relative to the contour's first point
     P.xo = 0; P.yo = 0; P.w4 = (float)(Pd.w0 * Pd.Kx0 + Pd.w2 * Pd.Ky0 + Pd.w4 - ox); P.w5 = (float)(Pd.w1 * Pd.Kx0 + Pd.w3 * Pd.Ky0 + Pd.w5 - oy);
     P.gx0 = (float)(Pd.gx0 - ox); P.gy0 = (float)(Pd.gy0 - oy);
-    FdPathB b; std::memset(&b, 0, sizeof(b));
-    b.mMax = mMax; b.mMin = mMin; b.base = (const float*)bufs[36].p; b.memb2 = memb2;
-    b.memb = needT<float>(58, nq, r, "path"); b.lab = needT<int>(60, nq, r, "path"); b.dK = needT<float>(61, nq, r, "path"); b.sRaw = needT<float>(62, nq, r, "path");
-    b.gStart = upT<int>(66, in.gStart, (size_t)in.nCell + 1, r, "path grid"); b.gItems = upT<int>(67, in.gItems, (size_t)in.nItems, r, "path grid");
-    b.V = (float*)bufs[37].p; b.V2 = pathV2 ? (float*)bufs[48].p : nullptr;
-    { const double wd[8] = { Pd.w0, Pd.w1, Pd.w2, Pd.w3, Pd.w4, Pd.w5, (double)Pd.Kx0, (double)Pd.Ky0 }; b.wD = upT<double>(81, wd, 8, r, "path"); }
-    if (pathAcc) { b.accR = (float*)bufs[49].p; b.accG = (float*)bufs[50].p; b.accB = (float*)bufs[51].p; b.accA = (float*)bufs[52].p; b.accW = (float*)bufs[53].p; }
-    const int usePieces = (int)Pd.usePieces && in.np > 0; const int nc = (int)Pd.cw * (int)Pd.ch;
-    int* used = usePieces ? needT<int>(68, (size_t)nc, r, "path cells") : nullptr;
-    if (r && used) r = ok(cudaMemsetAsync(used, 0, (size_t)nc * 4, 0), "clear cells");
-    if (!r) return false;
+    FdPathB& b = J.b; b.mMax = mMax; b.mMin = mMin; b.memb2 = J.memb2;
+    b.memb = devNew<float>(nq); b.lab = devNew<int>(nq); b.dK = devNew<float>(nq); b.sRaw = devNew<float>(nq);
+    b.gStart = blobAdd(in.gStart, (size_t)in.nCell + 1); b.gItems = blobAdd(in.gItems, (size_t)in.nItems);
+    { const double wd[8] = { Pd.w0, Pd.w1, Pd.w2, Pd.w3, Pd.w4, Pd.w5, (double)Pd.Kx0, (double)Pd.Ky0 }; b.wD = blobAdd(wd, 8); }
+    if (in.gAlong) { const float L1 = (float)T.L; J.Ls = blobAdd(&L1, 1); J.X = devNew<float>(nq); J.Y = devNew<float>(nq); J.X2 = devNew<float>(nq); J.Y2 = devNew<float>(nq); J.sG = devNew<float>(nq); b.sG = J.sG; jobsAlong = true; }
+    if (Pd.usePieces && in.np > 0) { const int nc = (int)Pd.cw * (int)Pd.ch; J.nc = nc; P.cellCap = 64;
+      J.used = atUsed(usedInts); usedInts += (size_t)nc; J.cellN = devNew<int>((size_t)nc); J.cellItems = devNew<int>((size_t)nc * P.cellCap); b.cellN = J.cellN; b.cellItems = J.cellItems;
+      size_t at; { FdPiece* pc = blobNew<FdPiece>((size_t)in.np, &at);
+        for (int i = 0; i < in.np; i++) { const fd::Piece& v = in.vis[i]; pc[i] = FdPiece{ (float)v.l0, (float)v.l1, (float)v.s0, (float)v.s1, (float)v.aS, (float)v.aE, (float)v.cF, v.zero ? 1 : 0, v.isShort ? 1 : 0 }; } }
+      b.pcs = (const FdPiece*)at; b.pOrd = blobAdd(in.pOrd, (size_t)in.np);
+      { float* l0 = blobNew<float>((size_t)in.np, &at); for (int k = 0; k < in.np; k++) l0[k] = (float)in.vis[in.pOrd[k]].l0; } b.pL0 = (const float*)at; }
+    else { P.usePieces = 0; P.np = 0; }
+    if (pathAcc) { if (blobLutOf != in.lut) { blobLut = (size_t)blobAdd(in.lut, (size_t)in.lutN * 4); blobLutOf = in.lut; } b.lut = (const float*)blobLut; }
+    jobs.push_back(J);
+    // (windows as large as the island each: not all of them in memory at once)
+    return devBytes < (size_t)128 << 20 ? true : pathFlush();
+  }
+  bool pathFlush() {
+    if (jobs.empty()) return true;
+    bool r = true; const bool prof = fd::Prof::get().on; auto sync = [&] { if (prof) { stageFlush(); cudaStreamSynchronize(cudaStreamPerThread); } };
+    std::unique_ptr<fd::ProfScope> ps(new fd::ProfScope("path.upload"));
+    const int nj = (int)jobs.size();
+    char* dev = needT<char>(54, devBytes, r, "path"); int* used = needT<int>(68, usedInts, r, "path cells"); if (!r) return false;
+    // which job each block of threads belongs to
+    std::vector<int> mapQ, mapC, mapR; std::vector<RasterJob> rs;
+    for (int j = 0; j < nj; j++) { PathJob& J = jobs[j]; J.b0 = (int)mapQ.size(); mapQ.insert(mapQ.end(), blocks(J.n, 128), j); J.c0 = (int)mapC.size(); if (J.nc) mapC.insert(mapC.end(), blocks(J.nc, 64), j); }
+    for (const RasterJob& R : rjobs) { if (!R.pieces) { r = r && ok(cudaMemsetAsync(dev + (size_t)R.out, 0, (size_t)R.mw * R.mh * 4, 0), "clear raster"); continue; }
+      RasterJob J = R; J.b0 = (int)mapR.size(); mapR.insert(mapR.end(), blocks(J.mh, 64), (int)rs.size()); rs.push_back(J); }
+    const int *dMapQ = blobAdd(mapQ.data(), mapQ.size()), *dMapC = blobAdd(mapC.data(), mapC.size()), *dMapR = blobAdd(mapR.data(), mapR.size());
+    size_t jAt, rAt; blobNew<PathJob>(jobs.size(), &jAt); blobNew<RasterJob>(rs.size(), &rAt);
+    // the blob's place on the device first (the pointers in it need it), then its bytes
+    void* host = nullptr; char* up = r ? (char*)stageReserve(blob.size(), &host, r, "path data") : nullptr; if (!r) return false;
+    const bool staged = up != nullptr; if (!staged) { up = needT<char>(64, blob.size(), r, "path data"); if (!r) return false; }
+    for (PathJob& J : jobs) {
+      FdTable& t = J.T; fix(t.pts, up); fix(t.u, up); fix(t.nr, up); fix(t.len, up); fix(t.theta, up); fix(t.sh, up); fix(t.arc, up); fix(t.Sarc, up); fix(t.Sseg, up); fix(t.c, up); fix(t.Send, up); fix(t.vs0, up); fix(t.vs1, up); fix(t.conv, up);
+      fix(t.ptsD, up); fix(t.uD, up); fix(t.lenD, up); fix(t.shD, up); fix(t.cD, up);
+      FdPathB& b = J.b; fix(b.gStart, up); fix(b.gItems, up); fix(b.wD, up); fix(b.pcs, up); fix(b.pOrd, up); fix(b.pL0, up); fix(b.lut, up); fix(J.Ls, up);
+      fix(b.mMax, dev); fix(b.mMin, dev); fix(b.memb, dev); fix(b.memb2, dev); fix(b.lab, dev); fix(b.dK, dev); fix(b.sRaw, dev); fix(b.sG, dev); fix(b.cellN, dev); fix(b.cellItems, dev);
+      fix(J.cellN, dev); fix(J.cellItems, dev); fix(J.X, dev); fix(J.Y, dev); fix(J.X2, dev); fix(J.Y2, dev); fix(J.sG, dev); fix(J.a2, dev); fix(J.b2, dev); fix(J.memb2, dev); fix(J.used, used);
+      b.base = (const float*)bufs[36].p; b.V = (float*)bufs[37].p; b.V2 = pathV2 ? (float*)bufs[48].p : nullptr;
+      if (pathAcc) { b.accR = (float*)bufs[49].p; b.accG = (float*)bufs[50].p; b.accB = (float*)bufs[51].p; b.accA = (float*)bufs[52].p; b.accW = (float*)bufs[53].p; } }
+    for (RasterJob& J : rs) { fix(J.pieces, up); fix(J.rowStart, up); fix(J.rowItems, up); fix(J.acc, dev); fix(J.out, dev); }
+    fix(dMapQ, up); fix(dMapC, up); fix(dMapR, up);
+    std::memcpy(blob.data() + jAt, jobs.data(), jobs.size() * sizeof(PathJob)); if (!rs.empty()) std::memcpy(blob.data() + rAt, rs.data(), rs.size() * sizeof(RasterJob));
+    if (staged) std::memcpy(host, blob.data(), blob.size()); else r = ok(cudaMemcpy(up, blob.data(), blob.size(), cudaMemcpyHostToDevice), "up path data");
+    const PathJob* dJ = (const PathJob*)(up + jAt); const RasterJob* dR = (const RasterJob*)(up + rAt); const unsigned nbQ = (unsigned)mapQ.size(), nbC = (unsigned)mapC.size(), nbR = (unsigned)mapR.size();
+    sync(); ps.reset(new fd::ProfScope("path.raster"));
+    if (r && nbR) { FD_LAUNCH(kbRaster, nbR, 64)(dR, dMapR); r = ok(cudaGetLastError(), "kbRaster"); }
+    if (r && jobsBlur) { FD_LAUNCH(kbMemb2, nbQ, 128)(dJ, dMapQ); r = ok(cudaGetLastError(), "kbMemb2"); }
+    if (r && nbC) r = ok(cudaMemsetAsync(used, 0, usedInts * 4, 0), "clear cells");
     sync(); ps.reset(new fd::ProfScope("path.K4"));
     // K4: the band and the nearest points
-    FD_LAUNCH(kPathBand, blocks(nq, 128), 128)((int)nq, P, tv, b, used); r = ok(cudaGetLastError(), "kPathBand");
+    if (r) { FD_LAUNCH(kbBand, nbQ, 128)(dJ, dMapQ); r = ok(cudaGetLastError(), "kbBand"); }
     sync(); ps.reset(new fd::ProfScope("path.K5"));
     // K5: the seamless path coordinate
-    if (r && in.gAlong) { const float L1 = (float)T.L;
-      float* X = needT<float>(75, nq, r, "smooth"); float* Y = needT<float>(76, nq, r, "smooth"); float* X2 = needT<float>(77, nq, r, "smooth"); float* Y2 = needT<float>(79, nq, r, "smooth");
-      const float* Ls = upT<float>(78, &L1, 1, r, "smooth"); float* sG = needT<float>(63, nq, r, "smooth");
-      if (r) { FD_LAUNCH(kK5Init, blocks(nq, 256), 256)((int)nq, b.lab, b.sRaw, Ls, X, Y); r = ok(cudaGetLastError(), "kK5Init"); }
-      for (int p = 0; p < 3 && r; p++) { // rows into X2, Y2, then columns back
-        FD_LAUNCH(kK5Px, blocks(nq, 256), 256)((int)nq, 1, kw, kh, in.smoothR, b.lab, X, Y, X2, Y2); FD_LAUNCH(kK5Px, blocks(nq, 256), 256)((int)nq, 0, kw, kh, in.smoothR, b.lab, X2, Y2, X, Y); r = ok(cudaGetLastError(), "kK5Px"); }
-      if (r) { FD_LAUNCH(kK5Out, blocks(nq, 256), 256)((int)nq, b.lab, X, Y, Ls, sG); r = ok(cudaGetLastError(), "kK5Out"); }
-      b.sG = sG; }
+    if (r && jobsAlong) { FD_LAUNCH(kbK5Init, nbQ, 128)(dJ, dMapQ); r = ok(cudaGetLastError(), "kbK5Init");
+      for (int p = 0; p < 3 && r; p++) { FD_LAUNCH(kbK5Px, nbQ, 128)(dJ, dMapQ, 1); FD_LAUNCH(kbK5Px, nbQ, 128)(dJ, dMapQ, 0); r = ok(cudaGetLastError(), "kbK5Px"); }
+      if (r) { FD_LAUNCH(kbK5Out, nbQ, 128)(dJ, dMapQ); r = ok(cudaGetLastError(), "kbK5Out"); } }
     sync(); ps.reset(new fd::ProfScope("path.cells"));
-    // K6 cells, the pieces
-    // (not std::vector<FdPiece>: FdPiece is float here and double on the CPU, and a template over it would be one function for both)
-    std::vector<char> pcRaw; std::vector<float> l0;
-    if (r && usePieces) { P.cellCap = 64;
-      int* cellN = needT<int>(69, (size_t)nc, r, "path cells"); int* cellItems = needT<int>(70, (size_t)nc * P.cellCap, r, "path cells");
-      if (r) { FD_LAUNCH(kPathCells, blocks(nc, 64), 64)(nc, P, tv, used, cellN, cellItems); r = ok(cudaGetLastError(), "kPathCells"); }
-      b.cellN = cellN; b.cellItems = cellItems;
-      pcRaw.resize((size_t)in.np * sizeof(FdPiece)); FdPiece* pc = reinterpret_cast<FdPiece*>(pcRaw.data()); l0.resize(in.np);
-      for (int i = 0; i < in.np; i++) { const fd::Piece& v = in.vis[i]; pc[i] = FdPiece{ (float)v.l0, (float)v.l1, (float)v.s0, (float)v.s1, (float)v.aS, (float)v.aE, (float)v.cF, v.zero ? 1 : 0, v.isShort ? 1 : 0 }; }
-      for (int j = 0; j < in.np; j++) l0[j] = (float)in.vis[in.pOrd[j]].l0;
-      b.pcs = upT<FdPiece>(71, pc, (size_t)in.np, r, "pieces"); b.pOrd = upT<int>(72, in.pOrd, (size_t)in.np, r, "pieces"); b.pL0 = upT<float>(73, l0.data(), l0.size(), r, "pieces"); }
-    else { P.usePieces = 0; P.np = 0; }
-    if (r && pathAcc) { if (!in.lut || in.lutN < 2) return false; b.lut = upT<float>(74, in.lut, (size_t)in.lutN * 4, r, "lut"); }
-    FdAlongP C; FD_PARAMS_COPY(FD_ALONG_FIELDS, C, *in.C);
+    if (r && nbC) { FD_LAUNCH(kbCells, nbC, 64)(dJ, dMapC); r = ok(cudaGetLastError(), "kbCells"); }
     sync(); ps.reset(new fd::ProfScope("path.K67"));
     // K6 + K7
-    if (r) { FD_LAUNCH(kPath67, blocks(nq, 128), 128)((int)nq, P, tv, C, b); r = ok(cudaGetLastError(), "kPath67"); }
+    if (r) { const dim3 bl(16, 8), g(blocks(islandW, 16), blocks(islandH, 8)); FD_LAUNCH(kb67, g, bl)(dJ, nj, islandW, islandH); r = ok(cudaGetLastError(), "kb67"); }
     sync(); ps.reset();
-    if (const char* dq = std::getenv("FD_DEBUG_FEET")) { int x = 0, y = 0; std::sscanf(dq, "%d,%d", &x, &y); x -= (int)Pd.Kx0; y -= (int)Pd.Ky0; // debug: one pixel's values on the device
-      if (r && x >= 0 && y >= 0 && x < kw && y < kh) { const int q = y * kw + x; float m = 0, d = 0, sr = 0, sg = 0; int lb = 0, cn = 0;
+    if (const char* dq = std::getenv("FD_DEBUG_FEET")) for (const PathJob& J : jobs) { int x = 0, y = 0; std::sscanf(dq, "%d,%d", &x, &y); x -= J.P.Kx0; y -= J.P.Ky0; // debug: one pixel's values on the device
+      if (r && x >= 0 && y >= 0 && x < J.P.kw && y < J.kh) { const int kw = J.P.kw, q = y * kw + x; const FdPathB& b = J.b; float m = 0, d = 0, sr = 0, sg = 0; int lb = 0, cn = 0;
         cudaMemcpy(&m, b.memb + q, 4, cudaMemcpyDeviceToHost); cudaMemcpy(&d, b.dK + q, 4, cudaMemcpyDeviceToHost); cudaMemcpy(&sr, b.sRaw + q, 4, cudaMemcpyDeviceToHost);
         cudaMemcpy(&lb, b.lab + q, 4, cudaMemcpyDeviceToHost); if (b.sG) cudaMemcpy(&sg, b.sG + q, 4, cudaMemcpyDeviceToHost);
-        if (b.cellN) cudaMemcpy(&cn, b.cellN + (q / kw / FD_CELL * P.cw + q % kw / FD_CELL), 4, cudaMemcpyDeviceToHost);
-        FD_LAUNCH(kPathDbg, 1, 1)(q, P, tv, b); cudaDeviceSynchronize();
-        std::fprintf(stderr, "gpu px: memb %.5f lab %d dK %.4f sRaw %.4f sG %.4f cellN %d (L %.3f)\n", m, lb, d, sr, sg, cn, T.L); } }
-    return r;
+        if (b.cellN) cudaMemcpy(&cn, b.cellN + (q / kw / FD_CELL * J.P.cw + q % kw / FD_CELL), 4, cudaMemcpyDeviceToHost);
+        FD_LAUNCH(kPathDbg, 1, 1)(q, J.P, J.T, b); cudaDeviceSynchronize();
+        std::fprintf(stderr, "gpu px: memb %.5f lab %d dK %.4f sRaw %.4f sG %.4f cellN %d (L %.3f)\n", m, lb, d, sr, sg, cn, J.T.L); } }
+    pathClear(); return r;
   }
   bool pathEnd(double blurA) override {
     if (failHere("pathEnd")) return false;
-    if (!pathOn) return false;
+    if (!pathOn || !pathFlush()) return false;
     const int mw = islandW, mh = islandH; const size_t n = (size_t)mw * mh; bool r = true;
     if (pathV2) {
       float* V2 = (float*)bufs[48].p;
