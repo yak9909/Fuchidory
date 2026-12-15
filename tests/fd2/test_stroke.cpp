@@ -1,0 +1,72 @@
+#include "check.h"
+#include "fd2_stroke.h"
+#include "fd2_contour.h"
+#include <algorithm>
+using namespace fd2;
+
+// a square path (0,0) -> (1000,0) -> (1000,1000) -> (0,1000): s = x along the top edge, tangent +x; corner at s = 1000
+static Path bigSquare() { Path P; P.contour = 0; P.pts = { 0, 0, 1000, 0, 1000, 1000, 0, 1000 }; P.cum = arcTable(P.pts); P.L = P.cum.back(); return P; }
+static PieceShape shape(double a, double b, Cap cap, double h = 5, EndKind ka = EndKind::Trim, EndKind kb = EndKind::Trim) {
+  Params2 p; p.size = 2 * h; p.cap = cap; return shapeOf(Interval{ 0, a, b, ka, kb, false }, p);
+}
+static StrokeSample at(const Path& P, const PieceShape& s, Cap cap, double x, double y) { return pieceDistance(P, s, 5, cap, x, y); }
+
+TEST(stroke_butt_edge) {
+  const Path P = bigSquare(); const PieceShape s = shape(20, 50, Cap::Butt);
+  CHECK_NEAR(at(P, s, Cap::Butt, 35, 3).sd, -2, 1e-9);
+  CHECK_NEAR(at(P, s, Cap::Butt, 35, -3).sd, -2, 1e-9);
+  CHECK_NEAR(at(P, s, Cap::Butt, 50.5, 0).sd, 0.5, 1e-9);
+  CHECK_NEAR(at(P, s, Cap::Butt, 19.5, 0).sd, 0.5, 1e-9);
+  CHECK_NEAR(at(P, s, Cap::Butt, 35, 0).s, 35, 1e-9);
+}
+TEST(stroke_round_tip) {
+  const Path P = bigSquare(); const PieceShape s = shape(20, 50, Cap::Round);
+  CHECK_NEAR(at(P, s, Cap::Round, 20, 0).sd, 0, 1e-9);
+  CHECK_NEAR(at(P, s, Cap::Round, 21, 3).sd, 0, 1e-9);
+  CHECK_NEAR(at(P, s, Cap::Round, 50, 0).sd, 0, 1e-9);
+}
+TEST(stroke_square_cap) {
+  const Path P = bigSquare(); const PieceShape s = shape(20, 50, Cap::Square);
+  CHECK_NEAR(at(P, s, Cap::Square, 20.5, 4.5).sd, -0.5, 1e-9);
+  CHECK_NEAR(at(P, s, Cap::Square, 19.5, 0).sd, 0.5, 1e-9);
+}
+TEST(stroke_dash_cap_sticks_out) {
+  const Path P = bigSquare(); const PieceShape s = shape(20, 50, Cap::Round, 5, EndKind::DashOwn, EndKind::DashOwn);
+  CHECK_NEAR(at(P, s, Cap::Round, 15, 0).sd, 0, 1e-9);
+  CHECK_NEAR(at(P, s, Cap::Round, 15, 0).s, 20, 1e-9);   // the cap takes the colour of the dash's end
+}
+TEST(stroke_ellipse_continuity) {
+  const Path P = bigSquare(); const PieceShape c = shape(20, 30, Cap::Round), e = shape(20, 30 - 1e-6, Cap::Round);
+  CHECK(!c.ellipse); CHECK(e.ellipse);
+  double worst = 0;
+  for (int j = 0; j < 20; j++) for (int i = 0; i < 20; i++) { const double x = 15 + i * 0.6, y = -6 + j * 0.6;
+    worst = std::max(worst, std::fabs(at(P, c, Cap::Round, x, y).sd - at(P, e, Cap::Round, x, y).sd)); }
+  CHECK_NEAR(worst, 0, 1e-4);
+  const PieceShape q = shape(20, 26, Cap::Round);   // a true ellipse: half axes 3 (along) and 5 (across), centre s = 23
+  CHECK_NEAR(at(P, q, Cap::Round, 23, 5).sd, 0, 1e-9); CHECK_NEAR(at(P, q, Cap::Round, 26, 0).sd, 0, 1e-9);
+  CHECK_NEAR(at(P, q, Cap::Round, 23, 7).sd, 2, 1e-9); CHECK_NEAR(at(P, q, Cap::Round, 23, 0).sd, -3, 1e-9);
+  CHECK_NEAR(at(P, q, Cap::Round, 20, 0).s, 20, 1e-9); CHECK_NEAR(at(P, q, Cap::Round, 26, 0).s, 26, 1e-9);
+}
+TEST(stroke_ellipse_vanish) {
+  const Path P = bigSquare(); const PieceShape e = shape(20, 20.01, Cap::Round); double lo = 1e9;
+  for (int j = 0; j < 40; j++) for (int i = 0; i < 40; i++) lo = std::min(lo, at(P, e, Cap::Round, 18 + i * 0.1, -2 + j * 0.1).sd);
+  CHECK(lo > -0.01);
+}
+TEST(stroke_corner_join) {
+  const Path P = bigSquare(); const PieceShape s = shape(990, 1010, Cap::Butt);
+  CHECK_NEAR(at(P, s, Cap::Butt, 1003, -3).sd, std::sqrt(18.0) - 5, 1e-9);
+  CHECK_NEAR(at(P, s, Cap::Butt, 1004, -4).sd, std::sqrt(32.0) - 5, 1e-9);
+  CHECK_NEAR(at(P, s, Cap::Butt, 1003, -3).s, 1000, 1e-9);
+}
+TEST(stroke_cap_color) {
+  const Path P = bigSquare(); const PieceShape s = shape(20, 50, Cap::Round);
+  CHECK_NEAR(at(P, s, Cap::Round, 20, 0).s, 20, 1e-9);
+  CHECK_NEAR(at(P, s, Cap::Round, 25, 0).s, 25, 1e-9);
+  CHECK_NEAR(at(P, s, Cap::Round, 22.5, 1).s, 22.5, 1e-9);
+}
+TEST(stroke_closed_loop) {
+  Path P; P.contour = 0; P.pts = { 0, 0, 100, 0, 100, 100, 0, 100 }; P.cum = arcTable(P.pts); P.L = P.cum.back();
+  Params2 p; p.size = 10; p.cap = Cap::Butt; const PieceShape s = shapeOf(Interval{ 0, 0, 400, EndKind::Trim, EndKind::Trim, true }, p);
+  CHECK_NEAR(pieceDistance(P, s, 5, Cap::Butt, 0, -2).sd, -3, 1e-9);   // at the start point: no end, no gap
+  CHECK_NEAR(pieceDistance(P, s, 5, Cap::Butt, -3, -3).sd, std::sqrt(18.0) - 5, 1e-9);
+}
