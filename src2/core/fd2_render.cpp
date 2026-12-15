@@ -62,8 +62,9 @@ RGBA contourColor(const Scene& S, const std::vector<Tagged>& list, const std::ve
     double dm = INF; for (const auto& n : near[k]) dm = std::min(dm, n.d);
     const Path& P = S.ps.paths[paths[k]];
     RGBA c;
-    // (whole: s past the path's start point wraps back into [0, L) first, so it stays in this path's stretch)
-    if (p.gradWhole) { std::vector<NearSeg> sh = near[k]; for (auto& n : sh) { const double s = n.s > P.L ? n.s - P.L : n.s; n.s = s + S.base[paths[k]]; }   // (s in [0, 2L); s == L stays the end) c = pathColor(p, sh, S.Ltot, S.E.W, false, false); }
+    // (whole: s past the path's start point wraps back first (s is in [0, 2L); s == L stays the end), so it stays in this
+    // path's stretch of the whole gradient)
+    if (p.gradWhole) { std::vector<NearSeg> sh = near[k]; for (auto& n : sh) { const double s = n.s > P.L ? n.s - P.L : n.s; n.s = s + S.base[paths[k]]; } c = pathColor(p, sh, S.Ltot, S.E.W, false, false); }
     else c = pathColor(p, near[k], P.L, S.E.W, false, blur[k] != 0);
     const double w = std::exp(-(dm - dOut) / tau);
     r += c.r * w; g += c.g * w; b += c.b * w; a += c.a * w; wsum += w;
