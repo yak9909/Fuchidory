@@ -31,13 +31,16 @@ struct Scene {
   RowEdges rows; std::vector<double> edgeBox;    // polygon edges (ids: 0 near, 1 far, 2 + 2k near_k, 3 + 2k far_k)
   std::vector<double> base; double Ltot = 0;
   int nIds = 0; double colorReach = 0;
+  std::vector<PieceShape> shapes;                // the visible pieces with their cap rules
 };
 
 void boxesOf(const std::vector<Tagged>& v, std::vector<double>& b) { b.clear(); for (const auto& t : v) b.insert(b.end(), { t.q.bbox[0], t.q.bbox[1], t.q.bbox[2], t.q.bbox[3] }); }
 
+// the residue shows where the whole centerline's nearest point lies on a visible inner line (caps excluded: a residue pixel
+// next to a cap's zone could sit beyond the cap's round tip)
 bool visibleAt(const Scene& S, int path, double s) {
   const double L = S.ps.paths[path].L;
-  for (const Interval& I : S.vis.iv) if (I.path == path && ((s >= I.a && s <= I.b) || (s + L >= I.a && s + L <= I.b))) return true;
+  for (const PieceShape& I : S.shapes) if (I.path == path && !I.ellipse && ((s >= I.ia && s <= I.ib) || (s + L >= I.ia && s + L <= I.ib))) return true;
   return false;
 }
 
@@ -82,6 +85,7 @@ Scene makeScene(const RenderInput& in, const Params2& p, bool brute) {
   }
   if (!S.vis.all) for (const Interval& I : S.vis.iv) {
     const Path& P = S.ps.paths[I.path]; const PieceShape sh = shapeOf(I, p); const bool blur = I.closed || (I.a < P.L && I.b > P.L);
+    S.shapes.push_back(sh);
     for (const Prim& pr : buildPrims(P, sh, h, p.cap, 0.5)) S.piece.push_back({ pr, P.contour, I.path, blur });
   }
   S.colorReach = 1 + (p.fill == Fill::Along ? 0.5 * S.E.W : 0);

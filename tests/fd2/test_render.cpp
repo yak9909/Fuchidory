@@ -45,6 +45,13 @@ TEST(render_no_sliver_beside_cap) {
   double m = 0; for (int x = 100; x <= 102; x++) m = std::max(m, (double)t.px[4 * (40 * 200 + x) + 3]);
   CHECK_NEAR(m, 0, 0.02);
 }
+// the residue (pixels of B the whole centerline's stroke misses, e.g. the corners of a C's gap) is not shown beyond a cap
+TEST(render_no_speck_beyond_cap) {
+  const Img a = cshape(260, 260, 130, 130, 80, 40, 6);
+  Params2 p; p.size = 20; p.cap = Cap::Round; p.trim = true; p.trimEnd = 0.25; const Image t = layer(a, 260, 260, p);
+  double m = 0; for (int y = 119; y <= 126; y++) for (int x = 169; x <= 172; x++) m = std::max(m, (double)t.px[4 * (y * 260 + x) + 3]);
+  CHECK_NEAR(m, 0, 0.02);
+}
 TEST(render_trim_zero_empty) {
   const Img a = disc(200, 200, 100, 100, 60);
   for (double s : { 0.0, 0.3 }) for (Cap c : { Cap::Butt, Cap::Round, Cap::Square }) {
