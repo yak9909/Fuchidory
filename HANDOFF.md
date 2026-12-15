@@ -10,8 +10,9 @@
 
 - 設計 `docs/superpowers/specs/2026-12-15-fuchidory2-design.md`（承認済み）、手順 `docs/superpowers/plans/2026-12-16-fuchidory2.md`、結果 `docs/results/fuchidory2.md`。
 - ブランチ `feat/fuchidory2`（push 済み）。`dist/Fuchidory2.aex` はビルド済み（AE で今の Fuchidory と並べて使える）。
-- 台帳（判断の一覧）: `.superpowers/sdd/2026-12-16-fuchidory2/progress.md`（git の対象外）。
-- 確かめ: `./build.ps1 -Target fd2_tests` → `build/Release/fd2_tests.exe`（61 個）。AE: `tests/ae2/run.ps1`（利用者の AE が閉じているときだけ）→ FD2 PASS。
+- 私が決めたこと・最終レビューで直したこと・後回しの指摘: `docs/results/fuchidory2.md`。
+- 確かめ: `./build.ps1 -Target fd2_tests` → `build/Release/fd2_tests.exe`（63 個）。最終レビュー（Critical なし、Important 3 つを直した）の後も AE の試験は PASS。
+- **回答待ち**: Fuchidory2 を main に取り込むか（今は `feat/fuchidory2` のまま）、移行するか。AE: `tests/ae2/run.ps1`（利用者の AE が閉じているときだけ）→ FD2 PASS。
 
 ### 12/15 夜の区切り（今の Fuchidory の高速化）
 
