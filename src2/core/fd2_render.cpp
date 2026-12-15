@@ -48,7 +48,9 @@ bool visibleAt(const Scene& S, int path, double s) {
 RGBA contourColor(const Scene& S, const std::vector<Tagged>& list, const std::vector<int>& cand, double x, double y, double& dOut) {
   const Params2& p = S.p; dOut = INF;
   std::vector<int> paths; std::vector<std::vector<NearSeg>> near; std::vector<char> blur;
-  for (int i : cand) { const Tagged& t = list[i]; const StrokeSample r = evalPrim(t.q, x, y);
+  for (int i : cand) { const Tagged& t = list[i];
+    if (t.q.kind == PrimKind::Disk) continue;   // a join's wedge switches on and off abruptly; the boxes next to it give the same s
+    const StrokeSample r = evalPrim(t.q, x, y);
     size_t k = 0; while (k < paths.size() && paths[k] != t.path) k++;
     if (k == paths.size()) { paths.push_back(t.path); near.emplace_back(); blur.push_back(0); }
     near[k].push_back({ r.sd, r.s }); if (t.blur) blur[k] = 1; dOut = std::min(dOut, r.sd); }
@@ -156,6 +158,7 @@ Image strokeLayer(const RenderInput& in, const Params2& p, bool brute) {
               for (int i : S.fullOfContour[k]) { const StrokeSample q = evalPrim(S.full[i].q, px, py); if (q.sd < best) { best = q.sd; bp = S.full[i].path; bs = q.s; } }
               if (bp >= 0 && visibleAt(S, bp, bs)) { covk += res; fromFull = Sk <= 0; }
             }
+            covk = std::min(covk, Bk);   // the stroke never leaves its range
             if (covk <= 0) continue;
             cand.clear();
             if (!fromFull) { for (int i : pc) if (S.piece[i].contour == (int)k) cand.push_back(i);

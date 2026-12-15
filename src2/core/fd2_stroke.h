@@ -12,8 +12,10 @@ struct Prim {
   double ax, ay, bx, by;   // Seg: A -> B. Disk / caps / ellipse: centre (ax, ay), unit tangent (bx, by) (caps: pointing outward)
   double s0, s1;           // Seg: s at A, B. Disk: s. Caps: s at the root, s at the tip. Ellipse: s at the back tip, the front tip
   double h, half;          // half width; ellipse: half length along the tangent
-  double t0x, t0y, t1x, t1y;   // Disk (a join): the incoming and outgoing directions. It covers only the wedge between the
-                               // two segments' ends (beyond the incoming box, before the outgoing one), as a stroker's round join
+  // Seg: a capsule (round joins come from the round ends; the minimum over capsules is the exact distance to the line).
+  // Near the inner line's ends it is cut by the end planes: clipA keeps dot(p - (cax, cay), (ctax, ctay)) >= 0, clipB keeps
+  // dot(p - (cbx, cby), (ctbx, ctby)) <= 0
+  bool clipA, clipB; double cax, cay, ctax, ctay, cbx, cby, ctbx, ctby;
   double bbox[4];          // x0, y0, x1, y1 of the area where sd <= 0 (plus nothing)
 };
 // tuck: the inner line's boxes and join discs are this much wider (the renderer passes 0.5: the band's near edge is tucked

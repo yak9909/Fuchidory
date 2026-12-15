@@ -69,6 +69,15 @@ TEST(stroke_butt_end_on_dense_arc) {
   for (double side : { -5.0, 5.0 }) { const double qx = x - 3 * tx - side * ty, qy = y - 3 * ty + side * tx;
     CHECK_NEAR(pieceDistance(P, s, 10, Cap::Butt, qx, qy).sd, 3, 0.05); }
 }
+// inside the stroke, next to a vertex of a finely divided centerline, the depth is the true one (no seam at each vertex)
+TEST(stroke_no_seam_at_vertices) {
+  Path P; P.contour = 0; const double PI = 3.14159265358979323846;
+  for (int i = 0; i < 360; i++) { const double t = i * PI / 180; P.pts.push_back(100 + 50 * std::sin(t)); P.pts.push_back(100 - 50 * std::cos(t)); }
+  P.cum = arcTable(P.pts); P.L = P.cum.back();
+  Params2 p; p.size = 10; p.cap = Cap::Butt; const PieceShape s = shapeOf(Interval{ 0, 0, P.L, EndKind::Trim, EndKind::Trim, true }, p);
+  for (int i = 10; i < 20; i++) for (double r : { 52.0, 48.0 }) { const double t = i * PI / 180, x = 100 + r * std::sin(t), y = 100 - r * std::cos(t);   // on a vertex's radius, 2 px out / in
+    CHECK_NEAR(pieceDistance(P, s, 5, Cap::Butt, x, y).sd, -3, 0.01); }
+}
 TEST(stroke_cap_color) {
   const Path P = bigSquare(); const PieceShape s = shape(20, 50, Cap::Round);
   CHECK_NEAR(at(P, s, Cap::Round, 20, 0).s, 20, 1e-9);

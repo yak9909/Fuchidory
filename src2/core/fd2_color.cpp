@@ -69,17 +69,23 @@ RGBA pathColor(const Params2& p, const std::vector<NearSeg>& near, double L, dou
   size_t m = 0; for (size_t i = 1; i < near.size(); i++) if (near[i].d < near[m].d) m = i;
   const double dmin = near[m].d, sStar = near[m].s;
   if (size <= 0) return colorAtS(p, sStar, L, blurStartSeam);
-  double num = 0, den = 0; std::vector<std::pair<double, double>> far;   // (weight, s)
-  for (const NearSeg& c : near) {
-    const double wd = std::max(0.0, 1 - (c.d - dmin) / (0.5 * size)); if (wd <= 0) continue;
-    double dl = c.s - sStar; if (periodic && L > 0) { dl = std::fmod(dl, L); if (dl > L / 2) dl -= L; else if (dl < -L / 2) dl += L; }
-    const double gd = std::max(0.0, 1 - std::fabs(dl) / (2 * size)), w = wd * wd, g = gd * gd;
-    num += w * g * dl; den += w * g;
-    if (g < 1) far.push_back({ w * (1 - g), c.s });
+  // every weight depends only on the pixel's position (distances, and s measured from the distance-weighted mean position
+  // sRef, not from the nearest candidate, which can change abruptly), so the colour is continuous
+  std::vector<double> dls(near.size()), ws(near.size(), 0.0); double sw = 0, swd = 0;
+  for (size_t i = 0; i < near.size(); i++) {
+    const double wd = std::max(0.0, 1 - (near[i].d - dmin) / (0.5 * size)); if (wd <= 0) continue;
+    double dl = near[i].s - sStar; if (periodic && L > 0) { dl = std::fmod(dl, L); if (dl > L / 2) dl -= L; else if (dl < -L / 2) dl += L; }
+    dls[i] = dl; ws[i] = wd * wd; sw += ws[i]; swd += ws[i] * dl;
   }
-  double sb = sStar + num / den;
-  if (periodic && L > 0) { sb = std::fmod(sb, L); if (sb < 0) sb += L; }
-  const RGBA c0 = colorAtS(p, sb, L, blurStartSeam);
+  const double ref = swd / sw;
+  double num = 0, den = 0; std::vector<std::pair<double, double>> far;   // (weight, s)
+  for (size_t i = 0; i < near.size(); i++) { if (ws[i] <= 0) continue;
+    const double gd = std::max(0.0, 1 - std::fabs(dls[i] - ref) / (2 * size)), g = gd * gd;
+    num += ws[i] * g * dls[i]; den += ws[i] * g;
+    if (g < 1) far.push_back({ ws[i] * (1 - g), near[i].s });
+  }
+  RGBA c0{ 0, 0, 0, 0 };
+  if (den > 0) { double sb = sStar + num / den; if (periodic && L > 0) { sb = std::fmod(sb, L); if (sb < 0) sb += L; } c0 = colorAtS(p, sb, L, blurStartSeam); }
   if (far.empty()) return c0;
   double tw = den, r = c0.r * den, g = c0.g * den, b = c0.b * den, a = c0.a * den;
   for (const auto& f : far) { const RGBA c = colorAtS(p, f.second, L, blurStartSeam); r += c.r * f.first; g += c.g * f.first; b += c.b * f.first; a += c.a * f.first; tw += f.first; }

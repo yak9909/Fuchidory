@@ -71,16 +71,22 @@ std::vector<Prim> buildPrims(const Path& P, const PieceShape& S, double h, Cap c
     pointAtS(P, S.ib, x, y, tx, ty); push(x, y, S.ib);
   }
   const int m = (int)xs.size(), segs = closed ? m : m - 1;
+  const double hb = h + tuck;
+  // the end planes of an open inner line (its first / last segment's direction), applied to the segments within 2 hb of the end
+  // along the line, so the capsules' round ends next to a cut cannot reach past it
+  double eax = 0, eay = 0, etax = 1, etay = 0, ebx = 0, eby = 0, etbx = 1, etby = 0;
+  if (!closed && m >= 2) {
+    const double l0 = hyp(xs[1] - xs[0], ys[1] - ys[0]), l1 = hyp(xs[m - 1] - xs[m - 2], ys[m - 1] - ys[m - 2]);
+    eax = xs[0]; eay = ys[0]; etax = (xs[1] - xs[0]) / l0; etay = (ys[1] - ys[0]) / l0;
+    ebx = xs[m - 1]; eby = ys[m - 1]; etbx = (xs[m - 1] - xs[m - 2]) / l1; etby = (ys[m - 1] - ys[m - 2]) / l1;
+  }
   for (int i = 0; i < segs; i++) { const int j = (i + 1) % m;
-    const double hb = h + tuck;
     Prim q{}; q.kind = PrimKind::Seg; q.ax = xs[i]; q.ay = ys[i]; q.bx = xs[j]; q.by = ys[j]; q.s0 = ss[i]; q.s1 = closed && j == 0 ? P.L : ss[j]; q.h = hb;
     q.bbox[0] = std::min(q.ax, q.bx) - hb; q.bbox[1] = std::min(q.ay, q.by) - hb; q.bbox[2] = std::max(q.ax, q.bx) + hb; q.bbox[3] = std::max(q.ay, q.by) + hb;
-    out.push_back(q); }
-  for (int i = closed ? 0 : 1; i < (closed ? m : m - 1); i++) {
-    const int a = (i - 1 + m) % m, b = (i + 1) % m;
-    const double l0 = hyp(xs[i] - xs[a], ys[i] - ys[a]), l1 = hyp(xs[b] - xs[i], ys[b] - ys[i]); if (l0 < 1e-12 || l1 < 1e-12) continue;
-    Prim q{}; q.kind = PrimKind::Disk; q.ax = xs[i]; q.ay = ys[i]; q.s0 = ss[i]; q.h = h + tuck; setBox(q, h + tuck);
-    q.t0x = (xs[i] - xs[a]) / l0; q.t0y = (ys[i] - ys[a]) / l0; q.t1x = (xs[b] - xs[i]) / l1; q.t1y = (ys[b] - ys[i]) / l1;
+    if (!closed) {
+      q.clipA = q.s0 < S.ia + 2 * hb; q.cax = eax; q.cay = eay; q.ctax = etax; q.ctay = etay;
+      q.clipB = q.s1 > S.ib - 2 * hb; q.cbx = ebx; q.cby = eby; q.ctbx = etbx; q.ctby = etby;
+    }
     out.push_back(q); }
   if (!closed && cap != Cap::Butt) {
     // outward tangents at both ends: along the inner line, or the path's tangent when the inner line has no length
@@ -100,12 +106,13 @@ StrokeSample evalPrim(const Prim& q, double px, double py) {
   switch (q.kind) {
     case PrimKind::Seg: {
       const double ex = q.bx - q.ax, ey = q.by - q.ay, len = hyp(ex, ey); if (len < 1e-12) return { BIG, q.s0 };
-      const double tx = ex / len, ty = ey / len, u = dx * tx + dy * ty, v = -dx * ty + dy * tx;
-      return { sdBox(u - len / 2, v, len / 2, q.h), q.s0 + clampd(u / len, 0, 1) * (q.s1 - q.s0) };
+      const double tx = ex / len, ty = ey / len, u = dx * tx + dy * ty, v = -dx * ty + dy * tx, t = clampd(u / len, 0, 1);
+      double sd = hyp(u - t * len, v) - q.h;
+      if (q.clipA) sd = std::max(sd, -((px - q.cax) * q.ctax + (py - q.cay) * q.ctay));
+      if (q.clipB) sd = std::max(sd, (px - q.cbx) * q.ctbx + (py - q.cby) * q.ctby);
+      return { sd, q.s0 + t * (q.s1 - q.s0) };
     }
-    case PrimKind::Disk:
-      if (dx * q.t0x + dy * q.t0y < 0 || dx * q.t1x + dy * q.t1y > 0) return { BIG, q.s0 };
-      return { hyp(dx, dy) - q.h, q.s0 };
+    case PrimKind::Disk: return { hyp(dx, dy) - q.h, q.s0 };
     case PrimKind::CapRound: case PrimKind::CapSquare: {
       const double u = dx * q.bx + dy * q.by, v = -dx * q.by + dy * q.bx;
       const double sd = q.kind == PrimKind::CapRound ? hyp(dx, dy) - q.h : sdBox(u - q.h / 2, v, q.h / 2, q.h);

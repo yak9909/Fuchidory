@@ -8,7 +8,7 @@ using namespace fd2t;
 
 static std::vector<float> rgbaOf(const Img& a) { std::vector<float> s(a.size() * 4); for (size_t i = 0; i < a.size(); i++) { s[4 * i] = 1; s[4 * i + 1] = 1; s[4 * i + 2] = 1; s[4 * i + 3] = a[i]; } return s; }
 static Image layer(const Img& a, int w, int h, const Params2& p, bool brute = false) { const auto s = rgbaOf(a); return strokeLayer(RenderInput{ s.data(), w, h, Mat2() }, p, brute); }
-static bool finite(const Image& im) { for (float v : im.px) if (!std::isfinite(v)) return false; return true; }
+static bool finite(const Image& im) { for (size_t i = 0; i < im.px.size(); i++) { const float v = im.px[i]; if (!std::isfinite(v) || v < 0 || v > 1 + 1e-6) return false; } return true; }
 static double maxAlphaDiff(const Image& a, const Image& b) { double m = 0; for (size_t i = 3; i < a.px.size(); i += 4) m = std::max(m, (double)std::fabs(a.px[i] - b.px[i])); return m; }
 
 static std::vector<Img> shapesSet() { return { rect(200, 200, 50, 50, 150, 150), ring(200, 200, 100, 100, 70, 30), cshape(200, 200, 100, 100, 70, 35, 6) }; }
@@ -51,6 +51,26 @@ TEST(render_no_speck_beyond_cap) {
   Params2 p; p.size = 20; p.cap = Cap::Round; p.trim = true; p.trimEnd = 0.25; const Image t = layer(a, 260, 260, p);
   double m = 0; for (int y = 119; y <= 126; y++) for (int x = 169; x <= 172; x++) m = std::max(m, (double)t.px[4 * (y * 260 + x) + 3]);
   CHECK_NEAR(m, 0, 0.02);
+}
+// colour continuity inside the stroke: overlapping round-capped dashes along a gradient. The biggest colour step between two
+// fully covered neighbours stays within a few times the typical step (a seam line would be many times bigger)
+TEST(render_dash_overlap_colour_continuous) {
+  const Img a = disc(260, 260, 130, 130, 70);
+  Params2 p; p.size = 10; p.cap = Cap::Round; p.dash = true; p.dashLen = 20; p.gapLen = 8; p.fill = Fill::Along; p.repeat = 3;
+  p.colorA = { 1, 0.85f, 0.1f, 1 }; p.colorB = { 0.1f, 0.4f, 1, 1 };
+  const Image t = layer(a, 260, 260, p); std::vector<double> steps;
+  auto rgb = [&](int x, int y, int c) { const float* q = &t.px[4 * (y * 260 + x)]; return (double)q[c] / q[3]; };
+  for (int y = 1; y < 259; y++) for (int x = 1; x < 259; x++) for (int d = 0; d < 2; d++) {
+    const int x2 = x + (d == 0), y2 = y + (d == 1);
+    if (t.px[4 * (y * 260 + x) + 3] < 0.999f || t.px[4 * (y2 * 260 + x2) + 3] < 0.999f) continue;
+    // the start point (130, 55): two different dashes meet there (the first and the last), a cut by design (spec 4.9)
+    if (std::hypot(x + 0.5 - 130, y + 0.5 - 55) < 15) continue;
+    double m = 0; for (int c = 0; c < 3; c++) m = std::max(m, std::fabs(rgb(x, y, c) - rgb(x2, y2, c))); steps.push_back(m);
+    if (m > 0.05) std::printf("  step %.3f at (%d,%d)-(%d,%d)\n", m, x, y, x2, y2); }
+  std::sort(steps.begin(), steps.end());
+  const double med = steps[steps.size() / 2], mx = steps.back();
+  std::printf("  colour steps: median %.4f max %.4f\n", med, mx);
+  CHECK(mx <= 15 * med);   // a blurred repeat seam (20 % of a repeat) is itself 6-12x steeper than the gradient
 }
 TEST(render_trim_zero_empty) {
   const Img a = disc(200, 200, 100, 100, 60);
