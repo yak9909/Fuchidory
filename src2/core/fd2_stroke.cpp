@@ -76,7 +76,12 @@ std::vector<Prim> buildPrims(const Path& P, const PieceShape& S, double h, Cap c
     Prim q{}; q.kind = PrimKind::Seg; q.ax = xs[i]; q.ay = ys[i]; q.bx = xs[j]; q.by = ys[j]; q.s0 = ss[i]; q.s1 = closed && j == 0 ? P.L : ss[j]; q.h = hb;
     q.bbox[0] = std::min(q.ax, q.bx) - hb; q.bbox[1] = std::min(q.ay, q.by) - hb; q.bbox[2] = std::max(q.ax, q.bx) + hb; q.bbox[3] = std::max(q.ay, q.by) + hb;
     out.push_back(q); }
-  for (int i = closed ? 0 : 1; i < (closed ? m : m - 1); i++) { Prim q{}; q.kind = PrimKind::Disk; q.ax = xs[i]; q.ay = ys[i]; q.s0 = ss[i]; q.h = h + tuck; setBox(q, h + tuck); out.push_back(q); }
+  for (int i = closed ? 0 : 1; i < (closed ? m : m - 1); i++) {
+    const int a = (i - 1 + m) % m, b = (i + 1) % m;
+    const double l0 = hyp(xs[i] - xs[a], ys[i] - ys[a]), l1 = hyp(xs[b] - xs[i], ys[b] - ys[i]); if (l0 < 1e-12 || l1 < 1e-12) continue;
+    Prim q{}; q.kind = PrimKind::Disk; q.ax = xs[i]; q.ay = ys[i]; q.s0 = ss[i]; q.h = h + tuck; setBox(q, h + tuck);
+    q.t0x = (xs[i] - xs[a]) / l0; q.t0y = (ys[i] - ys[a]) / l0; q.t1x = (xs[b] - xs[i]) / l1; q.t1y = (ys[b] - ys[i]) / l1;
+    out.push_back(q); }
   if (!closed && cap != Cap::Butt) {
     // outward tangents at both ends: along the inner line, or the path's tangent when the inner line has no length
     double t0x, t0y, t1x, t1y;
@@ -98,7 +103,9 @@ StrokeSample evalPrim(const Prim& q, double px, double py) {
       const double tx = ex / len, ty = ey / len, u = dx * tx + dy * ty, v = -dx * ty + dy * tx;
       return { sdBox(u - len / 2, v, len / 2, q.h), q.s0 + clampd(u / len, 0, 1) * (q.s1 - q.s0) };
     }
-    case PrimKind::Disk: return { hyp(dx, dy) - q.h, q.s0 };
+    case PrimKind::Disk:
+      if (dx * q.t0x + dy * q.t0y < 0 || dx * q.t1x + dy * q.t1y > 0) return { BIG, q.s0 };
+      return { hyp(dx, dy) - q.h, q.s0 };
     case PrimKind::CapRound: case PrimKind::CapSquare: {
       const double u = dx * q.bx + dy * q.by, v = -dx * q.by + dy * q.bx;
       const double sd = q.kind == PrimKind::CapRound ? hyp(dx, dy) - q.h : sdBox(u - q.h / 2, v, q.h / 2, q.h);

@@ -58,6 +58,17 @@ TEST(stroke_corner_join) {
   CHECK_NEAR(at(P, s, Cap::Butt, 1004, -4).sd, std::sqrt(32.0) - 5, 1e-9);
   CHECK_NEAR(at(P, s, Cap::Butt, 1003, -3).s, 1000, 1e-9);
 }
+// a butt end on a finely divided arc: the join discs of the vertices near the end must not round it off
+TEST(stroke_butt_end_on_dense_arc) {
+  Path P; P.contour = 0; const double PI = 3.14159265358979323846;
+  for (int i = 0; i < 360; i++) { const double t = i * PI / 180; P.pts.push_back(100 + 50 * std::sin(t)); P.pts.push_back(100 - 50 * std::cos(t)); }
+  P.cum = arcTable(P.pts); P.L = P.cum.back();
+  Params2 p; p.size = 20; p.cap = Cap::Butt; const PieceShape s = shapeOf(Interval{ 0, 100, 200, EndKind::Trim, EndKind::Trim, false }, p);
+  double x, y, tx, ty; pointAtS(P, 100, x, y, tx, ty);
+  // 3 px behind the cut, 5 px to either side of the centerline
+  for (double side : { -5.0, 5.0 }) { const double qx = x - 3 * tx - side * ty, qy = y - 3 * ty + side * tx;
+    CHECK_NEAR(pieceDistance(P, s, 10, Cap::Butt, qx, qy).sd, 3, 0.05); }
+}
 TEST(stroke_cap_color) {
   const Path P = bigSquare(); const PieceShape s = shape(20, 50, Cap::Round);
   CHECK_NEAR(at(P, s, Cap::Round, 20, 0).s, 20, 1e-9);
