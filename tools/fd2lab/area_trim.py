@@ -39,7 +39,60 @@ def fill_ss(loops, W, H, ss):
     return s.makeImageSnapshot().toarray()[..., 3].astype(np.float32) / 255.0
 
 
-def arrival(loop, R, W, H, ss):
+def seen_exact(edges, skip, fx, fy, X, Y, cand):
+    """like light blocked by an obstacle: the segment from the pen's contour point f to (X, Y) crosses no contour edge
+    (exact orientation tests; the edges through f - `skip`, indices - do not count, the caller has checked that the
+    segment leaves f outwards). edges: (E, 4) x0 y0 x1 y1 of every contour"""
+    out = np.zeros(X.shape, bool)
+    k = np.where(cand.ravel())[0]
+    if k.size == 0:
+        return out
+    fx = np.broadcast_to(fx, X.shape).ravel()[k]; fy = np.broadcast_to(fy, X.shape).ravel()[k]
+    px = X.ravel()[k]; py = Y.ravel()[k]
+    bx0, bx1 = min(fx.min(), px.min()), max(fx.max(), px.max()); by0, by1 = min(fy.min(), py.min()), max(fy.max(), py.max())
+    near = np.where((np.maximum(edges[:, 0], edges[:, 2]) >= bx0) & (np.minimum(edges[:, 0], edges[:, 2]) <= bx1) &
+                    (np.maximum(edges[:, 1], edges[:, 3]) >= by0) & (np.minimum(edges[:, 1], edges[:, 3]) <= by1))[0]
+    near = [e for e in near if e not in skip]
+    ok = np.ones(k.size, bool)
+    def orient(ax, ay, bx, by, cx, cy):
+        return (bx - ax) * (cy - ay) - (by - ay) * (cx - ax)
+    for e in near:
+        cx, cy, dx, dy = edges[e]
+        o1 = orient(fx, fy, px, py, cx, cy); o2 = orient(fx, fy, px, py, dx, dy)
+        o3 = orient(cx, cy, dx, dy, fx, fy); o4 = orient(cx, cy, dx, dy, px, py)
+        ok &= ~((o1 * o2 < 0) & (o3 * o4 < 0))
+    out.ravel()[k] = ok
+    return out
+
+
+def seen(fill, ss, fx, fy, X, Y, cand):
+    """like light blocked by an obstacle (the user, 12/16): the pen at the contour point f reaches the point (X, Y) only
+    if the segment between them does not pass through the fill. Marched at half a sub-sample, from 1.5 sub-samples
+    past f (f itself lies on the fill's edge). Points inside the fill never count (they are not border)"""
+    Hs, Ws = fill.shape
+    out = np.zeros(X.shape, bool)
+    k = np.where(cand.ravel())[0]
+    if k.size == 0:
+        return out
+    fx = np.broadcast_to(fx, X.shape).ravel()[k]; fy = np.broadcast_to(fy, X.shape).ravel()[k]
+    px = X.ravel()[k]; py = Y.ravel()[k]
+    def inside(x, y):
+        ix = np.clip((x * ss).astype(np.int64), 0, Ws - 1); iy = np.clip((y * ss).astype(np.int64), 0, Hs - 1)
+        return fill[iy, ix] > 0.5
+    ok = ~inside(px, py)
+    dx, dy = px - fx, py - fy; ln = np.hypot(dx, dy); ux, uy = dx / np.maximum(ln, 1e-12), dy / np.maximum(ln, 1e-12)
+    step = 0.5 / ss; dist = 1.5 / ss
+    while True:
+        live = ok & (dist < ln)
+        if not live.any():
+            break
+        ok[live] &= ~inside(fx[live] + ux[live] * dist, fy[live] + uy[live] * dist)
+        dist += step
+    flat = out.ravel(); flat[k] = ok
+    return out
+
+
+def arrival(loop, R, W, H, ss, fill=None, edges=None, base=0):
     """for the sub-samples in the loop's reach: when the pen first covers each (the pen's travel: length along edges,
     R/2 * angle at corners - any increasing measure; only the order matters). Returns (y0, x0, tau) over a box"""
     P = np.array(loop, np.float64); n = len(P)
@@ -63,6 +116,9 @@ def arrival(loop, R, W, H, ss):
             X, Y = np.meshgrid(gx[ix], gy[iy]); qx, qy = X - a[0], Y - a[1]
             s = qx * t[i, 0] + qy * t[i, 1]; d = qx * nrm[i, 0] + qy * nrm[i, 1]
             ok = (s >= 0) & (s <= L[i]) & (np.abs(d) <= R)
+            if edges is not None:   # light: leaves the contour outwards only, blocked by any other edge
+                ok &= d >= 0
+                ok &= seen_exact(edges, {base + i}, a[0] + s * t[i, 0], a[1] + s * t[i, 1], X, Y, ok)
             sub = tau[np.ix_(iy, ix)]; np.minimum(sub, np.where(ok, t0 + s, np.inf), out=sub); tau[np.ix_(iy, ix)] = sub
         t0 += L[i]
         # the corner at the end of edge i: the pen turns from this edge's normal to the next one's
@@ -79,16 +135,23 @@ def arrival(loop, R, W, H, ss):
                 al = np.arctan2(nrm[i, 0] * sgn * wy - nrm[i, 1] * sgn * wx, nrm[i, 0] * sgn * wx + nrm[i, 1] * sgn * wy)
                 phi = al if th > 0 else -al
                 ok = (r <= R) & (phi >= 0) & (phi <= abs(th))
+                if edges is not None:   # outwards from the corner: outside both edges' half planes (convex) or either's
+                    di, dj = wx * nrm[i, 0] + wy * nrm[i, 1], wx * nrm[j, 0] + wy * nrm[j, 1]
+                    ok &= ((di > 0) | (dj > 0)) if th > 0 else ((di > 0) & (dj > 0))
+                    ok &= seen_exact(edges, {base + i, base + j}, np.full(X.shape, v[0]), np.full(X.shape, v[1]), X, Y, ok)
                 best = np.minimum(best, np.where(ok, t0 + 0.5 * R * phi, np.inf))
             sub = tau[np.ix_(iy, ix)]; np.minimum(sub, best, out=sub); tau[np.ix_(iy, ix)] = sub
             t0 += 0.5 * R * abs(th)
     return y0, x0, tau
 
 
+OCCLUDE = True   # the pen's reach is blocked by the fill (False: the first version, the buried half shows through)
+
+
 class Contour:
     """one contour: the order of its sub-samples and their running area (in pixels), outside the fill"""
-    def __init__(self, loop, R, W, H, ss, fill):
-        self.y0, self.x0, tau = arrival(loop, R, W, H, ss)
+    def __init__(self, loop, R, W, H, ss, fill, edges=None, base=0):
+        self.y0, self.x0, tau = arrival(loop, R, W, H, ss, None, edges if OCCLUDE else None, base)
         hh, ww = tau.shape
         vis = 1.0 - fill[self.y0 * ss:self.y0 * ss + hh, self.x0 * ss:self.x0 * ss + ww]
         idx = np.where(np.isfinite(tau).ravel() & (vis.ravel() > 0))[0]
@@ -106,6 +169,21 @@ class Contour:
         return out.reshape(self.shape)
 
 
+def all_edges(loops):
+    E, base = [], []
+    for l in loops:
+        base.append(len(E))
+        for i in range(len(l)):
+            a, b = l[i], l[(i + 1) % len(l)]; E.append((a[0], a[1], b[0], b[1]))
+    return np.array(E, np.float64), base
+
+
+def make_contours(loops, R, W, H, ss, fill):
+    loops = [l for l in loops if len(l) >= 3]
+    E, base = all_edges(loops)
+    return [Contour(l, R, W, H, ss, fill, E, b) for l, b in zip(loops, base)]
+
+
 def render(contours, W, H, ss, frac):
     A = np.zeros((H * ss, W * ss), np.float32)
     for c in contours:
@@ -119,7 +197,7 @@ def main():
     loops = lab.with_holes(lab.loops_of(args))
     W, H, ss, R = args.w, args.h, args.ss, args.size
     fill = fill_ss(loops, W, H, ss)
-    contours = [Contour(l, R, W, H, ss, fill) for l in loops if len(l) >= 3]
+    contours = make_contours(loops, R, W, H, ss, fill)
     vis = 1.0 - fill
     def px(A):   # sub-samples -> pixel coverage of the border (outside the fill)
         return (A * vis).reshape(H, ss, W, ss).mean(axis=(1, 3))
