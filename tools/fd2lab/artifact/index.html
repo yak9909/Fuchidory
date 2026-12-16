@@ -93,7 +93,7 @@ const SHAPES = [
 ];
 const MODES = [
   ['butt', '平らな先端', '本体だけ。長さ＝縁取り部分の中心（面積÷サイズ）。'],
-  ['tip', '先端に丸を足す', '平らな先端と同じ本体。長さだけ元の輪郭の長さにし、先端の輪郭の点に半径＝サイズの円をそのまま足す。'],
+  ['tip', '平らな先端・長さは輪郭', '平らな先端と同じ本体。長さだけ元の輪郭の長さ（丸は足さない）。'],
 ];
 const $ = id => document.getElementById(id);
 const cv = $('cv'), ctx = cv.getContext('2d');
@@ -217,7 +217,7 @@ function shownMask(c, frac, mode) {
 function frame(frac) {
   const cov = new Uint8Array(WS * HS);
   for (const c of contours) { const o = shownMask(c, frac, st.mode); for (let m = 0; m < c.N; m++) if (o[m]) { const k = c.idx[m]; cov[(c.y0 * SS + Math.floor(k / c.bw)) * WS + c.x0 * SS + (k % c.bw)] = 1; }
-    if (st.mode === 'tip' && frac > 0) { const q = contourPoint(c.P, frac * c.Lc), R = c.R, R2 = R * R;
+    if (false && st.mode === 'tip' && frac > 0) {   // the circle at the tip: removed (12/16) const q = contourPoint(c.P, frac * c.Lc), R = c.R, R2 = R * R;
       for (let sy = Math.max(0, Math.floor((q[1] - R) * SS)); sy < Math.min(HS, Math.ceil((q[1] + R) * SS)); sy++)
         for (let sx = Math.max(0, Math.floor((q[0] - R) * SS)); sx < Math.min(WS, Math.ceil((q[0] + R) * SS)); sx++) {
           const dx = (sx + 0.5) / SS - q[0], dy = (sy + 0.5) / SS - q[1]; if (dx * dx + dy * dy <= R2) cov[sy * WS + sx] = 1; } } }
