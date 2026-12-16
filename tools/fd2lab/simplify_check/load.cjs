@@ -11,7 +11,7 @@ module.exports = function load() {
     cut(src, 'const windFill = (E, ss) =>', 'return f; };'),
     cut(src, 'const edgesOf = loops =>', 'return {E, base}; };'),
     cut(src, '// ==== simplify: begin ====', '// ==== simplify: end ===='),
-    'return {Simplify, SHAPES, W, H, withHoles, windFill, edgesOf};',
+    'return {Simplify, A4, SHAPES, W, H, withHoles, windFill, edgesOf};',
   ].join('\n');
   const m = new Function(code)();
   m.rawOf = name => m.SHAPES.find(s => s[0] === name)[2].map(p => p.split(' ').map(q => q.split(',').map(Number)));
