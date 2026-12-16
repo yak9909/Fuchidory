@@ -23,6 +23,8 @@ import lab
 
 SIMPLE = True   # --mode simple (the user's simplification, 12/16): only rules 1 and 2, no spill cut; at a convex
                 # corner the pen turns about the corner point out to the square (mitre) corner, so the corner is filled
+OUTWARD = False  # --mode outward (the user's request, 12/16 night): SIMPLE, but the pen draws nothing opposite to the
+                 # normal (the inside): along an edge only the outward half; nothing stops it (no walls, no owner)
 WALLS = False   # --mode walls (the user's question, 12/16): no owner; every other contour edge, own or not, is a wall
 
 
@@ -32,7 +34,7 @@ def parse(argv=None):
     a.add_argument('--w', type=int, required=True); a.add_argument('--h', type=int, required=True)
     a.add_argument('--size', type=float, default=16); a.add_argument('--trimEnd', type=float, default=1)
     a.add_argument('--out'); a.add_argument('--ss', type=int, default=3); a.add_argument('--frames', type=int, default=0)
-    a.add_argument('--mode', choices=['simple', 'pixar', 'walls'], default='simple')
+    a.add_argument('--mode', choices=['simple', 'outward', 'pixar', 'walls'], default='simple')
     return a.parse_args(argv)
 
 
@@ -96,7 +98,8 @@ class Border:
             s = (X - a[0]) * t[i, 0] + (Y - a[1]) * t[i, 1]; d = (X - a[0]) * nrm[i, 0] + (Y - a[1]) * nrm[i, 1]
             ok = (s >= 0) & (s <= L[i]) & (np.abs(d) <= R)
             if SIMPLE:
-                pass
+                if OUTWARD:
+                    ok &= d >= 0                                # nothing opposite to the normal
             elif not WALLS:
                 ok &= np.abs(d) <= dself + 1e-9                 # Pixar: cut at the own medial axis
             else:
@@ -158,9 +161,9 @@ def render(bs, W, H, ss, frac):
 
 
 def main():
-    global SIMPLE, WALLS
+    global SIMPLE, WALLS, OUTWARD
     args = parse()
-    SIMPLE, WALLS = args.mode == 'simple', args.mode == 'walls'
+    SIMPLE, WALLS, OUTWARD = args.mode in ('simple', 'outward'), args.mode == 'walls', args.mode == 'outward'
     loops = lab.with_holes(lab.loops_of(args))
     W, H, ss, R = args.w, args.h, args.ss, args.size
     fill = fill_ss(loops, W, H, ss)
