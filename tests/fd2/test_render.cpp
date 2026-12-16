@@ -145,6 +145,29 @@ TEST(render_trim_no_spill_through_thin_parts) {
     CHECK(above > 100); CHECK(below <= 0.5);
   }
 }
+// A trimmed piece's line reaches no farther from the fill than the border's far edge, also where another part's border
+// (hidden by the trimming) lies there: the line is what the pen sweeps along each visible piece (Skia, Lottie, AE: trim,
+// then stroke), each with its own width. Before 12/16 10 h the far side was left to B, the union of every part's border,
+// and a piece spilled up to its search reach next to a hidden neighbour (cracks between the AE test's ご and は).
+// Two bars; the right one is hidden (trimmed individually, left first); the left one's line must stay within Df + 0.5 of it
+// (round: the distance; miter: the square corners' box)
+TEST(render_trim_piece_stops_at_its_far_edge) {
+  for (Position pos : { Position::Outside, Position::Center }) for (Join j : { Join::Round, Join::Miter }) for (Cap cap : { Cap::Butt, Cap::Round }) {
+    Params2 p; p.size = 16; p.position = pos; p.join = j; p.cap = cap; p.trim = true; p.multi = MultiMode::Individual; p.order = Order::Left; p.trimEnd = 0.4;
+    const double Df = edgesOf(p).Df, ax0 = 30, ax1 = 90, y0 = 60, y1 = 140, bx0 = ax1 + Df + 4;
+    const Img a = unite(rect(240, 200, (int)ax0, (int)y0, (int)ax1, (int)y1), rect(240, 200, (int)bx0, (int)y0, 220, (int)y1));
+    const Image im = layer(a, 240, 200, p); CHECK(finite(im));
+    int n = 0; double shown = 0;
+    for (int y = 0; y < 200; y++) for (int x = 0; x < 240; x++) {
+      const double v = im.px[4 * ((size_t)y * 240 + x) + 3]; shown += v;
+      const double dx = std::max({ ax0 - (x + 0.5), 0.0, x + 0.5 - ax1 }), dy = std::max({ y0 - (y + 0.5), 0.0, y + 0.5 - y1 });
+      const double d = j == Join::Round ? std::hypot(dx, dy) : std::max(dx, dy);
+      if (d > Df + 0.55 && v > 0.05) { if (n < 3) std::printf("  pos %d join %d cap %d: %.2f at (%d,%d), %.2f from the bar\n", (int)pos, (int)j, (int)cap, v, x, y, d); n++; }
+    }
+    if (n) std::printf("  pos %d join %d cap %d: %d pixels past the far edge\n", (int)pos, (int)j, (int)cap, n);
+    CHECK(shown > 100); CHECK(n == 0);
+  }
+}
 // just below 100 % the whole border is drawn but for the cut at the start point: no hairline anywhere else
 TEST(render_no_hairlines) {
   for (const Img& a : shapesSet()) for (Position pos : { Position::Outside, Position::Center, Position::Inside }) for (Join j : { Join::Round, Join::Miter }) {

@@ -66,7 +66,7 @@ Scene makeScene(const RenderInput& in, const Params2& p, bool brute) {
   S.ps = buildPaths(S.g, p, in.bufToLayer);
   // trimming and dashes are measured on the border's centre line (spec 2026-12-16-fuchidory2-nearest-offset-trim.md):
   // each point of B belongs to its nearest contour point, and its place along the path is a length on that line
-  S.tf.build(S.ps, S.g, S.E.Dc, S.E.R + 2, in.w, in.h, brute);
+  S.tf.build(S.ps, S.g, S.E.Dc, S.E.R + 2, in.w, in.h, brute); S.tf.join = p.join; S.tf.miterLimit = p.miterLimit;
   S.vis = visibleIntervals(withCentreLengths(S.ps, S.tf.m), p);
   S.base.assign(S.ps.paths.size(), 0); for (int j : S.ps.order) { S.base[j] = S.Ltot; S.Ltot += S.ps.paths[j].L; }
   for (const auto& l : S.g.nearEdge) S.rows.add(l, 0);
@@ -91,16 +91,17 @@ Scene makeScene(const RenderInput& in, const Params2& p, bool brute) {
 // how much of the point the visible pieces cover: the stroke is what the pen sweeps along each visible piece (Skia, Lottie,
 // AE, the AviUtl outline tracer's stamps along the contour; redraw's distance to the trimmed path), so where the reaches of
 // two pieces overlap - separate parts close together, two sides of a notch - the point is covered by either. Each edge's
-// reach is one-sided (away from the fill, as far as the border goes; at a concave corner up to the bisector with its
-// neighbour, where both give the same place), so a line never passes through a thin part to the other side.
+// reach is one-sided (away from the fill; at a concave corner up to the bisector with its neighbour, where both give the
+// same place), so a line never passes through a thin part to the other side, and ends at the piece's own far edge (with
+// the join's corner), so it never runs past its width where another part's border - maybe trimmed away - lies.
 double trimCoverage(const Scene& S, double x, double y, std::vector<Place>& pl) {
-  // one-sided: not past the near edge, towards the fill (1.5: the tuck under the source, smoothing); the far side is B's
-  // (a miter's tip reaches past the border's width from its corner)
+  // one-sided: not past the near edge, towards the fill (1.5: the tuck under the source, smoothing; B cuts it there); the
+  // search reaches a miter's tip, past the border's width from its corner
   const double reach = std::max(std::fabs(S.E.Dn), std::fabs(S.E.Df)) * (S.p.join == Join::Miter ? std::max(1.0, S.p.miterLimit) : 1.0) + 1.5;
   double best = 0;
   S.tf.members(x, y, reach, S.E.Dn, S.g.sigma, 1.5, pl, &S.shown, [&](const Place& q) {
     if (S.g.sigma * (q.d - S.E.Dn) < -1.5) return false;
-    best = std::max(best, pieceCoverage(S.shapes[q.path], q, S.tf.m[q.path].Lc, S.E.Dc, S.E.h, S.p.cap, S.p.antialias));
+    best = std::max(best, pieceCoverage(S.shapes[q.path], q, S.tf.m[q.path].Lc, S.E.Dc, S.E.h, S.g.sigma, S.p.cap, S.p.antialias));
     return best >= 1; });
   return best;
 }

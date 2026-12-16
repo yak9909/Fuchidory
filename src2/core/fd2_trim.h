@@ -38,11 +38,15 @@ double contourS(const Path&, const TrimMeasure&, double v);
 // a point's place: its path, the distance d (signed, + away from the fill) and v; rate = v per pixel across a cut
 // f: the contour point, s: its arc length. in: the point lies in this edge's (or corner's) own reach - its stretch of the
 // border, one-sided, up to the bisectors with its neighbours at concave corners (a convex corner: its sector)
-struct Place { int path = -1; double dist = 0, d = 0, v = 0, rate = 1, fx = 0, fy = 0, s = 0; bool in = false; };
+// dj: how far out the point lies for the line's far edge (signed like d): d on an edge; in a convex corner's sector, by the
+// join - round: the distance to the vertex; miter: the larger projection on the two edges' normals (past the miter limit
+// also on the bisector: Clipper's square); bevel: on the bisector, measured to the chord between the two offset ends
+struct Place { int path = -1; double dist = 0, d = 0, dj = 0, v = 0, rate = 1, fx = 0, fy = 0, s = 0; bool in = false; };
 
 struct TrimField {
   const PathSet* ps = nullptr; std::vector<TrimMeasure> m; double dc = 0;
   std::vector<int> segPath, segEdge; BoxGrid grid; double reach = 0;
+  Join join = Join::Round; double miterLimit = 4;   // the far edge's corners (as B's: Clipper's offset with this join)
   void build(const PathSet&, const BandGeom&, double dc, double reach, int w, int h, bool brute);
   // the places of the nearest contour points within `slack` of the nearest one (the nearest first)
   void places(double x, double y, double slack, std::vector<Place>& out) const;
@@ -55,7 +59,9 @@ struct TrimField {
   Place placeOn(int seg, double x, double y) const;
 };
 
-// the coverage of a point at place q by the visible pieces of its path (shapes: shapeOf of the path's intervals)
-double pieceCoverage(const std::vector<PieceShape>& shapes, const Place& q, double Lc, double dc, double h, Cap cap, bool aa);
+// the coverage of a point at place q by the visible pieces of its path (shapes: shapeOf of the path's intervals). Each piece
+// ends at its own far edge (sigma: +1 when it lies at d > dc), so a piece never reaches past its width where another
+// part's border lies (the near side is B's: the tuck under the source)
+double pieceCoverage(const std::vector<PieceShape>& shapes, const Place& q, double Lc, double dc, double h, double sigma, Cap cap, bool aa);
 
 } // namespace fd2

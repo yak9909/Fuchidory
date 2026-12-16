@@ -163,6 +163,19 @@ Place TrimField::placeOn(int seg, double x, double y) const {
       const double raw = turn * std::atan2(ux * wy - uy * wx, ux * wx + uy * wy), phi = clampd(raw, 0, std::fabs(th));
       const double v0 = M.Ve[a], hasArc = M.dc * th > 0;
       q.d = d; q.v = v0 + (hasArc ? std::fabs(M.dc) * phi : 0); q.rate = std::max(1e-3, hasArc ? std::fabs(M.dc) / q.dist : 0);
+      // the far edge's corner, as Clipper offsets it (ClipperOffset::DoMiter / DoSquare / DoBevel), on this side
+      q.dj = d;
+      if (join != Join::Round) {
+        const double m0x = sg * n0x, m0y = sg * n0y, m1x = sg * n1x, m1y = sg * n1y;
+        double bx = m0x + m1x, by = m0y + m1y; const double bl = hyp(bx, by);
+        if (bl > 1e-9) { bx /= bl; by /= bl;
+          const double ch = bl / 2;   // cos of half the turn
+          const double p0 = wx * m0x + wy * m0y, p1 = wx * m1x + wy * m1y, pb = wx * bx + wy * by;
+          double J;
+          if (join == Join::Bevel) J = std::max({ p0, p1, pb / std::max(ch, 1e-9) });
+          else if (2 * ch * ch > 2 / (std::max(1.0, miterLimit) * std::max(1.0, miterLimit))) J = std::max(p0, p1);   // (1 + cos a > 2 / ML^2)
+          else J = std::max({ p0, p1, pb });
+          q.dj = sg * J; } }
       if (i == 0 && q.v >= M.Lc) q.v -= M.Lc;
       q.in = raw >= -1e-6 && raw <= std::fabs(th) + 1e-6;   // (outside it, an edge's own reach holds the point)
       return q;
@@ -176,7 +189,7 @@ Place TrimField::placeOn(int seg, double x, double y) const {
   // and out so the cut bends smoothly; the rate stays within 1 +- 1/2 where the edge is long enough)
   const double c0c = M.csC[j], d0 = c0c - c0, d1 = M.ceC[j] - c1;
   const double z0 = std::min(3 * std::fabs(d0), eff / 2), z1 = std::min(3 * std::fabs(d1), eff / 2);
-  q.d = d;
+  q.d = d; q.dj = d;
   q.in = (!(atStart || atEnd) || q.dist <= 1e-9) && eff > 1e-9 && tau >= c0 - 1e-6 && tau <= l - c1 + 1e-6;   // (on a vertex: its own)
   if (eff > 1e-9) {
     const double r0 = z0 > 0 ? clampd((tau - c0) / z0, 0, 1) : 1, r1 = z1 > 0 ? clampd((l - c1 - tau) / z1, 0, 1) : 1;
@@ -222,11 +235,13 @@ void TrimField::members(double x, double y, double maxDist, double nearD, double
   }
 }
 
-double pieceCoverage(const std::vector<PieceShape>& shapes, const Place& q, double Lc, double dc, double h, Cap cap, bool aa) {
+double pieceCoverage(const std::vector<PieceShape>& shapes, const Place& q, double Lc, double dc, double h, double sigma, Cap cap, bool aa) {
   double best = 0; const double across = q.d - dc, r = q.rate;
+  auto cov = [&](double sd) { return aa ? clampd(0.5 - sd, 0, 1) : (sd <= 0 ? 1.0 : 0.0); };
   for (const PieceShape& S : shapes) {
-    if (S.closed) return 1;
     const double hc = h * S.k;
+    const double farSd = sigma * (q.dj - dc) - hc;   // the piece's own far edge (with the join's corner)
+    if (S.closed) { best = std::max(best, cov(farSd)); if (best >= 1) return 1; continue; }
     const double depA = S.ia - S.tipA, depB = S.tipB - S.ib;
     const bool capA = cap != Cap::Butt && depA > 1e-9, capB = cap != Cap::Butt && depB > 1e-9;
     // a cap in (v, distance from the centre line): Rougier 2013, table 1. `a`: how far v lies past the inner line's end
@@ -245,7 +260,7 @@ double pieceCoverage(const std::vector<PieceShape>& shapes, const Place& q, doub
         sd = -1e9; if (!capA) sd = std::max(sd, (S.ia - v) / r); if (!capB) sd = std::max(sd, (v - S.ib) / r);
         if (S.k < 1) sd = std::max(sd, std::fabs(across) - hc);
       }
-      best = std::max(best, aa ? clampd(0.5 - sd, 0, 1) : (sd <= 0 ? 1.0 : 0.0));
+      best = std::max(best, cov(std::max(sd, farSd)));
       if (best >= 1) return 1;
     }
   }
