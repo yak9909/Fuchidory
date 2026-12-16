@@ -168,7 +168,13 @@ def arrival(loop, R, W, H, ss, fill=None, edges=None, base=0, want_dist=False):
             for sgn in (1.0, -1.0):                      # the pen's two halves
                 al = np.arctan2(nrm[i, 0] * sgn * wy - nrm[i, 1] * sgn * wx, nrm[i, 0] * sgn * wx + nrm[i, 1] * sgn * wy)
                 phi = al if th > 0 else -al
-                ok = (r <= R) & (phi >= 0) & (phi <= abs(th))
+                if PIXAR_CORNER:   # Pixar 2023 3.2/3.3: the corner point has one width edge, along the angle bisector;
+                    # the strip between it and the neighbouring width edges is straight (no pen turning round the corner)
+                    a4 = abs(th) / 4
+                    rho = R * math.cos(a4) / np.cos(np.where(phi < 2 * a4, phi - a4, phi - 3 * a4))
+                    ok = (r <= rho) & (phi >= 0) & (phi <= abs(th))
+                else:
+                    ok = (r <= R) & (phi >= 0) & (phi <= abs(th))
                 if edges is not None and MODE == 'medial':
                     vx_, vy_ = np.full(X.shape, v[0]), np.full(X.shape, v[1])
                     ok &= own_nearest(P, vx_, vy_, X, Y, ok)
@@ -186,6 +192,7 @@ def arrival(loop, R, W, H, ss, fill=None, edges=None, base=0, want_dist=False):
 
 
 OCCLUDE = True   # the pen's reach is limited (False: the first version, the buried half shows through)
+PIXAR_CORNER = True  # corners as Pixar 2023: one width edge on the bisector, straight between (False: round, the pen turns)
 CORNER_LEN = 1.0  # a corner's share of the pen's travel (0: the contour's own length, corners take no length)
 MODE = 'medial'  # 'medial': Pixar 2023's ribbon trimming (own medial axis, other curves); 'light': blocked by any edge
 

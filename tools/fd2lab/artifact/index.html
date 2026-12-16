@@ -161,7 +161,8 @@ function arrival(li, R, cornerLen) {
           const wx = px - v[0], wy = py - v[1], r = Math.hypot(wx, wy); if (r > R) continue;
           let best = Infinity;
           for (const sg of [1, -1]) { const al = Math.atan2(nr[i][0] * sg * wy - nr[i][1] * sg * wx, nr[i][0] * sg * wx + nr[i][1] * sg * wy), phi = th > 0 ? al : -al;
-            if (phi >= 0 && phi <= Math.abs(th)) best = Math.min(best, t0 + cornerLen * 0.5 * R * phi); }
+            const a4 = Math.abs(th) / 4, rho = R * Math.cos(a4) / Math.cos(phi < 2 * a4 ? phi - a4 : phi - 3 * a4);  // Pixar: one width edge on the bisector, straight between
+            if (phi >= 0 && phi <= Math.abs(th) && r <= rho) best = Math.min(best, t0 + cornerLen * 0.5 * R * phi); }
           if (best === Infinity || !ownNearest(v[0], v[1], px, py) || !clear(v[0], v[1], px, py)) continue;
           put(sy * bw + sx, best, r); } }
       t0 += cornerLen * 0.5 * R * Math.abs(th);
