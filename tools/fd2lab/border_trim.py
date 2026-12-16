@@ -25,9 +25,6 @@ SIMPLE = True   # --mode simple (the user's simplification, 12/16): only rules 1
                 # corner the pen turns about the corner point out to the square (mitre) corner, so the corner is filled
 OUTWARD = False  # --mode outward (the user's request, 12/16 night; the page shows this): SIMPLE, but along an edge the
                  # pen draws nothing opposite to the normal (the inside); nothing stops it (no walls, no owner)
-MEASURE = 'area'  # --measure (simple / outward): 'area' - the trim length is the border's area / R; 'contour' (the
-                  # user's decision, 12/16 night) - the original contour's length, a convex corner counted as R/2 * its
-                  # turn (the border's middle line) so it turns gradually; a concave corner stalls (accepted)
 BAND = False    # --mode band (the user's proposal, 12/16 night): each edge paints a band in its normal direction only
                 # (outward, width R); at a convex corner the band runs on past the corner point up to the corner's
                 # bisector, so the square corner (a sharp tip too) is split cleanly in two between the two edges; the
@@ -44,7 +41,6 @@ def parse(argv=None):
     a.add_argument('--out'); a.add_argument('--ss', type=int, default=3); a.add_argument('--frames', type=int, default=0)
     a.add_argument('--mode', choices=['simple', 'outward', 'band', 'pixar', 'walls'], default='simple')
     a.add_argument('--stop', choices=['on', 'off'], default='on')
-    a.add_argument('--measure', choices=['area', 'contour'], default='area')
     return a.parse_args(argv)
 
 
@@ -150,16 +146,11 @@ class Border:
                 t0 += 0.5 * R * th
         reach = np.isfinite(tau)
         self.order = np.where(reach)[0][np.argsort(tau[reach], kind='stable')]
-        self.tau_sorted = tau[self.order]; self.total = t0     # t0: the contour's length + each convex corner's R/2 * th
         self.cell = 1.0 / (ss * ss)                             # area of a sub-sample, px^2
         self.length = len(self.order) * self.cell / R           # the border's centre-line length
 
     def shown(self, frac):
-        """the sub-samples shown at trim end `frac`: MEASURE 'area' - the first frac of the border's area (its centre
-        line); 'contour' - what the pen has reached when its foot has gone frac of the original contour's length, a
-        convex corner counted as the border's middle line round it (R/2 * the turn), so the corner turns gradually"""
-        if MEASURE == 'contour':
-            return self.order[:int(np.searchsorted(self.tau_sorted, frac * self.total + 1e-9, 'right'))]
+        """the sub-samples shown at trim end `frac`: the first frac of the border's area, i.e. of its centre line"""
         return self.order[:int(round(frac * len(self.order)))]
 
 
@@ -262,8 +253,6 @@ def main():
     args = parse()
     SIMPLE, WALLS, BAND, STOP = args.mode in ('simple', 'outward'), args.mode == 'walls', args.mode == 'band', args.stop == 'on'
     OUTWARD = args.mode == 'outward'
-    global MEASURE
-    MEASURE = args.measure
     loops = lab.with_holes(lab.loops_of(args))
     W, H, ss, R = args.w, args.h, args.ss, args.size
     fill = fill_ss(loops, W, H, ss)
