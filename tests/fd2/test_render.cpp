@@ -3,6 +3,7 @@
 #include "fd2_render.h"
 #include "fd2_contour.h"
 #include <algorithm>
+#include <cstdlib>
 using namespace fd2;
 using namespace fd2t;
 
@@ -113,14 +114,17 @@ TEST(render_growing_never_loses) {
   std::vector<Img> shapes = shapesSet(); shapes.push_back(unite(unite(disc(200, 200, 60, 100, 34), disc(200, 200, 140, 100, 34)), rect(200, 200, 60, 97, 140, 103)));
   auto lost = [](const Image& a, const Image& b) { double t = 0; for (size_t i = 3; i < a.px.size(); i += 4) t += std::max(0.f, a.px[i] - b.px[i]); return t; };
   for (size_t k = 0; k < shapes.size(); k++) for (Position pos : { Position::Outside, Position::Center, Position::Inside }) for (Cap cap : { Cap::Butt, Cap::Round }) {
-    Params2 p; p.position = pos; p.cap = cap; p.trim = true; Image prev; double worstS = 0, worstT = 0;
+    Params2 p; p.position = pos; p.cap = cap; p.trim = true; Image prev; double worstS = 0, worstT = 0, maxL = 0;
     p.trimEnd = 0.4; for (double sz = 2; sz <= 50; sz += 1) { p.size = sz; const Image im = layer(shapes[k], 200, 200, p);
-      // (lost beyond half the gain; + 50 px: once the border fills an inside up, a step gains nothing and the cuts still slide,
-      // e.g. a radial cut in a disc turns a little as the disc's share of the centre line shrinks; a jump loses hundreds)
-      if (sz > 2) { const double l = lost(prev, im), g = lost(im, prev); worstS = std::max(worstS, l - 0.5 * g - 50); } prev = im; }
+      // (lost beyond half the gain; + 50 px: once an inside border is wider than the shape is thick, a step gains nothing and
+      // the cut still slides back by 5 - 20 px a step (40 once on the C, where the centre line passes the shape's middle);
+      // a jump loses hundreds. The jumps themselves are caught by trim_centre_length_continuous: the centre line's length
+      // must change continuously with the offset. FD2_TEST_VERBOSE=1 prints each case's largest loss)
+      if (sz > 2) { const double l = lost(prev, im), g = lost(im, prev); worstS = std::max(worstS, l - 0.5 * g - 50); maxL = std::max(maxL, l); } prev = im; }
+    if (std::getenv("FD2_TEST_VERBOSE")) std::printf("  shape %d position %d cap %d: size step lost max %.1f\n", (int)k, (int)pos, (int)cap, maxL);
     p.size = 16; for (int i = 0; i <= 50; i++) { p.trimEnd = i / 50.0; const Image im = layer(shapes[k], 200, 200, p); if (i) worstT = std::max(worstT, lost(prev, im)); prev = im; }
-    // (round caps: a piece shorter than its two caps is a dot whose middle moves on as it grows)
-    const double tolS = 0, tolT = cap == Cap::Round ? 10 : 1;
+    // (round caps too: a piece shorter than its two caps is a dot that grows in place, nesting)
+    const double tolS = 0, tolT = 1;
     if (worstS > tolS || worstT > tolT) std::printf("  shape %d position %d cap %d: size %.2f (lost - gained / 2 - 50) trim %.1f\n", (int)k, (int)pos, (int)cap, worstS, worstT);
     CHECK(worstS <= tolS); CHECK(worstT <= tolT);
   }

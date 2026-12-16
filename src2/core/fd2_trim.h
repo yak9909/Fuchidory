@@ -19,6 +19,12 @@ struct TrimMeasure {
   // how much of edge j its offset by d loses at its start / end to a concave corner (0 at a convex one)
   double cutStart(int j, double d) const;
   double cutEnd(int j, double d) const;
+  // per side (0: d > 0, 1: d < 0), per edge: from offset t on, the edge before (after) it and whether they meet at a
+  // concave corner; a new link where an edge between them vanished
+  struct Link { double t; int e; bool cut; };
+  std::vector<std::vector<Link>> prv[2], nxt[2];
+  void buildWaves();
+  bool meet(int a, int b, double d, double& ta, double& tb) const;
 };
 TrimMeasure measureOf(const Path&, const BandGeom&, double dc);
 

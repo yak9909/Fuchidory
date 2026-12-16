@@ -4,15 +4,15 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <queue>
 
 namespace fd2 {
 
 namespace {
 const double PI = 3.14159265358979323846;
 // an offset by d (signed, + away from the fill) at a corner turning th (+ where it opens away from the fill):
-// opening to that side it gains an arc, else each edge next to it loses |d| tan(|th| / 2) (Nehab 2020 eq. 9, 10)
+// opening to that side it gains an arc (Nehab 2020 eq. 9, 10); else the edges next to it are cut (cutStart / cutEnd)
 inline double arcOf(double d, double th) { return d * th > 0 ? std::fabs(d) * std::fabs(th) : 0; }
-inline double cutOf(double d, double th) { return d * th < 0 ? std::fabs(d) * std::tan(std::fabs(th) / 2) : 0; }
 inline void edgeDir(const Path& P, int j, double& tx, double& ty, double& l) {
   const int n = (int)(P.pts.size() / 2), k = (j + 1) % n;
   const double dx = P.pts[2 * k] - P.pts[2 * j], dy = P.pts[2 * k + 1] - P.pts[2 * j + 1]; l = hyp(dx, dy);
@@ -35,66 +35,88 @@ TrimMeasure measureOf(const Path& P, const BandGeom& g, double dc) {
     const double nx = m.side * ty[a], ny = -m.side * tx[a];   // the incoming edge's normal away from the fill
     m.th[i] = (tx[i] * nx + ty[i] * ny < 0 ? 1 : -1) * ang; }
   m.ex.resize(n); m.ey.resize(n); for (int j = 0; j < n; j++) { m.ex[j] = P.pts[2 * j]; m.ey[j] = P.pts[2 * j + 1]; }
-  m.tx = tx; m.ty = ty; m.l = l;
-  m.Vs.assign(n, 0); m.Ve.assign(n, 0); m.dc = dc;
-  for (int j = 0; j < n; j++) {
-    m.Ve[j] = m.Vs[j] + std::max(0.0, l[j] - m.cutStart(j, dc) - m.cutEnd(j, dc));
-    if (j + 1 < n) m.Vs[j + 1] = m.Ve[j] + arcOf(dc, m.th[j + 1]);
+  m.tx = tx; m.ty = ty; m.l = l; m.buildWaves();
+  m.Vs.assign(n, 0); m.Ve.assign(n, 0);
+  auto lengths = [&](double d) {
+    m.dc = d;
+    for (int j = 0; j < n; j++) {
+      m.Ve[j] = m.Vs[j] + std::max(0.0, l[j] - m.cutStart(j, d) - m.cutEnd(j, d));
+      if (j + 1 < n) m.Vs[j + 1] = m.Ve[j] + arcOf(d, m.th[j + 1]);
+    }
+    return m.Ve[n - 1] + arcOf(d, m.th[0]);
+  };
+  m.Lc = lengths(dc);
+  // a hole smaller than the border: its centre line closes up to nothing. Then it is measured where it is still 2 px long
+  // (that offset depends on the contour alone, so the measure changes continuously with the size)
+  const double Lmin = std::min(2.0, 0.5 * P.L);
+  if (m.Lc < Lmin && dc != 0) {
+    double lo = 0, hi = dc; for (int it = 0; it < 40; it++) { const double mid = (lo + hi) / 2; (lengths(mid) >= Lmin ? lo : hi) = mid; }
+    m.Lc = lengths(lo);
   }
-  m.Lc = std::max(1e-6, m.Ve[n - 1] + arcOf(dc, m.th[0]));
+  m.Lc = std::max(1e-6, m.Lc);
   return m;
 }
 
-// Where edge j's offset by d meets the next (previous) edge's offset at a concave corner. An edge between two concave
-// corners that is shorter than its cuts is gone at that offset (the traced contour's half-pixel chamfers, a curve tighter
-// than d): its neighbours' offsets meet each other instead, as the offset curve itself does.
-// (Merging only ever makes the cut longer; it stops where it would not - the edges past a turn near half a circle meet
-// behind, a notch narrower than 2 d - and the parts beyond belong to other points by distance anyway.)
-double TrimMeasure::cutEnd(int j, double d) const {
-  const int n = (int)l.size(); int k = (j + 1) % n; if (cutOf(d, th[k]) <= 0) return 0;
-  const double ajx = ex[j] + d * side * ty[j], ajy = ey[j] - d * side * tx[j];
-  double a = l[j] - cutOf(d, th[k]), turn = std::fabs(th[k]);
-  for (int step = 0; step < 64; step++) {
-    const int k1 = (k + 1) % n; if (k1 == j || cutOf(d, th[k1]) <= 0) break;
-    {  // is edge k gone at this offset: does j's offset reach past k's own end cut?
-      const double akx = ex[k] + d * side * ty[k], aky = ey[k] - d * side * tx[k], cr = tx[j] * ty[k] - ty[j] * tx[k];
-      if (std::fabs(cr) < 1e-12) break;
-      const double qx = akx - ajx, qy = aky - ajy, b = (qx * ty[j] - qy * tx[j]) / cr;
-      if (b <= l[k] - cutOf(d, th[k1])) break;
+// Where the offsets by d of edges a and b meet: ta along a from its start, tb along b from its start.
+bool TrimMeasure::meet(int a, int b, double d, double& ta, double& tb) const {
+  const double cr = tx[a] * ty[b] - ty[a] * tx[b]; if (std::fabs(cr) < 1e-12) return false;
+  const double qx = (ex[b] + d * side * ty[b]) - (ex[a] + d * side * ty[a]), qy = (ey[b] - d * side * tx[b]) - (ey[a] - d * side * tx[a]);
+  ta = (qx * ty[b] - qy * tx[b]) / cr; tb = (qx * ty[a] - qy * tx[a]) / cr; return true;
+}
+
+// The offset's concave corners as the offset grows (to each side): every edge between two concave corners shrinks from
+// both ends and is gone when they meet; from then on its neighbours meet each other - at that moment exactly where it
+// vanished, so the cuts and the centre line's length change continuously with d (the edge events of a straight skeleton,
+// taken in order). This is what the offset curve itself does with the traced contour's half-pixel chamfers and with a
+// curve tighter than d. Not merged: a corner whose turn would reach half a circle (the edges meet behind; a notch
+// narrower than 2 d - the points beyond belong to other parts by distance anyway); there the edge only shrinks to nothing.
+void TrimMeasure::buildWaves() {
+  const int n = (int)l.size();
+  for (int s = 0; s < 2; s++) {
+    const double sg = s ? -1 : 1;
+    std::vector<int> prev(n), next(n), ver(n, 0); std::vector<char> alive(n, 1); std::vector<double> acc(n);   // acc[e]: the turn at e's end
+    std::vector<char> cc(n);   // cc[e]: the corner at e's end is concave on this side
+    prv[s].assign(n, {}); nxt[s].assign(n, {});
+    for (int e = 0; e < n; e++) { prev[e] = (e - 1 + n) % n; next[e] = (e + 1) % n; acc[e] = std::fabs(th[next[e]]); cc[e] = sg * th[next[e]] < 0;
+      nxt[s][e].push_back({ 0.0, next[e], cc[e] != 0 }); prv[s][next[e]].push_back({ 0.0, e, cc[e] != 0 }); }
+    // when edge e is gone: its start meets its end (both corners concave)
+    auto vanish = [&](int e, double t0) -> double {
+      const int p = prev[e], q = next[e]; if (!cc[p] || !cc[e] || p == q) return -1;
+      double a0, b0, a1, b1, c0, d0, c1, d1;
+      if (!meet(p, e, sg * t0, a0, b0) || !meet(e, q, sg * t0, c0, d0) || !meet(p, e, sg * (t0 + 1), a1, b1) || !meet(e, q, sg * (t0 + 1), c1, d1)) return -1;
+      const double f0 = c0 - b0, f1 = c1 - b1, sl = f1 - f0;   // the edge's length at t0 and t0 + 1 (linear in t)
+      if (f0 <= 0) return t0; if (sl >= 0) return -1; return t0 - f0 / sl;
+    };
+    using Ev = std::pair<double, std::pair<int, int>>;
+    std::priority_queue<Ev, std::vector<Ev>, std::greater<Ev>> pq;
+    for (int e = 0; e < n; e++) { const double t = vanish(e, 0); if (t >= 0) pq.push({ t, { e, 0 } }); }
+    while (!pq.empty()) {
+      const Ev ev = pq.top(); pq.pop(); const double t = ev.first; const int e = ev.second.first;
+      if (!alive[e] || ev.second.second != ver[e] || t > 1e4) continue;
+      const int p = prev[e], q = next[e]; if (p == q || next[q] == p) continue;
+      if (acc[p] + acc[e] > PI - 0.05) continue;   // (stays, shrunk to nothing)
+      alive[e] = 0; next[p] = q; prev[q] = p; acc[p] += acc[e]; cc[p] = 1;
+      nxt[s][p].push_back({ t, q, true }); prv[s][q].push_back({ t, p, true });
+      for (int r : { p, q }) { ver[r]++; const double tr = vanish(r, t); if (tr >= 0) pq.push({ tr, { r, ver[r] } }); }
     }
-    if (turn + std::fabs(th[k1]) > PI - 0.05) break;
-    const double akx = ex[k1] + d * side * ty[k1], aky = ey[k1] - d * side * tx[k1], cr = tx[j] * ty[k1] - ty[j] * tx[k1];
-    if (std::fabs(cr) < 1e-12) break;
-    const double qx = akx - ajx, qy = aky - ajy, a1 = (qx * ty[k1] - qy * tx[k1]) / cr;
-    if (a1 > a) break;
-    a = a1; turn += std::fabs(th[k1]); k = k1;   // edge k is gone: j meets k1
   }
-  return std::max(0.0, l[j] - a);
+}
+namespace {
+const TrimMeasure::Link& linkAt(const std::vector<TrimMeasure::Link>& L, double t) {
+  size_t i = 0; while (i + 1 < L.size() && L[i + 1].t <= t) i++; return L[i];
+}
+} // namespace
+double TrimMeasure::cutEnd(int j, double d) const {
+  if (d == 0) return 0; const Link& k = linkAt(nxt[d > 0 ? 0 : 1][j], std::fabs(d)); if (!k.cut) return 0;
+  double ta, tb; if (!meet(j, k.e, d, ta, tb)) return 0; return std::max(0.0, l[j] - ta);
 }
 double TrimMeasure::cutStart(int j, double d) const {
-  const int n = (int)l.size(); int k = (j - 1 + n) % n; if (cutOf(d, th[j]) <= 0) return 0;
-  const double ajx = ex[j] + d * side * ty[j], ajy = ey[j] - d * side * tx[j];
-  double b = cutOf(d, th[j]), turn = std::fabs(th[j]);
-  for (int step = 0; step < 64; step++) {
-    const int k0 = (k - 1 + n) % n; if (k0 == j || cutOf(d, th[k]) <= 0) break;
-    {  // is edge k gone: does j's offset (going back) reach past k's own start cut?  (ak + a tk = aj + b tj)
-      const double akx = ex[k] + d * side * ty[k], aky = ey[k] - d * side * tx[k], cr = tx[k] * ty[j] - ty[k] * tx[j];
-      if (std::fabs(cr) < 1e-12) break;
-      const double qx = ajx - akx, qy = ajy - aky, a = (qx * ty[j] - qy * tx[j]) / cr;
-      if (a >= cutOf(d, th[k])) break;
-    }
-    if (turn + std::fabs(th[k]) > PI - 0.05) break;
-    const double akx = ex[k0] + d * side * ty[k0], aky = ey[k0] - d * side * tx[k0], cr = tx[k0] * ty[j] - ty[k0] * tx[j];
-    if (std::fabs(cr) < 1e-12) break;
-    const double qx = ajx - akx, qy = ajy - aky, b0 = (qx * ty[k0] - qy * tx[k0]) / cr;
-    if (b0 < b) break;
-    b = b0; turn += std::fabs(th[k]); k = k0;
-  }
-  return std::max(0.0, b);
+  if (d == 0) return 0; const Link& k = linkAt(prv[d > 0 ? 0 : 1][j], std::fabs(d)); if (!k.cut) return 0;
+  double ta, tb; if (!meet(k.e, j, d, ta, tb)) return 0; return std::max(0.0, tb);
 }
 
 PathSet withCentreLengths(const PathSet& S, const std::vector<TrimMeasure>& m) {
-  PathSet o = S; for (size_t j = 0; j < o.paths.size(); j++) o.paths[j].L = m[j].Lc; return o;
+  PathSet o = S; for (size_t j = 0; j < o.paths.size(); j++) { o.paths[j].Lref = o.paths[j].L; o.paths[j].L = m[j].Lc; } return o;
 }
 
 double contourS(const Path& P, const TrimMeasure& m, double v) {
@@ -136,8 +158,8 @@ Place TrimField::placeOn(int seg, double x, double y) const {
     const double th = M.th[i];
     if (sg * th > 0) {
       const double ux = sg * n0x, uy = sg * n0y, phi = clampd(std::atan2(std::fabs(ux * wy - uy * wx), ux * wx + uy * wy), 0, std::fabs(th));
-      const double v0 = M.Ve[a], hasArc = dc * th > 0;
-      q.d = d; q.v = v0 + (hasArc ? std::fabs(dc) * phi : 0); q.rate = std::max(1e-3, hasArc ? std::fabs(dc) / q.dist : 0);
+      const double v0 = M.Ve[a], hasArc = M.dc * th > 0;
+      q.d = d; q.v = v0 + (hasArc ? std::fabs(M.dc) * phi : 0); q.rate = std::max(1e-3, hasArc ? std::fabs(M.dc) / q.dist : 0);
       if (i == 0 && q.v >= M.Lc) q.v -= M.Lc;
       return q;
     }
@@ -148,7 +170,7 @@ Place TrimField::placeOn(int seg, double x, double y) const {
   const double c0 = M.cutStart(j, d), c1 = M.cutEnd(j, d), eff = l - c0 - c1, effC = M.Ve[j] - M.Vs[j];
   // (the stretch: three times the difference, at most half the edge - so the mapping changes smoothly with d too - eased in
   // and out so the cut bends smoothly; the rate stays within 1 +- 1/2 where the edge is long enough)
-  const double c0c = M.cutStart(j, dc), d0 = c0c - c0, d1 = M.cutEnd(j, dc) - c1;
+  const double c0c = M.cutStart(j, M.dc), d0 = c0c - c0, d1 = M.cutEnd(j, M.dc) - c1;
   const double z0 = std::min(3 * std::fabs(d0), eff / 2), z1 = std::min(3 * std::fabs(d1), eff / 2);
   q.d = d;
   if (eff > 1e-9) {
@@ -181,20 +203,23 @@ double pieceCoverage(const std::vector<PieceShape>& shapes, const Place& q, doub
   for (const PieceShape& S : shapes) {
     if (S.closed) return 1;
     const double hc = h * S.k;
+    const double depA = S.ia - S.tipA, depB = S.tipB - S.ib;
+    const bool capA = cap != Cap::Butt && depA > 1e-9, capB = cap != Cap::Butt && depB > 1e-9;
+    // a cap in (v, distance from the centre line): Rougier 2013, table 1. `a`: how far v lies past the inner line's end
+    auto capSd = [&](double a, double depth) {
+      if (cap == Cap::Square) return std::max((a - depth) / r, std::fabs(across) - hc);
+      const double u = a / depth, w = hc > 0 ? across / hc : 1e9; return (std::sqrt(u * u + w * w) - 1) * std::min(depth / r, hc);
+    };
     for (double off : { 0.0, Lc, -Lc }) {
       const double v = q.v + off;
-      // the inner line (only a dot's own width limits it), then the caps in (v, distance from the centre line):
-      // Rougier 2013, table 1
-      double sd = std::max(S.ia - v, v - S.ib) / r; if (S.k < 1) sd = std::max(sd, std::fabs(across) - hc);
-      for (int e = 0; e < 2; e++) {
-        const double depth = e ? S.tipB - S.ib : S.ia - S.tipA, along = e ? v - S.ib : S.ia - v;
-        if (depth <= 1e-9 || cap == Cap::Butt) continue;
-        // (the cap reaches back over the inner line up to its other end, so the two join without an edge between them)
-        double sc;
-        if (cap == Cap::Square) sc = std::max((along - depth) / r, std::fabs(across) - hc);
-        else { const double u = std::max(0.0, along) / depth, w = hc > 0 ? across / hc : 1e9; sc = (std::sqrt(u * u + w * w) - 1) * std::min(depth / r, hc); }
-        sc = std::max(sc, (e ? S.ia - v : v - S.ib) / r);
-        sd = std::min(sd, sc);
+      // one shape: past a capped end only the cap decides (no edge where the inner line meets it, also where two caps meet
+      // back to back); a butt end cuts across; a dot's own width limits its inner line
+      double sd;
+      if (v < S.ia) sd = capA ? capSd(S.ia - v, depA) : (S.ia - v) / r;
+      else if (v > S.ib) sd = capB ? capSd(v - S.ib, depB) : (v - S.ib) / r;
+      else {
+        sd = -1e9; if (!capA) sd = std::max(sd, (S.ia - v) / r); if (!capB) sd = std::max(sd, (v - S.ib) / r);
+        if (S.k < 1) sd = std::max(sd, std::fabs(across) - hc);
       }
       best = std::max(best, aa ? clampd(0.5 - sd, 0, 1) : (sd <= 0 ? 1.0 : 0.0));
       if (best >= 1) return 1;

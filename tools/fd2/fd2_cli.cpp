@@ -72,6 +72,9 @@ int main(int argc, char** argv) {
     std::vector<TrimMeasure> m; for (const Path& P : ps.paths) m.push_back(measureOf(P, g, edgesOf(p).Dc));
     const Visible vis = visibleIntervals(withCentreLengths(ps, m), p);
     for (size_t j = 0; j < ps.paths.size(); j++) { const Path& P = ps.paths[j]; std::printf("path %d contour %d L %.3f Lc %.3f start %.3f %.3f\n", (int)j, P.contour, P.L, m[j].Lc, P.pts[0], P.pts[1]); }
+    if (const char* sc = std::getenv("FD2_LCSCAN")) {   // "d0,d1,step": every path's centre line length at each offset d
+      double d0 = 0, d1 = 0, st = 0.01; std::sscanf(sc, "%lf,%lf,%lf", &d0, &d1, &st);
+      for (double d = d0; d <= d1 + 1e-9; d += st) { std::printf("lc %.4f", d); for (const Path& P : ps.paths) std::printf(" %.4f", measureOf(P, g, d).Lc); std::printf("\n"); } }
     if (const char* me = std::getenv("FD2_MEASURE")) {   // per edge of path FD2_MEASURE: start, length, turn at its start, cuts, centre part
       const int j = std::atoi(me); const TrimMeasure& M = m[j]; const double dc = edgesOf(p).Dc;
       for (size_t e = 0; e < M.l.size(); e++) std::printf("edge %d at %.2f %.2f l %.3f th %.3f cs %.3f ce %.3f Vs %.3f Ve %.3f\n", (int)e, M.ex[e], M.ey[e], M.l[e], M.th[e], M.cutStart((int)e, dc), M.cutEnd((int)e, dc), M.Vs[e], M.Ve[e]); }

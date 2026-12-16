@@ -51,10 +51,12 @@ std::vector<Interval> finish(int path, Set s, double L) {
   std::sort(out.begin(), out.end(), [](const Interval& x, const Interval& y) { return x.a < y.a; });
   return out;
 }
-Set dashSet(double L, const Params2& p) {
+// Lref: the length that decides how many periods fit (the contour's own, which does not change with the size, so the count
+// never jumps while the size moves; the periods then stretch to fill L, the centre line)
+Set dashSet(double L, double Lref, const Params2& p) {
   const double sc = p.scale; double a = std::max(0.0, p.dashLen * sc), g = std::max(0.0, p.gapLen * sc); Set s;
   if (a <= 1e-9) return s;   // zero-length dashes: nothing for butt; dots are not drawn in this version
-  if (p.dashAdjust) { const double P = a + g, n = std::max(1.0, std::floor(L / P + 0.5)), k = L / (n * P); a *= k; g *= k; }
+  if (p.dashAdjust) { const double P = a + g, n = std::max(1.0, std::floor(Lref / P + 0.5)), k = L / (n * P); a *= k; g *= k; }
   const double P = a + g;
   if (g <= 1e-9) { s.push_back({ 0, L, kSeam, kSeam }); return s; }
   double x0 = std::fmod(p.dashOffset * sc, P); if (x0 < 0) x0 += P;
@@ -88,7 +90,7 @@ Visible visibleIntervals(const PathSet& S, const Params2& p) {
       }
     }
     sortSet(tr);
-    Set r = p.dash ? intersect(tr, dashSet(L, p)) : tr;
+    Set r = p.dash ? intersect(tr, dashSet(L, S.paths[j].Lref > 0 ? S.paths[j].Lref : L, p)) : tr;
     for (const Interval& I : finish((int)j, r, L)) v.iv.push_back(I);
   }
   return v;

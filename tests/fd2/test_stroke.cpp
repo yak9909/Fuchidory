@@ -23,6 +23,19 @@ TEST(trim_centre_length) {
   CHECK_NEAR(n.Lc, 4000 + 5 * (2 * PI * 5 / 4) - 2 * 5, 1e-6);   // five convex corners, one concave
   CHECK_NEAR(contourS(Q, n, n.Vs[2]), 1005, 1e-9);                  // the edge after the concave corner starts dc into it
 }
+// a traced contour's concave corner is two half turns and a half-pixel chamfer: once the chamfer's offset is gone its
+// neighbours meet as at the sharp corner, and the centre line's length changes continuously with the offset (an edge that
+// vanishes shrinks to nothing first)
+TEST(trim_centre_length_continuous) {
+  const Path sharp = bigL(), cham = pathOf({ 0, 0, 500, 0, 500, 499.5, 500.5, 500, 1000, 500, 1000, 1000, 0, 1000 });
+  double prev = -1, worst = 0;
+  for (double d = 0; d <= 20; d += 0.01) {
+    const double a = measureOf(cham, geomOf(cham), d).Lc;
+    if (d > 1) CHECK_NEAR(a, measureOf(sharp, geomOf(sharp), d).Lc, 1e-6);
+    if (prev >= 0) worst = std::max(worst, std::fabs(a - prev)); prev = a;
+  }
+  CHECK(worst < 0.01 * (5 * PI / 2 + 2) + 1e-6);   // |dLc / dd| <= the turns' arcs + the concave corner's 2 tan(45 deg)
+}
 // around a convex corner the place moves on along the arc: no jump (the user, 12/16: "it can appear continuously")
 TEST(trim_convex_corner_continuous) {
   const Path P = bigSquare(); PathSet S; S.paths = { P }; S.order = { 0 }; const BandGeom g = geomOf(P); const TrimField f = fieldOf(S, g, 6);

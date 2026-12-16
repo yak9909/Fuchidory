@@ -10,6 +10,7 @@ struct Path {
   Loop pts;                    // closed polyline; pts[0] is the start point, direction as p.clockwise (layer coordinates)
   std::vector<double> cum;     // cum[i]: length from pts[0] to vertex i; cum[n] = L
   double L;
+  double Lref = 0;             // when L is the border's centre line (withCentreLengths): the contour's own length
   double orderKey[2];          // (primary, secondary), layer coordinates
 };
 struct PathSet {
