@@ -24,6 +24,10 @@ import lab
 SIMPLE = True   # --mode simple (the user's simplification, 12/16): only rules 1 and 2, no spill cut; at a convex
                 # corner the pen turns about the corner point out to the square (mitre) corner, so the corner is filled
 WALLS = False   # --mode walls (the user's question, 12/16): no owner; every other contour edge, own or not, is a wall
+ROUND = False   # --tip round (the user's round-tip mode, 12/17; simple only): the trim length is the original contour's
+                # length (a convex corner's turn counts 0, so the corner comes out all at once when the end passes it);
+                # the trim end is the contour point at that length, and a disc of radius = the size centred on it is
+                # added. Nothing else. (The flat tip is the behaviour at tag fd2lab-flat-tip.)
 
 
 def parse(argv=None):
@@ -33,6 +37,7 @@ def parse(argv=None):
     a.add_argument('--size', type=float, default=16); a.add_argument('--trimEnd', type=float, default=1)
     a.add_argument('--out'); a.add_argument('--ss', type=int, default=3); a.add_argument('--frames', type=int, default=0)
     a.add_argument('--mode', choices=['simple', 'pixar', 'walls'], default='simple')
+    a.add_argument('--tip', choices=['flat', 'round'], default='flat')
     return a.parse_args(argv)
 
 
@@ -120,8 +125,11 @@ class Border:
                 phi = np.arctan2(nrm[i, 0] * wy - nrm[i, 1] * wx, nrm[i, 0] * wx + nrm[i, 1] * wy)
                 ok = (phi >= 0) & (phi <= th) & (wx * nrm[i, 0] + wy * nrm[i, 1] <= R) & (wx * nrm[j, 0] + wy * nrm[j, 1] <= R)
                 k = np.where(ok)[0]
-                tau[k] = np.minimum(tau[k], t0 + 0.5 * R * phi[k])   # order only; the length is area / R
-                t0 += 0.5 * R * th
+                if ROUND:   # contour length: the corner has none, it comes out at once
+                    tau[k] = np.minimum(tau[k], t0)
+                else:
+                    tau[k] = np.minimum(tau[k], t0 + 0.5 * R * phi[k])   # order only; the length is area / R
+                    t0 += 0.5 * R * th
             elif th > 1e-9:                                     # convex: the pen turns about the corner point
                 v = P[j]; wx, wy = X - v[0], Y - v[1]; r = np.hypot(wx, wy)
                 phi = np.arctan2(nrm[i, 0] * wy - nrm[i, 1] * wx, nrm[i, 0] * wx + nrm[i, 1] * wy)
@@ -139,9 +147,27 @@ class Border:
         self.order = np.where(reach)[0][np.argsort(tau[reach], kind='stable')]
         self.cell = 1.0 / (ss * ss)                             # area of a sub-sample, px^2
         self.length = len(self.order) * self.cell / R           # the border's centre-line length
+        self.tau, self.X, self.Y = tau, X, Y
+        keep = L > 1e-12
+        self.cum = np.concatenate([[0.0], np.cumsum(L[keep])]); self.seg = [(P[i], t[i]) for i in range(n) if keep[i]]
+        self.perim = float(self.cum[-1])
+
+    def tip(self, frac):
+        """the contour point at length frac * perimeter (from the first vertex, along the contour)"""
+        Lf = frac * self.perim
+        k = min(int(np.searchsorted(self.cum, Lf, side='right')) - 1, len(self.seg) - 1)
+        a, tt = self.seg[k]
+        return a + (Lf - self.cum[k]) * tt
 
     def shown(self, frac):
-        """the sub-samples shown at trim end `frac`: the first frac of the border's area, i.e. of its centre line"""
+        """the sub-samples shown at trim end `frac`: the first frac of the border's area, i.e. of its centre line;
+        ROUND: those the pen reached by contour length frac * perimeter, plus the disc of radius R at the trim end"""
+        if ROUND:
+            if frac <= 0:
+                return np.zeros(0, np.int64)
+            c = self.tip(frac)
+            k = (self.tau <= frac * self.perim + 1e-9) | (np.hypot(self.X - c[0], self.Y - c[1]) <= self.R)
+            return np.where(k)[0]
         return self.order[:int(round(frac * len(self.order)))]
 
 
@@ -158,9 +184,10 @@ def render(bs, W, H, ss, frac):
 
 
 def main():
-    global SIMPLE, WALLS
+    global SIMPLE, WALLS, ROUND
     args = parse()
     SIMPLE, WALLS = args.mode == 'simple', args.mode == 'walls'
+    ROUND = SIMPLE and args.tip == 'round'
     loops = lab.with_holes(lab.loops_of(args))
     W, H, ss, R = args.w, args.h, args.ss, args.size
     fill = fill_ss(loops, W, H, ss)

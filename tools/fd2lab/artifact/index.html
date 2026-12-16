@@ -51,7 +51,7 @@ button.ghost{background:transparent;color:var(--ink);border:1px solid var(--line
 <body>
 <header class="band top">
 <h1>縁取りトリミングの試し</h1>
-<p>縁取りは元の形の輪郭が中心（筆の半分は塗りの下）。トリミングの長さは縁取り部分の中心（面積÷サイズ）。凸の角は、筆が角の点を中心に回り、四角い角の外形まで届いて埋める。はみ出しの切りは入れていない。先端は平ら。</p>
+<p>縁取りは元の形の輪郭が中心（筆の半分は塗りの下）。凸の角は四角い角の外形まで埋める。はみ出しの切りは入れていない。先端が平らなときは、長さは縁取り部分の中心（面積÷サイズ）で、筆が角を回る。先端が丸いときは、長さは元の輪郭の長さで、角はまとめて出て、先端にサイズと同じ丸を足す。</p>
 </header>
 <main class="band">
 <section>
@@ -74,7 +74,7 @@ button.ghost{background:transparent;color:var(--ink);border:1px solid var(--line
 <div class="row"><input type="range" id="size" min="6" max="60" step="1" value="30"><output id="sizeo">30</output></div>
 <label for="trim">トリミングの終了</label>
 <div class="row"><input type="range" id="trim" min="0" max="100" step="0.5" value="18"><output id="trimo">18%</output></div>
-<label>はみ出しの切り方（先端は平ら）</label>
+<label>先端の形</label>
 <div class="modes" id="modes"></div>
 <p class="note">形は試し用の図形です。輪郭ごとに同時にトリミングします（各輪郭の始点は最初の頂点）。</p>
 </section>
@@ -92,14 +92,15 @@ const SHAPES = [
   ['BEAM', '別々の形のすき間（3 px）', ['30,150 230,150 230,160 30,160', '30,100 128.5,100 128.5,130 30,130', '131.5,100 230,100 230,130 131.5,130']],
 ];
 const MODES = [
-  ['simple', '描く位置と長さだけ', '輪郭が中心の筆（辺に垂直）。長さ＝縁取り部分の中心（面積÷サイズ）。凸の角では角の点を中心に回り、四角い角の外形まで届く（角は丸くしない）。はみ出しは切らない。'],
+  ['simple', '先端が平ら（ターニングポイント）', '輪郭が中心の筆（辺に垂直）。長さ＝縁取り部分の中心（面積÷サイズ）。凸の角では角の点を中心に回り、四角い角の外形まで届く（角は丸くしない）。はみ出しは切らない。'],
+  ['round', '先端が丸い', '描く範囲は上と同じ。長さ＝元の輪郭の長さ（凸の角を回る分は長さ 0 で、角を過ぎるとまとめて出る）。先端（輪郭の上の、その長さの点）を中心に、縁取りと同じサイズの丸を足す。'],
 ];
 const $ = id => document.getElementById(id);
 const cv = $('cv'), ctx = cv.getContext('2d');
 const off = document.createElement('canvas'); off.width = W; off.height = H; const octx = off.getContext('2d');
 let st = {shape: 'L', size: 30, trim: 18, mode: 'area', zoom: 1, cx: 130, cy: 110};
 try { Object.assign(st, JSON.parse(localStorage.getItem('fd2trim') || '{}')); } catch (e) {}
-st.mode = 'simple';
+st.mode = 'round';
 let geo = null, contours = null, tipCache = null, steps = null, playing = false;
 
 const area2 = l => { let a = 0; for (let i = 0; i < l.length; i++) { const p = l[i], q = l[(i + 1) % l.length]; a += p[0] * q[1] - q[0] * p[1]; } return a; };
@@ -131,8 +132,9 @@ function makeBorder(li, R) {
   const T = [], Ln = [], nr = [];
   for (let i = 0; i < n; i++) { const a = P[i], b = P[(i + 1) % n], dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy); Ln.push(l); T.push(l > 1e-12 ? [dx / l, dy / l] : [1, 0]); nr.push(l > 1e-12 ? [dy / l, -dx / l] : [0, 0]); }
   const turn = i => { let j = (i + 1) % n; while (Ln[j] <= 1e-12) j = (j + 1) % n; return [j, Math.atan2(nr[i][0] * nr[j][1] - nr[i][1] * nr[j][0], nr[i][0] * nr[j][0] + nr[i][1] * nr[j][1])]; };
+  const round = st.mode === 'round';   // round tip: contour length, corners at once, a disc of radius R at the end
   let reach = R;   // the square corner reaches R / cos(th / 2) from the corner point
-  if (st.mode === 'simple') for (let i = 0; i < n; i++) { if (Ln[i] <= 1e-12) continue; const th = turn(i)[1]; if (th > 1e-9) reach = Math.max(reach, R / Math.cos(th / 2)); }
+  if (st.mode === 'simple' || round) for (let i = 0; i < n; i++) { if (Ln[i] <= 1e-12) continue; const th = turn(i)[1]; if (th > 1e-9) reach = Math.max(reach, R / Math.cos(th / 2)); }
   let mnx = 1e9, mny = 1e9, mxx = -1e9, mxy = -1e9; P.forEach(p => { mnx = Math.min(mnx, p[0]); mny = Math.min(mny, p[1]); mxx = Math.max(mxx, p[0]); mxy = Math.max(mxy, p[1]); });
   const x0 = Math.max(0, Math.floor(mnx - reach - 1)) * SS, y0 = Math.max(0, Math.floor(mny - reach - 1)) * SS;
   const x1 = Math.min(W, Math.ceil(mxx + reach + 1)) * SS, y1 = Math.min(H, Math.ceil(mxy + reach + 1)) * SS;
@@ -141,7 +143,7 @@ function makeBorder(li, R) {
   const clear = (fx, fy, px, py) => { for (let e = 0; e < E.length; e++) { if (e >= own0 && e < own0 + n) continue; const [cx, cy, dx, dy] = E[e];
     const o1 = (px - fx) * (cy - fy) - (py - fy) * (cx - fx), o2 = (px - fx) * (dy - fy) - (py - fy) * (dx - fx);
     if (o1 * o2 >= 0) continue; const o3 = (dx - cx) * (fy - cy) - (dy - cy) * (fx - cx), o4 = (dx - cx) * (py - cy) - (dy - cy) * (px - cx); if (o3 * o4 < 0) return false; } return true; };
-  const walls = st.mode === 'walls', simple = st.mode === 'simple';
+  const walls = st.mode === 'walls', simple = st.mode === 'simple' || round;
   const wallFree = (fx, fy, px, py, s1, s2) => { for (let e = 0; e < n; e++) { if (e === s1 || e === s2) continue; const a = P[e], b = P[(e + 1) % n];
     const o1 = (px - fx) * (a[1] - fy) - (py - fy) * (a[0] - fx), o2 = (px - fx) * (b[1] - fy) - (py - fy) * (b[0] - fx);
     if (o1 * o2 >= 0) continue; const o3 = (b[0] - a[0]) * (fy - a[1]) - (b[1] - a[1]) * (fx - a[0]), o4 = (b[0] - a[0]) * (py - a[1]) - (b[1] - a[1]) * (px - a[0]); if (o3 * o4 < 0) return false; } return true; };
@@ -158,8 +160,9 @@ function makeBorder(li, R) {
         const [j, th] = turn(i);
         if (th > 1e-9 && simple) {   // convex: the pen turns about the corner point and reaches the square (mitre) corner
           const v = P[j], wx = px - v[0], wy = py - v[1], phi = Math.atan2(nr[i][0] * wy - nr[i][1] * wx, nr[i][0] * wx + nr[i][1] * wy);
-          if (phi >= 0 && phi <= th && wx * nr[i][0] + wy * nr[i][1] <= R && wx * nr[j][0] + wy * nr[j][1] <= R && t0 + 0.5 * R * phi < tau) tau = t0 + 0.5 * R * phi;
-          t0 += 0.5 * R * th;
+          const inC = phi >= 0 && phi <= th && wx * nr[i][0] + wy * nr[i][1] <= R && wx * nr[j][0] + wy * nr[j][1] <= R;
+          if (round) { if (inC && t0 < tau) tau = t0; }   // contour length: the corner has none, it comes out at once
+          else { if (inC && t0 + 0.5 * R * phi < tau) tau = t0 + 0.5 * R * phi; t0 += 0.5 * R * th; }
         } else if (th > 1e-9) {
           const v = P[j], wx = px - v[0], wy = py - v[1], r = Math.hypot(wx, wy), phi = Math.atan2(nr[i][0] * wy - nr[i][1] * wx, nr[i][0] * wx + nr[i][1] * wy);
           if (r <= R && phi >= 0 && phi <= th && (walls ? wallFree(v[0], v[1], px, py, i, j) : r <= ds + 1e-9) && t0 + 0.5 * R * phi < tau && clear(v[0], v[1], px, py)) tau = t0 + 0.5 * R * phi;
@@ -168,11 +171,27 @@ function makeBorder(li, R) {
       }
       if (tau < Infinity) { ks.push(sy * WS + sx); taus.push(tau); } } }
   const ord = ks.map((k, m) => m).sort((p, q) => taus[p] - taus[q]);
-  return {order: Int32Array.from(ord.map(m => ks[m]))};
+  if (!round) return {order: Int32Array.from(ord.map(m => ks[m]))};
+  const segs = []; let perim = 0;
+  for (let i = 0; i < n; i++) if (Ln[i] > 1e-12) { segs.push([perim, P[i], T[i], Ln[i]]); perim += Ln[i]; }
+  return {round: true, R, perim, segs, order: Int32Array.from(ord.map(m => ks[m])), taus: Float64Array.from(ord.map(m => taus[m]))};
+}
+function tipOf(b, frac) {   // the contour point at length frac * perimeter, from the first vertex
+  const Lf = frac * b.perim; let g = b.segs[0];
+  for (const sg of b.segs) if (sg[0] <= Lf) g = sg;
+  const u = Math.min(Lf - g[0], g[3]); return [g[1][0] + u * g[2][0], g[1][1] + u * g[2][1]];
 }
 function frame(frac) {
   const cov = new Uint8Array(WS * HS);
-  for (const b of contours) { const cnt = Math.round(frac * b.order.length); for (let m = 0; m < cnt; m++) cov[b.order[m]] = 1; }
+  for (const b of contours) {
+    if (b.round) {   // reached by contour length frac * perimeter, plus the disc of radius R at the trim end
+      if (frac <= 0) continue;
+      const Lf = frac * b.perim + 1e-9, c = tipOf(b, frac), R2 = b.R * b.R;
+      for (let m = 0; m < b.order.length; m++) { const k = b.order[m];
+        if (b.taus[m] <= Lf) { cov[k] = 1; continue; }
+        const dx = (k % WS + 0.5) / SS - c[0], dy = (Math.floor(k / WS) + 0.5) / SS - c[1]; if (dx * dx + dy * dy <= R2) cov[k] = 1; }
+      continue; }
+    const cnt = Math.round(frac * b.order.length); for (let m = 0; m < cnt; m++) cov[b.order[m]] = 1; }
   return cov;
 }
 const area = cov => { let s = 0; for (let i = 0; i < cov.length; i++) s += cov[i]; return s / (SS * SS); };
