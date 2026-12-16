@@ -106,13 +106,14 @@ const SHAPES = [
 const MODES = [
   ['outward', '内側に描かない', '筆は輪郭から外側（法線の向き）にだけ伸びる（辺に垂直、長さはサイズ）。凸の角では角の点を中心に回り、四角い角の外形まで届く。重なりは削らず、筆はどこでも止めない。長さ＝縁取り部分の中心（面積÷サイズ）。'],
   ['pivot', '内側に描かない＋凹の角で回す', '上と同じ。ただし凹の角では、両方の辺の帯が重なる部分の頂点（外側の縁どうしの交点 X）を中心に筆を回す。前の辺の筆は X から下ろした所で止まり、筆の根元が輪郭に沿って角の点を通り、次の辺の X から下ろした所まで進む。重なる部分も長さに入る。'],
+  ['codex', 'Codex の作り（gpt-6.3-astra）', '要点を渡して Codex に作らせたものをそのまま写した。辺ごとの長方形と凸の角の四角形を、塗りの境界で切り分け、筆の元とつながる側はその辺・角の時計、壁で切り離された側は最も近い輪郭の時計で描く。長さは輪郭の長さ＋凸の角の外の端の道のりの半分。90° より緩い凹の角では、前の辺の端が張り出す分を曲がる瞬間に一度に出す。頂点の並びは反転しない。'],
 ];
 const $ = id => document.getElementById(id);
 const cv = $('cv'), ctx = cv.getContext('2d');
 const off = document.createElement('canvas'); off.width = W; off.height = H; const octx = off.getContext('2d');
 let st = {shape: 'L', size: 30, trim: 18, mode: 'area', zoom: 1, cx: 130, cy: 110};
 try { Object.assign(st, JSON.parse(localStorage.getItem('fd2trim') || '{}')); } catch (e) {}
-st.mode = 'pivot'; if (!SHAPES.some(s => s[0] === st.shape)) st.shape = 'L';let geo = null, contours = null, tipCache = null, steps = null, playing = false, dragging = false;
+st.mode = 'codex'; if (!SHAPES.some(s => s[0] === st.shape)) st.shape = 'L';let geo = null, contours = null, tipCache = null, steps = null, playing = false, dragging = false;
 
 const area2 = l => { let a = 0; for (let i = 0; i < l.length; i++) { const p = l[i], q = l[(i + 1) % l.length]; a += p[0] * q[1] - q[0] * p[1]; } return a; };
 const inside = (pt, l) => { let c = false; for (let i = 0; i < l.length; i++) { const a = l[i], b = l[(i + 1) % l.length]; if ((a[1] > pt[1]) !== (b[1] > pt[1]) && pt[0] < a[0] + (b[0] - a[0]) * (pt[1] - a[1]) / (b[1] - a[1])) c = !c; } return c; };
@@ -120,14 +121,15 @@ function withHoles(loops) {
   return loops.map((l, i) => { let d = 0; loops.forEach((m, j) => { if (j !== i && inside(l[0], m)) d++; }); const cw = d % 2 === 0; return (area2(l) > 0) === cw ? l : l.slice().reverse(); });
 }
 function build(name) {
-  const loops = withHoles(SHAPES.find(s => s[0] === name)[2].map(p => p.split(' ').map(q => q.split(',').map(Number))));
+  const raw = SHAPES.find(s => s[0] === name)[2].map(p => p.split(' ').map(q => q.split(',').map(Number)));
+  const loops = withHoles(raw);
   const E = [], base = [];
   loops.forEach(l => { base.push(E.length); l.forEach((a, i) => { const b = l[(i + 1) % l.length]; E.push([a[0], a[1], b[0], b[1]]); }); });
   const fill = new Uint8Array(WS * HS);
   for (let y = 0; y < HS; y++) { const py = (y + 0.5) / SS; for (let x = 0; x < WS; x++) { const px = (x + 0.5) / SS; let w = 0;
     for (const e of E) { if (e[1] <= py) { if (e[3] > py && (e[2] - e[0]) * (py - e[1]) - (px - e[0]) * (e[3] - e[1]) > 0) w++; } else if (e[3] <= py && (e[2] - e[0]) * (py - e[1]) - (px - e[0]) * (e[3] - e[1]) < 0) w--; }
     fill[y * WS + x] = w !== 0 ? 1 : 0; } }
-  return {loops, E, base, fill};
+  return {raw, loops, E, base, fill};
 }
 // The border on the three rules (the same as tools/fd2lab/border_trim.py), flat ends, nothing added:
 // 1. drawn centred on the contour: a pen across the contour, the size on each side, perpendicular along an edge,
@@ -201,9 +203,106 @@ function makeBorder(li, R) {
   const ord = ks.map((k, m) => m).sort((p, q) => taus[p] - taus[q]);
   return {order: Int32Array.from(ord.map(m => ks[m]))};
 }
+// 'codex': the border Codex (gpt-6.3-astra, xhigh, isolated, 12/17) wrote from the requirements, ported as is from its
+// trim_border.py / geometry.py (rationals there, doubles here; the page samples SS x SS per pixel). Rings keep their
+// vertex order (outward normal by sign). Pieces: each edge's rectangle a b b+Sn a+Sn, each convex corner's mitre
+// quadrilateral. A piece's support is split by the fill's boundary: the part still joined to its source (the edge's
+// middle / the corner) takes the piece's own clock, the parts cut off by a wall take the clock of the nearest boundary
+// feature (edge foot or convex vertex). Clock: the contour's length plus, at a convex corner, half the outer end's walk;
+// at an open concave corner (< 90) the next edge's first `ahead` = the previous end face's reach appears at once and
+// the rest is stretched over the edge. Each ring runs 0-100 on its own clock; trim f shows the points with time <= f.
+function makeCodex(R) {
+  const rings = geo.raw, fill = geo.fill;
+  const sub = (a, b) => [a[0] - b[0], a[1] - b[1]], add = (a, b) => [a[0] + b[0], a[1] + b[1]], mul = (a, k) => [a[0] * k, a[1] * k];
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1], det = (a, b) => a[0] * b[1] - a[1] * b[0];
+  const edgesOf = r => r.map((a, i) => [a, r[(i + 1) % r.length]]);
+  const signs = rings.map(r => { const cw = edgesOf(r).reduce((s, [a, b]) => s + det(a, b), 0) > 0;
+    const depth = rings.filter(o => o !== r && inside(r[0], o)).length; return cw === (depth % 2 === 0) ? 1 : -1; });
+  const plans = rings.map((ring, ri) => {
+    const sign = signs[ri], n = ring.length, pieces = [], delta = [], len = [], ax = [], nm = [], off = [];
+    for (let i = 0; i < n; i++) { const d = sub(ring[(i + 1) % n], ring[i]), l = Math.hypot(d[0], d[1]); delta.push(d); len.push(l);
+      ax.push(mul(d, 1 / l)); nm.push([sign * ax[i][1], -sign * ax[i][0]]); off.push(mul(nm[i], R)); }
+    let s = 0;
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n, a = ring[i], b = ring[j], p = add(a, off[i]), q = add(b, off[i]);
+      const ahead = i && dot(nm[i - 1], nm[i]) > 0 ? Math.max(0, dot(off[i - 1], ax[i])) : 0;
+      pieces.push({kind: 'edge', ring: ri, index: i, support: [mul(add(a, b), 0.5), b, q, p, a], start: s, length: len[i], origin: a, axis: ax[i], normal: nm[i], ahead});
+      s += len[i];
+      if (sign * det(delta[i], delta[j]) > 0) {
+        const r = add(b, off[j]), t = det(sub(r, q), ax[j]) / det(ax[i], ax[j]), m = add(q, mul(ax[i], t));
+        pieces.push({kind: 'turn', ring: ri, index: i, support: [b, q, m, r], start: s, length: t, origin: b, axis: ax[i], normal: nm[i], endAxis: ax[j], endNormal: nm[j], radius: R});
+        s += t;
+      }
+    }
+    pieces.forEach(p => p.total = s);
+    return pieces;
+  });
+  const time = (P, x, y) => { const rx = x - P.origin[0], ry = y - P.origin[1], u = rx * P.axis[0] + ry * P.axis[1]; let d;
+    if (P.kind === 'edge') d = P.ahead >= P.length || u <= P.ahead ? 0 : P.ahead ? P.length * ((u - P.ahead) / (P.length - P.ahead)) : u;
+    else { const h = rx * P.normal[0] + ry * P.normal[1], k = rx * P.endNormal[0] + ry * P.endNormal[1];
+      d = h >= k ? P.radius * u / (2 * h) : P.length + P.radius * (rx * P.endAxis[0] + ry * P.endAxis[1]) / (2 * k); }
+    return 100 * ((P.start + Math.min(P.length, Math.max(0, d))) / P.total); };
+  const EPS = 1e-9;
+  const cuts = S => {   // the sides of a crosscut away from the source S[0] (Codex geometry.cuts)
+    const out = [], sg = edgesOf(S).reduce((s, [a, b]) => s + det(a, b), 0) > 0 ? 1 : -1;
+    const sides = edgesOf(S).map(([a, b]) => { const w = [sg * (a[1] - b[1]), sg * (b[0] - a[0])], l = Math.hypot(w[0], w[1]); return [a, [w[0] / l, w[1] / l]]; });
+    const clip = (a, b) => { let lo = 0, hi = 1, ca = false, cb = false;
+      for (const [o, inw] of sides) { const h = dot(sub(a, o), inw), k = dot(sub(b, o), inw);
+        if (h <= EPS && k <= EPS) return null;
+        if (h <= EPS) { ca = true; lo = Math.max(lo, h / (h - k)); } else if (k <= EPS) { cb = true; hi = Math.min(hi, h / (h - k)); }
+        if (lo >= hi) return null; }
+      return [add(a, mul(sub(b, a), lo)), add(a, mul(sub(b, a), hi)), ca, cb]; };
+    const param = p => { let best = Infinity, bt = 0;
+      edgesOf(S).forEach(([a, b], i) => { const v = sub(b, a), u = sub(p, a), t = Math.min(1, Math.max(0, dot(u, v) / dot(v, v))), e = Math.hypot(u[0] - t * v[0], u[1] - t * v[1]); if (e < best) { best = e; bt = i + t; } });
+      return bt; };
+    for (const ring of rings) {
+      const parts = edgesOf(ring).map(([a, b]) => clip(a, b)).filter(Boolean);
+      if (!parts.length) continue;
+      const start = parts.findIndex(s => s[2]);
+      if (start < 0) { out.push(ring); continue; }
+      let chain = [];
+      for (const [a, b, en, lv] of parts.slice(start).concat(parts.slice(0, start))) {
+        if (en) chain = [a];
+        chain.push(b);
+        if (lv) { let ta = param(chain[0]), tb = param(chain[chain.length - 1]);
+          if (ta < tb) { [ta, tb] = [tb, ta]; chain.reverse(); }
+          const poly = chain.slice(); for (let i = Math.floor(tb) + 1; i < Math.ceil(ta); i++) poly.push(S[i]);
+          out.push(poly); chain = []; }
+      }
+    }
+    return out; };
+  const arr = new Float64Array(WS * HS).fill(Infinity), far = new Uint8Array(WS * HS);
+  for (const pieces of plans) for (const P of pieces) {
+    const S = P.support, cs = cuts(S), sg = edgesOf(S).reduce((s, [a, b]) => s + det(a, b), 0) > 0 ? 1 : -1;
+    let mnx = Infinity, mny = Infinity, mxx = -Infinity, mxy = -Infinity; S.forEach(p => { mnx = Math.min(mnx, p[0]); mny = Math.min(mny, p[1]); mxx = Math.max(mxx, p[0]); mxy = Math.max(mxy, p[1]); });
+    const x0 = Math.max(0, Math.floor(mnx * SS) - 1), x1 = Math.min(WS, Math.ceil(mxx * SS) + 1), y0 = Math.max(0, Math.floor(mny * SS) - 1), y1 = Math.min(HS, Math.ceil(mxy * SS) + 1);
+    for (let sy = y0; sy < y1; sy++) { const py = (sy + 0.5) / SS;
+      for (let sx = x0; sx < x1; sx++) { const k = sy * WS + sx; if (fill[k]) continue; const px = (sx + 0.5) / SS;
+        let inS = true; for (const [a, b] of edgesOf(S)) if (sg * ((b[0] - a[0]) * (py - a[1]) - (b[1] - a[1]) * (px - a[0])) < -EPS) { inS = false; break; }
+        if (!inS) continue;
+        if (cs.some(c => inside([px, py], c))) { far[k] = 1; continue; }
+        const t = time(P, px, py); if (t < arr[k]) arr[k] = t; } }
+  }
+  const feats = [];   // Codex closest_clocks / facing_time: the nearest boundary feature's clock
+  plans.forEach((pieces, ri) => { const ring = rings[ri]; ring.forEach((a, i) => { const b = ring[(i + 1) % ring.length], v = sub(b, a);
+    feats.push([a, v, dot(v, v), pieces.find(p => p.kind === 'edge' && p.index === i), pieces.find(p => p.kind === 'turn' && p.index === i)]); }); });
+  for (let k = 0; k < far.length; k++) { if (!far[k]) continue; const px = (k % WS + 0.5) / SS, py = (Math.floor(k / WS) + 0.5) / SS;
+    let best = Infinity, sites = [];
+    for (const [a, v, vv, body, tn] of feats) { const r = [px - a[0], py - a[1]], kk = dot(v, r); let dd, f;
+      if (kk >= 0 && kk <= vv) { dd = det(v, r) ** 2 / vv; f = body; } else if (kk > vv && tn) { const w = sub(r, v); dd = dot(w, w); f = tn; } else continue;
+      if (dd < best - 1e-9) { best = dd; sites = [f]; } else if (Math.abs(dd - best) <= 1e-9) sites.push(f); }
+    for (const f of sites) { const t = time(f, px, py); if (t < arr[k]) arr[k] = t; } }
+  const ks = []; for (let k = 0; k < arr.length; k++) if (arr[k] < Infinity && !fill[k]) ks.push(k);
+  ks.sort((p, q) => arr[p] - arr[q]);
+  return {order: Int32Array.from(ks), times: Float64Array.from(ks.map(k => arr[k]))};
+}
 function frame(frac) {
   const cov = new Uint8Array(WS * HS);
-  for (const b of contours) { const cnt = Math.round(frac * b.order.length); for (let m = 0; m < cnt; m++) cov[b.order[m]] = 1; }
+  for (const b of contours) {
+    let cnt;
+    if (b.times) { const f = frac * 100 + 1e-9; let lo = 0, hi = b.times.length; while (lo < hi) { const m = (lo + hi) >> 1; if (b.times[m] <= f) lo = m + 1; else hi = m; } cnt = frac > 0 ? lo : 0; }
+    else cnt = Math.round(frac * b.order.length);
+    for (let m = 0; m < cnt; m++) cov[b.order[m]] = 1; }
   return cov;
 }
 const area = cov => { let s = 0; for (let i = 0; i < cov.length; i++) s += cov[i]; return s / (SS * SS); };
@@ -231,7 +330,7 @@ function chart() {
 }
 function recompute() {
   $('busy').classList.add('on');
-  setTimeout(() => { geo = build(st.shape); contours = geo.loops.map((l, i) => makeBorder(i, st.size)); chart(); draw(); $('busy').classList.remove('on'); }, 30);
+  setTimeout(() => { geo = build(st.shape); contours = st.mode === 'codex' ? [makeCodex(st.size)] : geo.loops.map((l, i) => makeBorder(i, st.size)); chart(); draw(); $('busy').classList.remove('on'); }, 30);
 }
 function remodel() { $('busy').classList.add('on'); setTimeout(() => { chart(); draw(); $('busy').classList.remove('on'); }, 30); }
 const save = () => { try { localStorage.setItem('fd2trim', JSON.stringify(st)); } catch (e) {} };
