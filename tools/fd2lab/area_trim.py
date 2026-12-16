@@ -177,7 +177,7 @@ def arrival(loop, R, W, H, ss, fill=None, edges=None, base=0, want_dist=False):
                     di, dj = wx * nrm[i, 0] + wy * nrm[i, 1], wx * nrm[j, 0] + wy * nrm[j, 1]
                     ok &= ((di > 0) | (dj > 0)) if th > 0 else ((di > 0) & (dj > 0))
                     ok &= seen_exact(edges, {base + i, base + j}, np.full(X.shape, v[0]), np.full(X.shape, v[1]), X, Y, ok)
-                best = np.minimum(best, np.where(ok, t0 + 0.5 * R * phi, np.inf))
+                best = np.minimum(best, np.where(ok, t0 + CORNER_LEN * 0.5 * R * phi, np.inf))
             put(iy, ix, best, r)
             t0 += CORNER_LEN * 0.5 * R * abs(th)
     if want_dist:
@@ -306,19 +306,19 @@ def disc_shown(c, frac, W, H):
 
 def tip_shown(c, frac):
     """the user's round tip (12/16, as stated): Pixar's butt-end trimming as it is, its length measured on the contour
-    (CORNER_LEN = 0), plus a circle of radius R centred on the contour at the trim end. Nothing else"""
+    (CORNER_LEN = 0), plus a circle of radius R centred on the contour at the trim end - the whole circle, without
+    looking at the surroundings (12/16: it was limited to the pixels this contour reaches)"""
     L = contour_point(c.P, 0.0)[2]
     s1 = frac * L
-    shown = c.tau <= s1
     out = np.zeros(c.shape[0] * c.shape[1], np.float32)
+    out[c.order[c.tau <= s1]] = 1
+    out = out.reshape(c.shape)
     if frac > 0:
         hh, ww = c.shape; ss = c.ss
-        iy, ix = np.divmod(c.order, ww)
-        px = c.x0 + (ix + 0.5) / ss; py = c.y0 + (iy + 0.5) / ss
+        py, px = np.mgrid[0:hh, 0:ww]; px = c.x0 + (px + 0.5) / ss; py = c.y0 + (py + 0.5) / ss
         q = contour_point(c.P, s1)[0]
-        shown |= (px - q[0]) ** 2 + (py - q[1]) ** 2 <= c.R * c.R
-    out[c.order[shown]] = 1
-    return out.reshape(c.shape)
+        out[(px - q[0]) ** 2 + (py - q[1]) ** 2 <= c.R * c.R] = 1
+    return out
 
 
 def all_edges(loops):

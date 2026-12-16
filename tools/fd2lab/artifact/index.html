@@ -209,14 +209,17 @@ function shownMask(c, frac, mode) {
   }
   // tip: the butt body measured on the contour's own length, plus the pen circle at the trim end
   if (!c.tauC) { const a = arrival(c.li, c.R, 0); c.tauC = new Float64Array(c.N); for (let m = 0; m < c.N; m++) c.tauC[m] = a.tau[c.idx[m]]; }
-  const s1 = frac * c.Lc, q = contourPoint(c.P, s1), R2 = c.R * c.R;
-  for (let m = 0; m < c.N; m++) { if (c.tauC[m] <= s1) { out[m] = 1; continue; } const k = c.idx[m], px = c.x0 + ((k % c.bw) + 0.5) / SS, py = c.y0 + (Math.floor(k / c.bw) + 0.5) / SS;
-    if ((px - q[0]) ** 2 + (py - q[1]) ** 2 <= R2) out[m] = 1; }
-  return out;
+  const s1 = frac * c.Lc;
+  for (let m = 0; m < c.N; m++) if (c.tauC[m] <= s1) out[m] = 1;
+  return out;   // the circle is added whole in frame(), without looking at the surroundings
 }
 function frame(frac) {
   const cov = new Uint8Array(WS * HS);
-  for (const c of contours) { const o = shownMask(c, frac, st.mode); for (let m = 0; m < c.N; m++) if (o[m]) { const k = c.idx[m]; cov[(c.y0 * SS + Math.floor(k / c.bw)) * WS + c.x0 * SS + (k % c.bw)] = 1; } }
+  for (const c of contours) { const o = shownMask(c, frac, st.mode); for (let m = 0; m < c.N; m++) if (o[m]) { const k = c.idx[m]; cov[(c.y0 * SS + Math.floor(k / c.bw)) * WS + c.x0 * SS + (k % c.bw)] = 1; }
+    if (st.mode === 'tip' && frac > 0) { const q = contourPoint(c.P, frac * c.Lc), R = c.R, R2 = R * R;
+      for (let sy = Math.max(0, Math.floor((q[1] - R) * SS)); sy < Math.min(HS, Math.ceil((q[1] + R) * SS)); sy++)
+        for (let sx = Math.max(0, Math.floor((q[0] - R) * SS)); sx < Math.min(WS, Math.ceil((q[0] + R) * SS)); sx++) {
+          const dx = (sx + 0.5) / SS - q[0], dy = (sy + 0.5) / SS - q[1]; if (dx * dx + dy * dy <= R2) cov[sy * WS + sx] = 1; } } }
   return cov;
 }
 const area = cov => { let s = 0; for (let i = 0; i < cov.length; i++) s += cov[i]; return s / (SS * SS); };
