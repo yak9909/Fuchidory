@@ -16,7 +16,7 @@
 - 内側の位置の試験は、サイズ 16 まで（形を埋めきる大きさでは、壁の範囲が形を横切り、切れ目が 1 歩数 px 回る。C の形でサイズ 29 に 170 画素）。
 
 次の一手:
-1. 最後の変更（`trimCoverage` を打ち切り付きの呼び方にし、塗りの側を除く判定を中に戻した）を作り直して `fd2_tests` を回し、時間を測る（`FD2_REPS=3 fd2_cli ... --set size=60 --set trim=on --set trimEnd=0.35`）。
+1. 最後の変更（`trimCoverage` を打ち切り付きの呼び方にした）の後も `fd2_tests` 52 個合格。ただし時間が**悪くなった**（サイズ 60 で 312 → 619 ms、30 で 109 → 251 ms。そのとき AE は動いていないが、測り直しが要る）。原因を調べる（`std::function` の呼び出し、打ち切りの効き）。効かないなら打ち切りを戻す。
 2. AE の試験 `tests/ae2/run.ps1`（プラグインを `build.ps1 -Target Fuchidory2` で作ってから）。AE の試験の文字のフレーム（`%LOCALAPPDATA%\fuchidory2_test\frames\f8_00016.tif`・`00028.tif` など）で、重なる所を拡大して 1 枚ずつ見る。
 3. 凹角（L 字）でも同じ考え方で汚くないか、AE の中の比較 `tests/ae2ref/corner_fd2.jsx` を撮り直して見る。
 4. 設計書 `docs/superpowers/specs/2026-12-16-fuchidory2-nearest-offset-trim.md` の 2.1 を「最も近い点」から「ペンが通った範囲の和（片側）」に書き直す。
