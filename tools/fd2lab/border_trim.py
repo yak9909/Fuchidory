@@ -25,9 +25,6 @@ SIMPLE = True   # --mode simple (the user's simplification, 12/16): only rules 1
                 # corner the pen turns about the corner point out to the square (mitre) corner, so the corner is filled
 OUTWARD = False  # --mode outward (the user's request, 12/16 night; the page shows this): SIMPLE, but along an edge the
                  # pen draws nothing opposite to the normal (the inside); nothing stops it (no walls, no owner)
-CLOSE = False    # --close on (my proposal, tried at the user's request, 12/16 night; simple / outward): at a concave corner
-                 # wider than a right angle, close the triangle left under the previous edge's last pen by turning the
-                 # pen about that pen's outer end while its foot slides along the next edge
 BAND = False    # --mode band (the user's proposal, 12/16 night): each edge paints a band in its normal direction only
                 # (outward, width R); at a convex corner the band runs on past the corner point up to the corner's
                 # bisector, so the square corner (a sharp tip too) is split cleanly in two between the two edges; the
@@ -43,7 +40,6 @@ def parse(argv=None):
     a.add_argument('--size', type=float, default=16); a.add_argument('--trimEnd', type=float, default=1)
     a.add_argument('--out'); a.add_argument('--ss', type=int, default=3); a.add_argument('--frames', type=int, default=0)
     a.add_argument('--mode', choices=['simple', 'outward', 'band', 'pixar', 'walls'], default='simple')
-    a.add_argument('--close', choices=['on', 'off'], default='off')
     a.add_argument('--stop', choices=['on', 'off'], default='on')
     return a.parse_args(argv)
 
@@ -135,24 +131,6 @@ class Border:
                 k = np.where(ok)[0]
                 tau[k] = np.minimum(tau[k], t0 + 0.5 * R * phi[k])   # order only; the length is area / R
                 t0 += 0.5 * R * th
-            elif th < -1e-9 and SIMPLE and CLOSE:
-                # concave and wider than a right angle: the previous edge's last pen (v -> Q = v + R n_i) leaves the
-                # triangle v, Q, P under it empty (P: where the next edge's pen through Q stands, P = v + (R n_i.t_j) t_j).
-                # Close it: the pen turns about Q, its foot sliding along the next edge from v to P.
-                c = nrm[i] @ t[j]
-                if c > 1e-9 and nrm[i] @ nrm[j] > 1e-9:   # wider than a right angle (an L corner and sharper: nothing)
-                    v = P[j]; Qp = v + R * nrm[i]
-                    wx, wy = X - v[0], Y - v[1]
-                    # (closed with a small margin: a point exactly on the previous edge's end line must not fall between)
-                    ok = (wx * nrm[j, 0] + wy * nrm[j, 1] >= -1e-9) & (wx * t[i, 0] + wy * t[i, 1] >= -1e-9) & (wx * t[j, 0] + wy * t[j, 1] <= R * c + 1e-9)
-                    k = np.where(ok)[0]
-                    if k.size:   # the foot of the line from Q through the point, on the next edge's line
-                        qx, qy = X[k] - Qp[0], Y[k] - Qp[1]
-                        den = qx * nrm[j, 0] + qy * nrm[j, 1]
-                        lam = ((v - Qp) @ nrm[j]) / np.where(np.abs(den) > 1e-12, den, 1e-12)
-                        u = (Qp[0] + lam * qx - v[0]) * t[j, 0] + (Qp[1] + lam * qy - v[1]) * t[j, 1]
-                        tau[k] = np.minimum(tau[k], t0 + np.clip(u, 0, R * c))
-                    t0 += R * c
             elif th > 1e-9:                                     # convex: the pen turns about the corner point
                 v = P[j]; wx, wy = X - v[0], Y - v[1]; r = np.hypot(wx, wy)
                 phi = np.arctan2(nrm[i, 0] * wy - nrm[i, 1] * wx, nrm[i, 0] * wx + nrm[i, 1] * wy)
@@ -271,10 +249,10 @@ def render(bs, W, H, ss, frac):
 
 
 def main():
-    global SIMPLE, WALLS, BAND, STOP, OUTWARD, CLOSE
+    global SIMPLE, WALLS, BAND, STOP, OUTWARD
     args = parse()
     SIMPLE, WALLS, BAND, STOP = args.mode in ('simple', 'outward'), args.mode == 'walls', args.mode == 'band', args.stop == 'on'
-    OUTWARD, CLOSE = args.mode == 'outward', args.close == 'on'
+    OUTWARD = args.mode == 'outward'
     loops = lab.with_holes(lab.loops_of(args))
     W, H, ss, R = args.w, args.h, args.ss, args.size
     fill = fill_ss(loops, W, H, ss)
