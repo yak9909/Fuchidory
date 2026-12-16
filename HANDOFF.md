@@ -4,7 +4,10 @@
 
 ## 再開の手順（最新: 2026-12-17）
 
-### 最新（12/17 朝）: 先端が丸いモードを確定、先端が平らなモードに切り替えてポリゴン化を足す（やり方を利用者と相談中）
+### 最新（12/17 朝）: ターニングポイント2、ポリゴン化の単純化を全方式実装中
+
+- ターニングポイント2（タグ `fd2lab-turning-point-2`、commit `a9ae7ae`、ページ版 `1797451845-eb8d`）: 先端が平ら（= `fd2lab-flat-tip`、`--mode outward --pivot on`）と先端が丸い（= `fd2lab-round-tip`、`--mode simple --tip round`）をページの「先端の形」で切り替え。両モードとも、各タグのページと 1% ごとの増え方が 100 コマすべて一致（L・星・切れ込み・棒・小さな穴）。
+- 利用者の指示: 単純化の方式を一旦全部実装して切り替えられるように。実装は元のコードを忠実に写す（文献だけなら慎重に）。元のコードは `scratchpad\simp_src\`（OpenCV `approx.cpp` の approxPolyDP_、Bostock の `simplify.js` と絞り込み `bostock-index.html` 277〜279 行、Levien の `flatten-quadbez.md` のコード、Potrace 1.16 の `src/`）。助言: Potrace はビットマップから（`decompose.c`→`trace.c` の多角形の段階まで）、Levien は 2 次ベジェ用で今の折れ線の形には効かない（利用者に確認）、塗りは元の形のまま（筆だけ単純化した輪郭から）で先端が平らだと単純化した辺と元の輪郭の間が空く所がある（おわんなど、直さず見せる）、Potrace は GPL-2。
 
 - 利用者「この状態を保存。先端を丸くするモードはこれ」→ タグ `fd2lab-round-tip`（`af19e45`、ページ版 `1797451129-3183`）: ターニングポイント＋長さは元の輪郭の長さ（凸の角はまとめて出る）＋凸の角は丸＋両端に丸。
 - 先端が平らなモード（タグ `fd2lab-flat-tip`）に切り替え（commit `0455e66`、ページ版 `1797451365-eb2d`、狭い画面で操作部分を上に）。次はここにポリゴン化（`docs/01_requirements.md` F-PLY-01〜03、`docs/03_algorithms.md` A-4）。資料は `~/research/2d-stroke-outline/sources/`（bostock-simplify＝Visvalingam と Douglas–Peucker、levien-flattening＝許容誤差から分割数、selinger-2003-potrace＝最適な多角形と頂点の調整、roughjs-algorithms・pvc-wiggle-paths・premiumbeat-line-boil・godot-squigglevision＝粗さとボイル、leje-datsu-aviutl＝角縁取り2）。利用者に方式を示して選んでもらう段階。
