@@ -105,13 +105,14 @@ const SHAPES = [
 ];
 const MODES = [
   ['outward', '内側に描かない', '筆は輪郭から外側（法線の向き）にだけ伸びる（辺に垂直、長さはサイズ）。凸の角では角の点を中心に回り、四角い角の外形まで届く。重なりは削らず、筆はどこでも止めない。長さ＝縁取り部分の中心（面積÷サイズ）。'],
+  ['pivot', '内側に描かない＋凹の角で回す', '上と同じ。ただし凹の角では、両方の辺の帯が重なる部分の頂点（外側の縁どうしの交点 X）を中心に筆を回す。前の辺の筆は X から下ろした所で止まり、筆の根元が輪郭に沿って角の点を通り、次の辺の X から下ろした所まで進む。重なる部分も長さに入る。'],
 ];
 const $ = id => document.getElementById(id);
 const cv = $('cv'), ctx = cv.getContext('2d');
 const off = document.createElement('canvas'); off.width = W; off.height = H; const octx = off.getContext('2d');
 let st = {shape: 'L', size: 30, trim: 18, mode: 'area', zoom: 1, cx: 130, cy: 110};
 try { Object.assign(st, JSON.parse(localStorage.getItem('fd2trim') || '{}')); } catch (e) {}
-st.mode = 'outward'; if (!SHAPES.some(s => s[0] === st.shape)) st.shape = 'L';let geo = null, contours = null, tipCache = null, steps = null, playing = false, dragging = false;
+st.mode = 'pivot'; if (!SHAPES.some(s => s[0] === st.shape)) st.shape = 'L';let geo = null, contours = null, tipCache = null, steps = null, playing = false, dragging = false;
 
 const area2 = l => { let a = 0; for (let i = 0; i < l.length; i++) { const p = l[i], q = l[(i + 1) % l.length]; a += p[0] * q[1] - q[0] * p[1]; } return a; };
 const inside = (pt, l) => { let c = false; for (let i = 0; i < l.length; i++) { const a = l[i], b = l[(i + 1) % l.length]; if ((a[1] > pt[1]) !== (b[1] > pt[1]) && pt[0] < a[0] + (b[0] - a[0]) * (pt[1] - a[1]) / (b[1] - a[1])) c = !c; } return c; };
@@ -143,7 +144,14 @@ function makeBorder(li, R) {
   const T = [], Ln = [], nr = [];
   for (let i = 0; i < n; i++) { const a = P[i], b = P[(i + 1) % n], dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy); Ln.push(l); T.push(l > 1e-12 ? [dx / l, dy / l] : [1, 0]); nr.push(l > 1e-12 ? [dy / l, -dx / l] : [0, 0]); }
   const turn = i => { let j = (i + 1) % n; while (Ln[j] <= 1e-12) j = (j + 1) % n; return [j, Math.atan2(nr[i][0] * nr[j][1] - nr[i][1] * nr[j][0], nr[i][0] * nr[j][0] + nr[i][1] * nr[j][1])]; };
-  const walls = st.mode === 'walls', outward = st.mode === 'outward', simple = st.mode === 'simple' || outward;
+  const walls = st.mode === 'walls', pivot = st.mode === 'pivot', outward = st.mode === 'outward' || pivot, simple = st.mode === 'simple' || outward;
+  // pivot (= border_trim.py --mode outward --pivot on): at a concave corner the pen turns about X, the crossing of the
+  // two edges' outer lines; edge i stops at F1 (X's foot on it), edge j starts at F2; the quadrilateral X F1 v F2 is
+  // ordered by the foot of the line X -> point on the contour.
+  const cutS = new Array(n).fill(0), cutE = new Array(n).fill(0), Xc = new Array(n).fill(null);
+  if (pivot) for (let i = 0; i < n; i++) { if (Ln[i] <= 1e-12) continue; const [j, th] = turn(i); if (th >= -1e-9) continue;
+    const c = 1 + nr[i][0] * nr[j][0] + nr[i][1] * nr[j][1], wx = R * (nr[i][0] + nr[j][0]) / c, wy = R * (nr[i][1] + nr[j][1]) / c;
+    Xc[i] = [P[j][0] + wx, P[j][1] + wy]; cutE[i] = -(wx * T[i][0] + wy * T[i][1]); cutS[j] = wx * T[j][0] + wy * T[j][1]; }
   let reach = R;   // the square corner reaches R / cos(th / 2) from the corner point
   if (simple) for (let i = 0; i < n; i++) { if (Ln[i] <= 1e-12) continue; const th = turn(i)[1]; if (th > 1e-9) reach = Math.max(reach, R / Math.cos(th / 2)); }
   let mnx = 1e9, mny = 1e9, mxx = -1e9, mxy = -1e9; P.forEach(p => { mnx = Math.min(mnx, p[0]); mny = Math.min(mny, p[1]); mxx = Math.max(mxx, p[0]); mxy = Math.max(mxy, p[1]); });
@@ -165,9 +173,20 @@ function makeBorder(li, R) {
       for (let i = 0; i < n; i++) {
         if (Ln[i] <= 1e-12) continue;
         const a = P[i], qx = px - a[0], qy = py - a[1], s = qx * T[i][0] + qy * T[i][1], d = qx * nr[i][0] + qy * nr[i][1];
-        if (s >= 0 && s <= Ln[i] && Math.abs(d) <= R && (simple ? !outward || d >= 0 : (walls ? d >= 0 && wallFree(a[0] + s * T[i][0], a[1] + s * T[i][1], px, py, i, -1) : Math.abs(d) <= ds + 1e-9) && clear(a[0] + s * T[i][0], a[1] + s * T[i][1], px, py)) && t0 + s < tau) tau = t0 + s;
+        if (s >= cutS[i] && s <= Ln[i] - cutE[i] && Math.abs(d) <= R && (simple ? !outward || d >= 0 : (walls ? d >= 0 && wallFree(a[0] + s * T[i][0], a[1] + s * T[i][1], px, py, i, -1) : Math.abs(d) <= ds + 1e-9) && clear(a[0] + s * T[i][0], a[1] + s * T[i][1], px, py)) && t0 + s < tau) tau = t0 + s;
         t0 += Ln[i];
         const [j, th] = turn(i);
+        if (Xc[i]) {   // concave, pivot: the quadrilateral X F1 v F2
+          const v = P[j], xc = Xc[i], si = qx * T[i][0] + qy * T[i][1], di = d;
+          const wx = px - v[0], wy = py - v[1], sj = wx * T[j][0] + wy * T[j][1], dj = wx * nr[j][0] + wy * nr[j][1];
+          if (di >= 0 && dj >= 0 && si >= Ln[i] - cutE[i] && sj <= cutS[j]) {
+            let tk;
+            const li = R / (R - di), fsi = (xc[0] + li * (px - xc[0]) - a[0]) * T[i][0] + (xc[1] + li * (py - xc[1]) - a[1]) * T[i][1];
+            if (isFinite(fsi) && fsi <= Ln[i]) tk = t0 - Ln[i] + fsi;
+            else { const lj = R / (R - dj), fsj = (xc[0] + lj * (px - xc[0]) - v[0]) * T[j][0] + (xc[1] + lj * (py - xc[1]) - v[1]) * T[j][1]; tk = t0 + (isFinite(fsj) ? fsj : cutS[j]); }
+            if (tk < tau) tau = tk;
+          }
+        }
         if (th > 1e-9 && simple) {   // convex: the pen turns about the corner point and reaches the square (mitre) corner
           const v = P[j], wx = px - v[0], wy = py - v[1], phi = Math.atan2(nr[i][0] * wy - nr[i][1] * wx, nr[i][0] * wx + nr[i][1] * wy);
           if (phi >= 0 && phi <= th && wx * nr[i][0] + wy * nr[i][1] <= R && wx * nr[j][0] + wy * nr[j][1] <= R && t0 + 0.5 * R * phi < tau) tau = t0 + 0.5 * R * phi;

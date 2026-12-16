@@ -31,6 +31,11 @@ BAND = False    # --mode band (the user's proposal, 12/16 night): each edge pain
                 # pen does not turn. Bands that overlap other bands are not cut, just laid over (first reached).
 STOP = True     # --stop on|off (band only, an option): a band stops where it meets the fill (any contour)
 WALLS = False   # --mode walls (the user's question, 12/16): no owner; every other contour edge, own or not, is a wall
+PIVOT = False   # --pivot on (the user's request, 12/17; outward only): at a concave corner the pen turns about X, the
+                # crossing of the two edges' outer lines (the far vertex of the region where the two bands overlap).
+                # The previous edge's pen stops at F1, X's foot on it; the pen, a line through X, then turns while its
+                # foot slides along the contour F1 -> corner point -> F2 (X's foot on the next edge), sweeping the
+                # quadrilateral X F1 v F2; the next edge's pen goes on from F2. The overlap counts in the length.
 
 
 def parse(argv=None):
@@ -41,6 +46,7 @@ def parse(argv=None):
     a.add_argument('--out'); a.add_argument('--ss', type=int, default=3); a.add_argument('--frames', type=int, default=0)
     a.add_argument('--mode', choices=['simple', 'outward', 'band', 'pixar', 'walls'], default='simple')
     a.add_argument('--stop', choices=['on', 'off'], default='on')
+    a.add_argument('--pivot', choices=['on', 'off'], default='off')
     return a.parse_args(argv)
 
 
@@ -96,13 +102,25 @@ class Border:
         tau = np.full(X.shape, np.inf)
         T = np.roll(P, -1, 0) - P; L = np.hypot(*T.T); t = T / np.maximum(L, 1e-12)[:, None]
         nrm = np.stack([t[:, 1], -t[:, 0]], 1)                  # away from the fill
+        valid = [i for i in range(n) if L[i] > 1e-12]
+        nxt = {valid[k]: valid[(k + 1) % len(valid)] for k in range(len(valid))}
+        cut_end = {i: 0.0 for i in valid}; cut_start = {i: 0.0 for i in valid}; Xc = {}
+        if PIVOT:
+            for i in valid:
+                j = nxt[i]
+                th = math.atan2(nrm[i, 0] * nrm[j, 1] - nrm[i, 1] * nrm[j, 0], nrm[i] @ nrm[j])
+                if th < -1e-9:   # concave: X = v + R (n_i + n_j) / (1 + n_i.n_j), the outer lines' crossing
+                    v = P[j]; w = R * (nrm[i] + nrm[j]) / (1 + nrm[i] @ nrm[j])
+                    Xc[i] = v + w
+                    cut_end[i] = -(w @ t[i])                    # F1 is this far before v on edge i
+                    cut_start[j] = w @ t[j]                     # F2 is this far after v on edge j
         t0 = 0.0
         for i in range(n):
             if L[i] <= 1e-12:
                 continue
             a = P[i]
             s = (X - a[0]) * t[i, 0] + (Y - a[1]) * t[i, 1]; d = (X - a[0]) * nrm[i, 0] + (Y - a[1]) * nrm[i, 1]
-            ok = (s >= 0) & (s <= L[i]) & (np.abs(d) <= R)
+            ok = (s >= cut_start[i]) & (s <= L[i] - cut_end[i]) & (np.abs(d) <= R)
             if SIMPLE:
                 if OUTWARD:
                     ok &= d >= 0                                # nothing opposite to the normal
@@ -124,6 +142,20 @@ class Border:
             while L[j] <= 1e-12:
                 j = (j + 1) % n
             th = math.atan2(nrm[i, 0] * nrm[j, 1] - nrm[i, 1] * nrm[j, 0], nrm[i, 0] * nrm[j, 0] + nrm[i, 1] * nrm[j, 1])
+            if i in Xc:   # concave, PIVOT: the quadrilateral X F1 v F2, ordered by the foot of the line X -> point
+                v = P[j]; xc = Xc[i]
+                si = (X - P[i][0]) * t[i, 0] + (Y - P[i][1]) * t[i, 1]; di = (X - P[i][0]) * nrm[i, 0] + (Y - P[i][1]) * nrm[i, 1]
+                sj = (X - v[0]) * t[j, 0] + (Y - v[1]) * t[j, 1]; dj = (X - v[0]) * nrm[j, 0] + (Y - v[1]) * nrm[j, 1]
+                ok = (di >= 0) & (dj >= 0) & (si >= L[i] - cut_end[i]) & (sj <= cut_start[j])
+                k = np.where(ok)[0]
+                with np.errstate(divide='ignore', invalid='ignore'):
+                    li = R / (R - di[k]); fx = xc[0] + li * (X[k] - xc[0]); fy = xc[1] + li * (Y[k] - xc[1])
+                    fsi = (fx - P[i][0]) * t[i, 0] + (fy - P[i][1]) * t[i, 1]     # foot on edge i's line
+                    lj = R / (R - dj[k]); gx_ = xc[0] + lj * (X[k] - xc[0]); gy_ = xc[1] + lj * (Y[k] - xc[1])
+                    fsj = (gx_ - v[0]) * t[j, 0] + (gy_ - v[1]) * t[j, 1]         # foot on edge j's line
+                on_i = np.isfinite(fsi) & (fsi <= L[i])
+                tk = np.where(on_i, t0 - L[i] + fsi, t0 + np.where(np.isfinite(fsj), fsj, cut_start[j]))
+                tau[k] = np.minimum(tau[k], tk)
             if th > 1e-9 and SIMPLE:   # convex: the pen turns about the corner point and reaches the square corner
                 v = P[j]; wx, wy = X - v[0], Y - v[1]           # (the mitre: the contour moved out by R, edges extended)
                 phi = np.arctan2(nrm[i, 0] * wy - nrm[i, 1] * wx, nrm[i, 0] * wx + nrm[i, 1] * wy)
@@ -249,10 +281,11 @@ def render(bs, W, H, ss, frac):
 
 
 def main():
-    global SIMPLE, WALLS, BAND, STOP, OUTWARD
+    global SIMPLE, WALLS, BAND, STOP, OUTWARD, PIVOT
     args = parse()
     SIMPLE, WALLS, BAND, STOP = args.mode in ('simple', 'outward'), args.mode == 'walls', args.mode == 'band', args.stop == 'on'
     OUTWARD = args.mode == 'outward'
+    PIVOT = OUTWARD and args.pivot == 'on'
     loops = lab.with_holes(lab.loops_of(args))
     W, H, ss, R = args.w, args.h, args.ss, args.size
     fill = fill_ss(loops, W, H, ss)
