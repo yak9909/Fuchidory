@@ -179,13 +179,14 @@ def arrival(loop, R, W, H, ss, fill=None, edges=None, base=0, want_dist=False):
                     ok &= seen_exact(edges, {base + i, base + j}, np.full(X.shape, v[0]), np.full(X.shape, v[1]), X, Y, ok)
                 best = np.minimum(best, np.where(ok, t0 + 0.5 * R * phi, np.inf))
             put(iy, ix, best, r)
-            t0 += 0.5 * R * abs(th)
+            t0 += CORNER_LEN * 0.5 * R * abs(th)
     if want_dist:
         return y0, x0, tau, dist
     return y0, x0, tau
 
 
 OCCLUDE = True   # the pen's reach is limited (False: the first version, the buried half shows through)
+CORNER_LEN = 1.0  # a corner's share of the pen's travel (0: the contour's own length, corners take no length)
 MODE = 'medial'  # 'medial': Pixar 2023's ribbon trimming (own medial axis, other curves); 'light': blocked by any edge
 
 
@@ -208,6 +209,8 @@ class Contour:
         self.d = dist.ravel()[order]
         self.vtot = self.total / R
         self.table = None
+        self.tau = tau.ravel()[order]; self.P = np.array(loop, np.float64); self.edges = edges; self.base = base
+        self.ss = ss
 
     def shown(self, frac):
         """coverage of each sub-sample (box) when the trim end is frac of this contour: the first frac * area, in order"""
@@ -264,6 +267,43 @@ def round_shown(c, frac):
     return out.reshape(c.shape)
 
 
+def contour_point(P, s):
+    """the point at arc length s along the closed polygon P (wrapping), and its edge"""
+    B = np.roll(P, -1, 0); l = np.hypot(*(B - P).T); cum = np.concatenate([[0], np.cumsum(l)]); L = cum[-1]
+    s = s % L if L > 0 else 0.0
+    e = min(int(np.searchsorted(cum, s, 'right')) - 1, len(P) - 1)
+    t = (s - cum[e]) / l[e] if l[e] > 0 else 0.0
+    return P[e] + t * (B[e] - P[e]), e, L
+
+
+def disc_shown(c, frac, W, H):
+    """the user's round-cap mode (12/16): the trimmed body as for butt ends, measured by the contour's own length
+    (CORNER_LEN = 0), plus the pen circle (radius R) centred on the contour at the trim end - and at the start - like a
+    real pen's tip; the circle's reach blocked by the fill like light (no spill through thin parts). While the window is
+    shorter than 2R the circles shrink to fit it (no full circle at once at 0 %)"""
+    L = contour_point(c.P, 0.0)[2]
+    s1 = frac * L
+    shown = c.tau <= s1
+    r = min(c.R, 0.5 * s1) if frac < 1 else c.R
+    out = np.zeros(c.shape[0] * c.shape[1], np.float32)
+    if frac <= 0:
+        return out.reshape(c.shape)
+    hh, ww = c.shape; ss = c.ss
+    iy, ix = np.divmod(c.order, ww)
+    px = c.x0 + (ix + 0.5) / ss; py = c.y0 + (iy + 0.5) / ss
+    n = len(c.P)
+    for sc in (s1, 0.0):
+        q, e, _ = contour_point(c.P, sc)
+        near = np.where((px - q[0]) ** 2 + (py - q[1]) ** 2 <= r * r)[0]
+        if near.size:
+            X = px[near][None, :]; Y = py[near][None, :]
+            skip = {c.base + e, c.base + (e - 1) % n, c.base + (e + 1) % n}
+            ok = seen_exact(c.edges, skip, np.full(X.shape, q[0]), np.full(X.shape, q[1]), X, Y, np.ones(X.shape, bool))[0]
+            shown[near[ok]] = True
+    out[c.order[shown]] = 1
+    return out.reshape(c.shape)
+
+
 def all_edges(loops):
     E, base = [], []
     for l in loops:
@@ -282,7 +322,7 @@ def make_contours(loops, R, W, H, ss, fill):
 def render(contours, W, H, ss, frac, cap='butt'):
     A = np.zeros((H * ss, W * ss), np.float32)
     for c in contours:
-        s = c.shown(frac) if cap == 'butt' else round_shown(c, frac); hh, ww = s.shape
+        s = c.shown(frac) if cap == 'butt' else disc_shown(c, frac, W, H) if cap == 'disc' else round_shown(c, frac); hh, ww = s.shape
         sub = A[c.y0 * ss:c.y0 * ss + hh, c.x0 * ss:c.x0 * ss + ww]; np.maximum(sub, s, out=sub)
     return A
 
