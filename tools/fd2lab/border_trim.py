@@ -39,7 +39,7 @@ PIVOT = False   # --pivot on (the user's request, 12/17; outward only): at a con
                 # The flat tip = --mode outward --pivot on (tag fd2lab-flat-tip).
 ROUND = False   # --tip round (the round tip, tag fd2lab-round-tip; = --mode simple, the pen centred on the contour): the
                 # trim length is the original contour's length (a convex corner counts 0 and comes out at once when the
-                # end passes it); a convex corner is round (radius = the size about the corner point); a disc of radius
+                # end passes it); a corner, convex or concave, is round (radius = the size about the corner point); a disc of radius
                 # = the size is added at both ends (the start point and the contour point at the trim length).
 
 
@@ -186,6 +186,10 @@ class Border:
                     k = k[~crosses(oth, np.full(k.size, v[0]), np.full(k.size, v[1]), X[k], Y[k])]
                 tau[k] = np.minimum(tau[k], t0 + 0.5 * R * phi[k])   # order only; the corner's share of the travel
                 t0 += 0.5 * R * th
+            if ROUND and th < -1e-9:   # round tip, concave: the same disc about the corner point (the pen's fill-side
+                v = P[j]                # half turns here; on a thin line it shows on the far side), length 0
+                k = np.where(np.hypot(X - v[0], Y - v[1]) <= R)[0]
+                tau[k] = np.minimum(tau[k], t0)
         reach = np.isfinite(tau)
         self.order = np.where(reach)[0][np.argsort(tau[reach], kind='stable')]
         self.cell = 1.0 / (ss * ss)                             # area of a sub-sample, px^2
