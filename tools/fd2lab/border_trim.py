@@ -22,7 +22,10 @@ import lab
 
 
 SIMPLE = True   # --mode simple (the user's simplification, 12/16): only rules 1 and 2, no spill cut; at a convex
-                # corner the pen turns about the corner point out to the square (mitre) corner, so the corner is filled
+                # corner the pen turns about the corner point as CORNER says (docs/superpowers/specs/
+                # 2026-12-16-fuchidory2-border-trim-corners.md)
+CORNER = 'round'  # --corner, SIMPLE only: 'turn' = the pen turns about the corner point out to the square (mitre)
+                  # corner; 'round' = it turns with its length kept at R (a round corner, a sector of radius R)
 WALLS = False   # --mode walls (the user's question, 12/16): no owner; every other contour edge, own or not, is a wall
 
 
@@ -33,6 +36,7 @@ def parse(argv=None):
     a.add_argument('--size', type=float, default=16); a.add_argument('--trimEnd', type=float, default=1)
     a.add_argument('--out'); a.add_argument('--ss', type=int, default=3); a.add_argument('--frames', type=int, default=0)
     a.add_argument('--mode', choices=['simple', 'pixar', 'walls'], default='simple')
+    a.add_argument('--corner', choices=['turn', 'round'], default='round')
     return a.parse_args(argv)
 
 
@@ -69,7 +73,7 @@ class Border:
     def __init__(self, P, R, others, W, H, ss, fill):
         P = np.asarray(P, np.float64); n = len(P); self.R = R
         reach = R
-        if SIMPLE:   # the square corner reaches R / cos(th / 2) from the corner point
+        if SIMPLE and CORNER == 'turn':   # the square corner reaches R / cos(th / 2) from the corner point
             Tt = np.roll(P, -1, 0) - P; Lt = np.hypot(*Tt.T); m = Lt > 1e-12
             nn = np.stack([Tt[m, 1], -Tt[m, 0]], 1) / Lt[m, None]; nj = np.roll(nn, -1, 0)
             th = np.arctan2(nn[:, 0] * nj[:, 1] - nn[:, 1] * nj[:, 0], (nn * nj).sum(1))
@@ -118,7 +122,11 @@ class Border:
             if th > 1e-9 and SIMPLE:   # convex: the pen turns about the corner point and reaches the square corner
                 v = P[j]; wx, wy = X - v[0], Y - v[1]           # (the mitre: the contour moved out by R, edges extended)
                 phi = np.arctan2(nrm[i, 0] * wy - nrm[i, 1] * wx, nrm[i, 0] * wx + nrm[i, 1] * wy)
-                ok = (phi >= 0) & (phi <= th) & (wx * nrm[i, 0] + wy * nrm[i, 1] <= R) & (wx * nrm[j, 0] + wy * nrm[j, 1] <= R)
+                ok = (phi >= 0) & (phi <= th)
+                if CORNER == 'round':                           # the pen keeps its length: a sector of radius R
+                    ok &= np.hypot(wx, wy) <= R
+                else:
+                    ok &= (wx * nrm[i, 0] + wy * nrm[i, 1] <= R) & (wx * nrm[j, 0] + wy * nrm[j, 1] <= R)
                 k = np.where(ok)[0]
                 tau[k] = np.minimum(tau[k], t0 + 0.5 * R * phi[k])   # order only; the length is area / R
                 t0 += 0.5 * R * th
@@ -158,9 +166,9 @@ def render(bs, W, H, ss, frac):
 
 
 def main():
-    global SIMPLE, WALLS
+    global SIMPLE, WALLS, CORNER
     args = parse()
-    SIMPLE, WALLS = args.mode == 'simple', args.mode == 'walls'
+    SIMPLE, WALLS, CORNER = args.mode == 'simple', args.mode == 'walls', args.corner
     loops = lab.with_holes(lab.loops_of(args))
     W, H, ss, R = args.w, args.h, args.ss, args.size
     fill = fill_ss(loops, W, H, ss)
