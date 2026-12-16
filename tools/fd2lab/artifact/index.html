@@ -51,7 +51,7 @@ button.ghost{background:transparent;color:var(--ink);border:1px solid var(--line
 <body>
 <header class="band top">
 <h1>縁取りトリミングの試し</h1>
-<p>縁取りは元の形の輪郭が中心（筆の半分は塗りの下）。トリミングの長さは縁取り部分の中心（面積÷サイズ）。はみ出しの切り方は下で選ぶ（Pixar 2023 の中心軸か、輪郭を壁にするか）。先端は平ら。</p>
+<p>縁取りは元の形の輪郭が中心（筆の半分は塗りの下）。トリミングの長さは縁取り部分の中心（面積÷サイズ）。はみ出しは、輪郭（自分の別の辺も別の形も）を壁にして、越える所で筆を打ち切る。先端は平ら。</p>
 </header>
 <main class="band">
 <section>
@@ -92,7 +92,6 @@ const SHAPES = [
   ['BEAM', '別々の形のすき間（3 px）', ['30,150 230,150 230,160 30,160', '30,100 128.5,100 128.5,130 30,130', '131.5,100 230,100 230,130 131.5,130']],
 ];
 const MODES = [
-  ['area', '中心軸で切る（Pixar）', '同じ輪郭の中は中心軸で切り、別の輪郭に当たったら切る。'],
   ['walls', '輪郭を壁にする', '持ち主を決めない。自分の辺以外の輪郭（自分の輪郭の別の辺も）を越える所で筆を打ち切る。塗りの側の半分は使わない。'],
 ];
 const $ = id => document.getElementById(id);
@@ -100,7 +99,7 @@ const cv = $('cv'), ctx = cv.getContext('2d');
 const off = document.createElement('canvas'); off.width = W; off.height = H; const octx = off.getContext('2d');
 let st = {shape: 'L', size: 30, trim: 18, mode: 'area', zoom: 1, cx: 130, cy: 110};
 try { Object.assign(st, JSON.parse(localStorage.getItem('fd2trim') || '{}')); } catch (e) {}
-if (st.mode !== 'area' && st.mode !== 'walls') st.mode = 'area';
+st.mode = 'walls';
 let geo = null, contours = null, tipCache = null, steps = null, playing = false;
 
 const area2 = l => { let a = 0; for (let i = 0; i < l.length; i++) { const p = l[i], q = l[(i + 1) % l.length]; a += p[0] * q[1] - q[0] * p[1]; } return a; };
