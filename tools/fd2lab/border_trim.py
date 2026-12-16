@@ -21,6 +21,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import lab
 
 
+WALLS = False   # True: the user's question (12/16) - no owner; every other contour edge, own or not, is a wall
+
+
 def parse(argv=None):
     a = argparse.ArgumentParser()
     a.add_argument('--poly', action='append', default=[]); a.add_argument('--contours')
@@ -71,6 +74,7 @@ class Border:
         X, Y = X[out], Y[out]; self.idx = (gy[out], gx[out])
         dself = dist_to_loop(P, X, Y)
         oth = np.array([[a[0], a[1], b[0], b[1]] for Q in others for a, b in zip(Q, np.roll(np.asarray(Q), -1, 0))]).reshape(-1, 4)
+        own = np.array([[a[0], a[1], b[0], b[1]] for a, b in zip(P, np.roll(P, -1, 0))])
         tau = np.full(X.shape, np.inf)
         T = np.roll(P, -1, 0) - P; L = np.hypot(*T.T); t = T / np.maximum(L, 1e-12)[:, None]
         nrm = np.stack([t[:, 1], -t[:, 0]], 1)                  # away from the fill
@@ -81,11 +85,18 @@ class Border:
             a = P[i]
             s = (X - a[0]) * t[i, 0] + (Y - a[1]) * t[i, 1]; d = (X - a[0]) * nrm[i, 0] + (Y - a[1]) * nrm[i, 1]
             ok = (s >= 0) & (s <= L[i]) & (np.abs(d) <= R)
-            ok &= np.abs(d) <= dself + 1e-9                     # Pixar: cut at the own medial axis
+            if not WALLS:
+                ok &= np.abs(d) <= dself + 1e-9                 # Pixar: cut at the own medial axis
+            else:
+                ok &= d >= 0   # the fill-side half is under the fill; at a sharp vertex it would graze out past it
             k = np.where(ok)[0]
-            if k.size and len(oth):
+            if k.size:
                 fx = a[0] + s[k] * t[i, 0]; fy = a[1] + s[k] * t[i, 1]
-                k = k[~crosses(oth, fx, fy, X[k], Y[k])]         # Pixar: cut where it meets another curve
+                if WALLS:   # every contour edge but the pen's own is a wall
+                    k = k[~crosses(np.delete(own, i, 0), fx, fy, X[k], Y[k])] if n > 1 else k
+                    fx = a[0] + s[k] * t[i, 0]; fy = a[1] + s[k] * t[i, 1]
+                if len(oth):
+                    k = k[~crosses(oth, fx, fy, X[k], Y[k])]     # Pixar: cut where it meets another curve
             tau[k] = np.minimum(tau[k], t0 + s[k])
             t0 += L[i]
             j = (i + 1) % n
@@ -95,8 +106,12 @@ class Border:
             if th > 1e-9:                                       # convex: the pen turns about the corner point
                 v = P[j]; wx, wy = X - v[0], Y - v[1]; r = np.hypot(wx, wy)
                 phi = np.arctan2(nrm[i, 0] * wy - nrm[i, 1] * wx, nrm[i, 0] * wx + nrm[i, 1] * wy)
-                ok = (r <= R) & (phi >= 0) & (phi <= th) & (r <= dself + 1e-9)
+                ok = (r <= R) & (phi >= 0) & (phi <= th)
+                if not WALLS:
+                    ok &= r <= dself + 1e-9
                 k = np.where(ok)[0]
+                if k.size and WALLS:
+                    k = k[~crosses(np.delete(own, [i, j], 0), np.full(k.size, v[0]), np.full(k.size, v[1]), X[k], Y[k])]
                 if k.size and len(oth):
                     k = k[~crosses(oth, np.full(k.size, v[0]), np.full(k.size, v[1]), X[k], Y[k])]
                 tau[k] = np.minimum(tau[k], t0 + 0.5 * R * phi[k])   # order only; the corner's share of the travel

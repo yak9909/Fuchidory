@@ -51,7 +51,7 @@ button.ghost{background:transparent;color:var(--ink);border:1px solid var(--line
 <body>
 <header class="band top">
 <h1>縁取りトリミングの試し</h1>
-<p>縁取りは元の形の輪郭が中心（筆の半分は塗りの下）。トリミングの長さは縁取り部分の中心（面積÷サイズ）。はみ出しは Pixar 2023 の切り方（自分の輪郭の中心軸で切り、別の形に当たったら切る）。先端は平ら。</p>
+<p>縁取りは元の形の輪郭が中心（筆の半分は塗りの下）。トリミングの長さは縁取り部分の中心（面積÷サイズ）。はみ出しの切り方は下で選ぶ（Pixar 2023 の中心軸か、輪郭を壁にするか）。先端は平ら。</p>
 </header>
 <main class="band">
 <section>
@@ -74,7 +74,7 @@ button.ghost{background:transparent;color:var(--ink);border:1px solid var(--line
 <div class="row"><input type="range" id="size" min="6" max="60" step="1" value="30"><output id="sizeo">30</output></div>
 <label for="trim">トリミングの終了</label>
 <div class="row"><input type="range" id="trim" min="0" max="100" step="0.5" value="18"><output id="trimo">18%</output></div>
-<label>先端</label>
+<label>はみ出しの切り方（先端は平ら）</label>
 <div class="modes" id="modes"></div>
 <p class="note">形は試し用の図形です。輪郭ごとに同時にトリミングします（各輪郭の始点は最初の頂点）。</p>
 </section>
@@ -92,14 +92,15 @@ const SHAPES = [
   ['BEAM', '別々の形のすき間（3 px）', ['30,150 230,150 230,160 30,160', '30,100 128.5,100 128.5,130 30,130', '131.5,100 230,100 230,130 131.5,130']],
 ];
 const MODES = [
-  ['area', '平らな先端', '輪郭が中心の筆。長さ＝縁取り部分の中心（面積÷サイズ）。はみ出しは Pixar の切り方。'],
+  ['area', '中心軸で切る（Pixar）', '同じ輪郭の中は中心軸で切り、別の輪郭に当たったら切る。'],
+  ['walls', '輪郭を壁にする', '持ち主を決めない。自分の辺以外の輪郭（自分の輪郭の別の辺も）を越える所で筆を打ち切る。塗りの側の半分は使わない。'],
 ];
 const $ = id => document.getElementById(id);
 const cv = $('cv'), ctx = cv.getContext('2d');
 const off = document.createElement('canvas'); off.width = W; off.height = H; const octx = off.getContext('2d');
 let st = {shape: 'L', size: 30, trim: 18, mode: 'area', zoom: 1, cx: 130, cy: 110};
 try { Object.assign(st, JSON.parse(localStorage.getItem('fd2trim') || '{}')); } catch (e) {}
-st.mode = 'area';
+if (st.mode !== 'area' && st.mode !== 'walls') st.mode = 'area';
 let geo = null, contours = null, tipCache = null, steps = null, playing = false;
 
 const area2 = l => { let a = 0; for (let i = 0; i < l.length; i++) { const p = l[i], q = l[(i + 1) % l.length]; a += p[0] * q[1] - q[0] * p[1]; } return a; };
@@ -136,6 +137,10 @@ function makeBorder(li, R) {
   const clear = (fx, fy, px, py) => { for (let e = 0; e < E.length; e++) { if (e >= own0 && e < own0 + n) continue; const [cx, cy, dx, dy] = E[e];
     const o1 = (px - fx) * (cy - fy) - (py - fy) * (cx - fx), o2 = (px - fx) * (dy - fy) - (py - fy) * (dx - fx);
     if (o1 * o2 >= 0) continue; const o3 = (dx - cx) * (fy - cy) - (dy - cy) * (fx - cx), o4 = (dx - cx) * (py - cy) - (dy - cy) * (px - cx); if (o3 * o4 < 0) return false; } return true; };
+  const walls = st.mode === 'walls';
+  const wallFree = (fx, fy, px, py, s1, s2) => { for (let e = 0; e < n; e++) { if (e === s1 || e === s2) continue; const a = P[e], b = P[(e + 1) % n];
+    const o1 = (px - fx) * (a[1] - fy) - (py - fy) * (a[0] - fx), o2 = (px - fx) * (b[1] - fy) - (py - fy) * (b[0] - fx);
+    if (o1 * o2 >= 0) continue; const o3 = (b[0] - a[0]) * (fy - a[1]) - (b[1] - a[1]) * (fx - a[0]), o4 = (b[0] - a[0]) * (py - a[1]) - (b[1] - a[1]) * (px - a[0]); if (o3 * o4 < 0) return false; } return true; };
   const ks = [], taus = [];
   for (let sy = y0; sy < y1; sy++) { const py = (sy + 0.5) / SS;
     for (let sx = x0; sx < x1; sx++) { if (fill[sy * WS + sx]) continue; const px = (sx + 0.5) / SS, ds = dself(px, py);
@@ -144,13 +149,13 @@ function makeBorder(li, R) {
       for (let i = 0; i < n; i++) {
         if (Ln[i] <= 1e-12) continue;
         const a = P[i], qx = px - a[0], qy = py - a[1], s = qx * T[i][0] + qy * T[i][1], d = qx * nr[i][0] + qy * nr[i][1];
-        if (s >= 0 && s <= Ln[i] && Math.abs(d) <= R && Math.abs(d) <= ds + 1e-9 && t0 + s < tau && clear(a[0] + s * T[i][0], a[1] + s * T[i][1], px, py)) tau = t0 + s;
+        if (s >= 0 && s <= Ln[i] && Math.abs(d) <= R && (walls ? d >= 0 && wallFree(a[0] + s * T[i][0], a[1] + s * T[i][1], px, py, i, -1) : Math.abs(d) <= ds + 1e-9) && t0 + s < tau && clear(a[0] + s * T[i][0], a[1] + s * T[i][1], px, py)) tau = t0 + s;
         t0 += Ln[i];
         let j = (i + 1) % n; while (Ln[j] <= 1e-12) j = (j + 1) % n;
         const th = Math.atan2(nr[i][0] * nr[j][1] - nr[i][1] * nr[j][0], nr[i][0] * nr[j][0] + nr[i][1] * nr[j][1]);
         if (th > 1e-9) {
           const v = P[j], wx = px - v[0], wy = py - v[1], r = Math.hypot(wx, wy), phi = Math.atan2(nr[i][0] * wy - nr[i][1] * wx, nr[i][0] * wx + nr[i][1] * wy);
-          if (r <= R && phi >= 0 && phi <= th && r <= ds + 1e-9 && t0 + 0.5 * R * phi < tau && clear(v[0], v[1], px, py)) tau = t0 + 0.5 * R * phi;
+          if (r <= R && phi >= 0 && phi <= th && (walls ? wallFree(v[0], v[1], px, py, i, j) : r <= ds + 1e-9) && t0 + 0.5 * R * phi < tau && clear(v[0], v[1], px, py)) tau = t0 + 0.5 * R * phi;
           t0 += 0.5 * R * th;
         }
       }
@@ -201,7 +206,7 @@ $('shape').addEventListener('change', e => { st.shape = e.target.value; save(); 
 $('size').addEventListener('input', e => { $('sizeo').textContent = e.target.value; });
 $('size').addEventListener('change', e => { st.size = +e.target.value; save(); recompute(); });
 $('trim').addEventListener('input', e => { st.trim = +e.target.value; $('trimo').textContent = st.trim + '%'; draw(); save(); });
-$('modes').addEventListener('change', e => { st.mode = e.target.value; save(); remodel(); });
+$('modes').addEventListener('change', e => { st.mode = e.target.value; save(); recompute(); });
 $('zoom').addEventListener('click', () => { st.zoom = st.zoom === 1 ? 2 : st.zoom === 2 ? 4 : 1; $('zoom').textContent = '拡大 ' + st.zoom + '×'; save(); draw(); });
 cv.addEventListener('click', e => { const r = cv.getBoundingClientRect(), z = st.zoom, vw = W / z, vh = H / z;
   const sx = Math.min(Math.max(st.cx - vw / 2, 0), W - vw), sy = Math.min(Math.max(st.cy - vh / 2, 0), H - vh);
