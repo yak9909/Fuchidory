@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>縁取りトリミングの試し</title>
-<meta name="claude:search" content="図形の外側の縁取りをトリミングで描いていく方式を、スマホで試せるページ。形とサイズを選び、再生するか、つまみ・0.1%刻みのボタン・棒グラフで再生位置を自由に動かすと、縁取りの描かれ方と、1%ごとに増える面積の棒グラフが見られる。凸の角・凹の角・緩い曲がり・細い所・穴などの見え方を拡大して確かめられ、凹の角の三角の埋め方を切り替えて比べられる。">
+<meta name="claude:search" content="図形の外側の縁取りをトリミングで描いていく方式を、スマホで試せるページ。形とサイズを選び、再生するか、つまみ・0.1%刻みのボタン・棒グラフで再生位置を自由に動かすと、縁取りの描かれ方と、1%ごとに増える面積の棒グラフが見られる。凸の角・凹の角・緩い曲がり・細い所・穴などの見え方を拡大して確かめられる。">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;600&family=Noto+Sans+JP:wght@400;700&display=swap" rel="stylesheet">
 <style>
@@ -33,8 +33,7 @@ input[type=range]{width:100%;height:44px;accent-color:var(--acc)}
 .seek{display:flex;gap:10px;align-items:center;margin-top:10px}
 .seek output{font:700 20px "Space Grotesk",sans-serif;min-width:4.2em;text-align:end}
 .row .step{padding:8px 10px}
-.bars i{cursor:pointer}
-.modes+.mode{margin-top:8px}button{min-height:44px;padding:8px 16px;border:0;border-radius:8px;background:var(--acc);color:#fff;font-weight:600;cursor:pointer}
+.bars i{cursor:pointer}button{min-height:44px;padding:8px 16px;border:0;border-radius:8px;background:var(--acc);color:#fff;font-weight:600;cursor:pointer}
 button.ghost{background:transparent;color:var(--ink);border:1px solid var(--line)}
 :focus-visible{outline:3px solid var(--acc);outline-offset:2px}
 .modes{display:grid;gap:8px}
@@ -55,7 +54,7 @@ button.ghost{background:transparent;color:var(--ink);border:1px solid var(--line
 <body>
 <header class="band top">
 <h1>縁取りトリミングの試し</h1>
-<p>筆は輪郭から外側（法線の向き）にだけ描き、内側（塗りの側）には描かない。トリミングの長さは縁取り部分の中心（面積÷サイズ）。凸の角は、筆が角の点を中心に回り、四角い角の外形まで届いて埋める。90° より広く開いた凹の角の三角を、前の辺の角度で埋めるかを切り替えられる。筆はどこでも止めない。先端は平ら。</p>
+<p>筆は輪郭から外側（法線の向き）にだけ描き、内側（塗りの側）には描かない。トリミングの長さは縁取り部分の中心（面積÷サイズ）。凸の角は、筆が角の点を中心に回り、四角い角の外形まで届いて埋める。筆はどこでも止めない。先端は平ら。</p>
 </header>
 <main class="band">
 <section>
@@ -82,7 +81,6 @@ button.ghost{background:transparent;color:var(--ink);border:1px solid var(--line
 <div class="row"><input type="range" id="size" min="6" max="60" step="1" value="30"><output id="sizeo">30</output></div>
 <label>筆の描き方（先端は平ら）</label>
 <div class="modes" id="modes"></div>
-<label class="mode" for="sync"><input type="checkbox" id="sync"><span><b>凹の角の三角を、前の辺の角度で埋める</b><span>90° より広く開いた凹の角で、前の辺の端の下に残る三角を、前の辺の筆が角度を保ったまま進んで埋める。次の辺と同時に進む（2 本の筆の根元が次の辺の上で重なる）。</span></span></label>
 <p class="note">形は試し用の図形です。輪郭ごとに同時にトリミングします（各輪郭の始点は最初の頂点）。</p>
 </section>
 </main>
@@ -113,7 +111,7 @@ const cv = $('cv'), ctx = cv.getContext('2d');
 const off = document.createElement('canvas'); off.width = W; off.height = H; const octx = off.getContext('2d');
 let st = {shape: 'L', size: 30, trim: 18, mode: 'area', zoom: 1, cx: 130, cy: 110};
 try { Object.assign(st, JSON.parse(localStorage.getItem('fd2trim') || '{}')); } catch (e) {}
-st.mode = 'outward'; if (!SHAPES.some(s => s[0] === st.shape)) st.shape = 'L'; if (typeof st.sync !== 'boolean') st.sync = true;let geo = null, contours = null, tipCache = null, steps = null, playing = false, dragging = false;
+st.mode = 'outward'; if (!SHAPES.some(s => s[0] === st.shape)) st.shape = 'L';let geo = null, contours = null, tipCache = null, steps = null, playing = false, dragging = false;
 
 const area2 = l => { let a = 0; for (let i = 0; i < l.length; i++) { const p = l[i], q = l[(i + 1) % l.length]; a += p[0] * q[1] - q[0] * p[1]; } return a; };
 const inside = (pt, l) => { let c = false; for (let i = 0; i < l.length; i++) { const a = l[i], b = l[(i + 1) % l.length]; if ((a[1] > pt[1]) !== (b[1] > pt[1]) && pt[0] < a[0] + (b[0] - a[0]) * (pt[1] - a[1]) / (b[1] - a[1])) c = !c; } return c; };
@@ -174,18 +172,6 @@ function makeBorder(li, R) {
           const v = P[j], wx = px - v[0], wy = py - v[1], phi = Math.atan2(nr[i][0] * wy - nr[i][1] * wx, nr[i][0] * wx + nr[i][1] * wy);
           if (phi >= 0 && phi <= th && wx * nr[i][0] + wy * nr[i][1] <= R && wx * nr[j][0] + wy * nr[j][1] <= R && t0 + 0.5 * R * phi < tau) tau = t0 + 0.5 * R * phi;
           t0 += 0.5 * R * th;
-        } else if (th < -1e-9 && simple && st.sync) {
-          // concave and wider than a right angle: the triangle v, Q, P left under the previous edge's last pen is filled by
-          // the previous edge's pen going on at its own angle, in step with the next edge (the two pens share their foot
-          // on the next edge's line): a point shows when the next edge's front is at s_j = ((p - v).t_i) / (t_i.t_j)
-          const c = nr[i][0] * T[j][0] + nr[i][1] * T[j][1], ci = T[i][0] * T[j][0] + T[i][1] * T[j][1];
-          if (c > 1e-9 && ci > 1e-9) {
-            const v = P[j], wx = px - v[0], wy = py - v[1], si = wx * T[i][0] + wy * T[i][1];
-            // (closed with a small margin: a point exactly on the end line must not fall between band and triangle)
-            if (si >= -1e-9 && wx * nr[j][0] + wy * nr[j][1] >= -1e-9 && wx * T[j][0] + wy * T[j][1] <= R * c + 1e-9) {
-              const tt = t0 + Math.max(si, 0) / ci; if (tt < tau) tau = tt;
-            }
-          }
         } else if (th > 1e-9) {
           const v = P[j], wx = px - v[0], wy = py - v[1], r = Math.hypot(wx, wy), phi = Math.atan2(nr[i][0] * wy - nr[i][1] * wx, nr[i][0] * wx + nr[i][1] * wy);
           if (r <= R && phi >= 0 && phi <= th && (walls ? wallFree(v[0], v[1], px, py, i, j) : r <= ds + 1e-9) && t0 + 0.5 * R * phi < tau && clear(v[0], v[1], px, py)) tau = t0 + 0.5 * R * phi;
@@ -245,9 +231,7 @@ $('trim').addEventListener('pointerdown', () => { dragging = true; });
 addEventListener('pointerup', () => { dragging = false; }); addEventListener('pointercancel', () => { dragging = false; });
 document.querySelectorAll('.step').forEach(b => b.addEventListener('click', () => setTrim(st.trim + +b.dataset.d)));
 $('bars').addEventListener('click', e => { const i = [...$('bars').children].indexOf(e.target); if (i >= 0) setTrim(i + 1); });
-$('modes').addEventListener('change', e => { st.mode = e.target.value; save(); recompute(); });
-$('sync').checked = st.sync;
-$('sync').addEventListener('change', e => { st.sync = e.target.checked; save(); recompute(); });$('zoom').addEventListener('click', () => { st.zoom = st.zoom === 1 ? 2 : st.zoom === 2 ? 4 : 1; $('zoom').textContent = '拡大 ' + st.zoom + '×'; save(); draw(); });
+$('modes').addEventListener('change', e => { st.mode = e.target.value; save(); recompute(); });$('zoom').addEventListener('click', () => { st.zoom = st.zoom === 1 ? 2 : st.zoom === 2 ? 4 : 1; $('zoom').textContent = '拡大 ' + st.zoom + '×'; save(); draw(); });
 cv.addEventListener('click', e => { const r = cv.getBoundingClientRect(), z = st.zoom, vw = W / z, vh = H / z;
   const sx = Math.min(Math.max(st.cx - vw / 2, 0), W - vw), sy = Math.min(Math.max(st.cy - vh / 2, 0), H - vh);
   st.cx = sx + (e.clientX - r.left) / r.width * vw; st.cy = sy + (e.clientY - r.top) / r.height * vh;
