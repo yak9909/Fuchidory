@@ -4,7 +4,12 @@
 
 ## 再開の手順（最新: 2026-12-17）
 
-### 最新（12/17 朝）: 先端が平ら／丸いで挙動を分ける。ターニングポイント＋先端が丸い（利用者の確認待ち）
+### 最新（12/17 朝）: 先端が丸いモードを確定、先端が平らなモードに切り替えてポリゴン化を足す（やり方を利用者と相談中）
+
+- 利用者「この状態を保存。先端を丸くするモードはこれ」→ タグ `fd2lab-round-tip`（`af19e45`、ページ版 `1797451129-3183`）: ターニングポイント＋長さは元の輪郭の長さ（凸の角はまとめて出る）＋凸の角は丸＋両端に丸。
+- 先端が平らなモード（タグ `fd2lab-flat-tip`）に切り替え（commit `0455e66`、ページ版 `1797451365-eb2d`、狭い画面で操作部分を上に）。次はここにポリゴン化（`docs/01_requirements.md` F-PLY-01〜03、`docs/03_algorithms.md` A-4）。資料は `~/research/2d-stroke-outline/sources/`（bostock-simplify＝Visvalingam と Douglas–Peucker、levien-flattening＝許容誤差から分割数、selinger-2003-potrace＝最適な多角形と頂点の調整、roughjs-algorithms・pvc-wiggle-paths・premiumbeat-line-boil・godot-squigglevision＝粗さとボイル、leje-datsu-aviutl＝角縁取り2）。利用者に方式を示して選んでもらう段階。
+
+### 12/17 朝: 先端が平ら／丸いで挙動を分ける。ターニングポイント＋先端が丸い
 
 - 利用者の決定: 「凹の角で回す」の挙動は**先端が平らなとき専用**。印としてタグ `fd2lab-flat-tip`（= `fd2lab-pivot-concave`、`74a75b1`、ページ版 `1797448688-d794`）。
 - そのうえでターニングポイント（タグ `fd2lab-turning-square-corner`）に戻した（commit `f38a264`、`border_trim.py` とページをタグの中身に。ページはシーク・追加の形が無い当時のもの）。
