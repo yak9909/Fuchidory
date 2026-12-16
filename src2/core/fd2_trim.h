@@ -6,6 +6,7 @@
 #pragma once
 #include "fd2_interval.h"
 #include "fd2_grid.h"
+#include <functional>
 
 namespace fd2 {
 
@@ -16,6 +17,7 @@ struct TrimMeasure {
   double Lc = 0;                    // the centre line's length (> 0)
   double dc = 0;                    // the centre line's offset
   std::vector<double> ex, ey, tx, ty, l;   // per edge: start, unit direction, length
+  std::vector<double> csC, ceC;            // per edge: its cuts at the centre line's offset dc
   // how much of edge j its offset by d loses at its start / end to a concave corner (0 at a convex one)
   double cutStart(int j, double d) const;
   double cutEnd(int j, double d) const;
@@ -34,7 +36,9 @@ PathSet withCentreLengths(const PathSet&, const std::vector<TrimMeasure>&);
 double contourS(const Path&, const TrimMeasure&, double v);
 
 // a point's place: its path, the distance d (signed, + away from the fill) and v; rate = v per pixel across a cut
-struct Place { int path = -1; double dist = 0, d = 0, v = 0, rate = 1, fx = 0, fy = 0, s = 0; };   // f: the contour point, s: its arc length
+// f: the contour point, s: its arc length. in: the point lies in this edge's (or corner's) own reach - its stretch of the
+// border, one-sided, up to the bisectors with its neighbours at concave corners (a convex corner: its sector)
+struct Place { int path = -1; double dist = 0, d = 0, v = 0, rate = 1, fx = 0, fy = 0, s = 0; bool in = false; };
 
 struct TrimField {
   const PathSet* ps = nullptr; std::vector<TrimMeasure> m; double dc = 0;
@@ -42,6 +46,12 @@ struct TrimField {
   void build(const PathSet&, const BandGeom&, double dc, double reach, int w, int h, bool brute);
   // the places of the nearest contour points within `slack` of the nearest one (the nearest first)
   void places(double x, double y, double slack, std::vector<Place>& out) const;
+  // every edge and corner whose own reach holds the point, within maxDist of it (the stroke as the union of what the pen
+  // sweeps along each piece: overlapping parts overlap)
+  // (skipping edges the point lies past the near edge nearD of, on the fill's side: sigma * (d - nearD) < -nearTol)
+  // pathShown: paths with something visible (others are skipped); enough(q): stop once it says so
+  void members(double x, double y, double maxDist, double nearD, double sigma, double nearTol, std::vector<Place>& out,
+               const std::vector<char>* pathShown = nullptr, const std::function<bool(const Place&)>& enough = nullptr) const;
   Place placeOn(int seg, double x, double y) const;
 };
 

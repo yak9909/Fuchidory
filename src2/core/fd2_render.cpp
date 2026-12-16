@@ -25,6 +25,7 @@ struct Scene {
   Params2 p; BandGeom g; PathSet ps; Visible vis; Edges E;
   RowEdges rows; std::vector<double> edgeBox; BoxGrid edgeGrid;   // polygon edges (ids: 0 near, 1 far)
   TrimField tf; std::vector<std::vector<PieceShape>> shapes;      // trimming: places along the centre line, pieces per path
+  std::vector<char> shown;                                        // per path: something of it is visible
   std::vector<ColorSeg> segs; BoxGrid segGrid; double reach = 0;  // the visible stretches of the paths (along-the-line colours)
   std::vector<double> base; double Ltot = 0;
 };
@@ -72,6 +73,7 @@ Scene makeScene(const RenderInput& in, const Params2& p, bool brute) {
   for (const auto& l : S.g.farEdge) S.rows.add(l, 1);
   S.shapes.assign(S.ps.paths.size(), {});
   for (const Interval& I : S.vis.iv) S.shapes[I.path].push_back(shapeOf(I, p, S.tf.m[I.path].Lc));
+  S.shown.assign(S.ps.paths.size(), 0); for (size_t j = 0; j < S.shapes.size(); j++) S.shown[j] = !S.shapes[j].empty();
   S.rows.build(in.h, brute);
   for (const Edge& e : S.rows.edges) S.edgeBox.insert(S.edgeBox.end(), { std::min(e.ax, e.bx), std::min(e.ay, e.by), std::max(e.ax, e.bx), std::max(e.ay, e.by) });
   S.edgeGrid.build(S.edgeBox, 1.0, in.w, in.h, 16, brute);
@@ -86,23 +88,21 @@ Scene makeScene(const RenderInput& in, const Params2& p, bool brute) {
   return S;
 }
 
-// how much of the point the visible pieces cover: by the place of its nearest contour point; where another stretch is about
-// as near and is shown differently (the bisector between two parts of the contour), the two are mixed by how much nearer
-// the point is to its own, so the boundary is smooth
+// how much of the point the visible pieces cover: the stroke is what the pen sweeps along each visible piece (Skia, Lottie,
+// AE, the AviUtl outline tracer's stamps along the contour; redraw's distance to the trimmed path), so where the reaches of
+// two pieces overlap - separate parts close together, two sides of a notch - the point is covered by either. Each edge's
+// reach is one-sided (away from the fill, as far as the border goes; at a concave corner up to the bisector with its
+// neighbour, where both give the same place), so a line never passes through a thin part to the other side.
 double trimCoverage(const Scene& S, double x, double y, std::vector<Place>& pl) {
-  S.tf.places(x, y, 1.0, pl); if (pl.empty()) return 0;
-  auto cov = [&](const Place& q) { return pieceCoverage(S.shapes[q.path], q, S.tf.m[q.path].Lc, S.E.Dc, S.E.h, S.p.cap, S.p.antialias); };
-  const double c1 = cov(pl[0]);
-  if (!S.p.antialias) return c1;
-  for (size_t i = 1; i < pl.size(); i++) {
-    // another part only if it is far along the contour for how near it is in the plane (across a thin part, the far side
-    // of a notch); a neighbour along the same stretch (curved contours put many at nearly the same distance) is not
-    const Place& q = pl[i];
-    if (q.path == pl[0].path) { const double L = S.ps.paths[q.path].L; double ds = std::fabs(q.s - pl[0].s); ds = std::min(ds, L - ds);
-      if (ds <= 1.5 * hyp(q.fx - pl[0].fx, q.fy - pl[0].fy) + 2) continue; }
-    const double c = cov(q);
-    if (std::fabs(c - c1) > 1e-6) return c1 + (c - c1) * clampd(0.5 - (q.dist - pl[0].dist), 0, 0.5); }
-  return c1;
+  // one-sided: not past the near edge, towards the fill (1.5: the tuck under the source, smoothing); the far side is B's
+  // (a miter's tip reaches past the border's width from its corner)
+  const double reach = std::max(std::fabs(S.E.Dn), std::fabs(S.E.Df)) * (S.p.join == Join::Miter ? std::max(1.0, S.p.miterLimit) : 1.0) + 1.5;
+  double best = 0;
+  S.tf.members(x, y, reach, S.E.Dn, S.g.sigma, 1.5, pl, &S.shown, [&](const Place& q) {
+    if (S.g.sigma * (q.d - S.E.Dn) < -1.5) return false;
+    best = std::max(best, pieceCoverage(S.shapes[q.path], q, S.tf.m[q.path].Lc, S.E.Dc, S.E.h, S.p.cap, S.p.antialias));
+    return best >= 1; });
+  return best;
 }
 } // namespace
 

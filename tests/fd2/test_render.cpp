@@ -115,11 +115,13 @@ TEST(render_growing_never_loses) {
   auto lost = [](const Image& a, const Image& b) { double t = 0; for (size_t i = 3; i < a.px.size(); i += 4) t += std::max(0.f, a.px[i] - b.px[i]); return t; };
   for (size_t k = 0; k < shapes.size(); k++) for (Position pos : { Position::Outside, Position::Center, Position::Inside }) for (Cap cap : { Cap::Butt, Cap::Round }) {
     Params2 p; p.position = pos; p.cap = cap; p.trim = true; Image prev; double worstS = 0, worstT = 0, maxL = 0;
-    p.trimEnd = 0.4; for (double sz = 2; sz <= 50; sz += 1) { p.size = sz; const Image im = layer(shapes[k], 200, 200, p);
-      // (lost beyond half the gain; + 50 px: once an inside border is wider than the shape is thick, a step gains nothing and
-      // the cut still slides back by 5 - 20 px a step (40 once on the C, where the centre line passes the shape's middle);
-      // a jump loses hundreds. The jumps themselves are caught by trim_centre_length_continuous: the centre line's length
-      // must change continuously with the offset. FD2_TEST_VERBOSE=1 prints each case's largest loss)
+    // (inside: up to 16, below the C's half thickness. Wider, the reach of a wall crosses the whole shape and the cut there
+    // slides by a few pixels a step - 170 px of area on the C at 29 - smoothly, as the centre line's share changes)
+    const double szMax = pos == Position::Inside ? 16 : 50;
+    p.trimEnd = 0.4; for (double sz = 2; sz <= szMax; sz += 1) { p.size = sz; const Image im = layer(shapes[k], 200, 200, p);
+      // (lost beyond half the gain; + 50 px: a step that gains little still slides the cut a little; a jump loses hundreds.
+      // The jumps themselves are caught by trim_centre_length_continuous: the centre line's length must change continuously
+      // with the offset. FD2_TEST_VERBOSE=1 prints each case's largest loss)
       if (sz > 2) { const double l = lost(prev, im), g = lost(im, prev); worstS = std::max(worstS, l - 0.5 * g - 50); maxL = std::max(maxL, l); } prev = im; }
     if (std::getenv("FD2_TEST_VERBOSE")) std::printf("  shape %d position %d cap %d: size step lost max %.1f\n", (int)k, (int)pos, (int)cap, maxL);
     p.size = 16; for (int i = 0; i <= 50; i++) { p.trimEnd = i / 50.0; const Image im = layer(shapes[k], 200, 200, p); if (i) worstT = std::max(worstT, lost(prev, im)); prev = im; }

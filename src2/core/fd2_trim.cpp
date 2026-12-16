@@ -54,6 +54,7 @@ TrimMeasure measureOf(const Path& P, const BandGeom& g, double dc) {
     m.Lc = lengths(lo);
   }
   m.Lc = std::max(1e-6, m.Lc);
+  m.csC.resize(n); m.ceC.resize(n); for (int j = 0; j < n; j++) { m.csC[j] = m.cutStart(j, m.dc); m.ceC[j] = m.cutEnd(j, m.dc); }
   return m;
 }
 
@@ -157,10 +158,13 @@ Place TrimField::placeOn(int seg, double x, double y) const {
     const double sg = wx * sx + wy * sy >= 0 ? 1 : -1; d = sg * q.dist;
     const double th = M.th[i];
     if (sg * th > 0) {
-      const double ux = sg * n0x, uy = sg * n0y, phi = clampd(std::atan2(std::fabs(ux * wy - uy * wx), ux * wx + uy * wy), 0, std::fabs(th));
+      // the angle from the incoming edge's normal towards the outgoing one's: inside the sector only within [0, |th|]
+      const double ux = sg * n0x, uy = sg * n0y, turn = (ux * sg * n1y - uy * sg * n1x) >= 0 ? 1 : -1;
+      const double raw = turn * std::atan2(ux * wy - uy * wx, ux * wx + uy * wy), phi = clampd(raw, 0, std::fabs(th));
       const double v0 = M.Ve[a], hasArc = M.dc * th > 0;
       q.d = d; q.v = v0 + (hasArc ? std::fabs(M.dc) * phi : 0); q.rate = std::max(1e-3, hasArc ? std::fabs(M.dc) / q.dist : 0);
       if (i == 0 && q.v >= M.Lc) q.v -= M.Lc;
+      q.in = raw >= -1e-6 && raw <= std::fabs(th) + 1e-6;   // (outside it, an edge's own reach holds the point)
       return q;
     }
   } else d = (x - fx) * nx + (y - fy) * ny;
@@ -170,9 +174,10 @@ Place TrimField::placeOn(int seg, double x, double y) const {
   const double c0 = M.cutStart(j, d), c1 = M.cutEnd(j, d), eff = l - c0 - c1, effC = M.Ve[j] - M.Vs[j];
   // (the stretch: three times the difference, at most half the edge - so the mapping changes smoothly with d too - eased in
   // and out so the cut bends smoothly; the rate stays within 1 +- 1/2 where the edge is long enough)
-  const double c0c = M.cutStart(j, M.dc), d0 = c0c - c0, d1 = M.cutEnd(j, M.dc) - c1;
+  const double c0c = M.csC[j], d0 = c0c - c0, d1 = M.ceC[j] - c1;
   const double z0 = std::min(3 * std::fabs(d0), eff / 2), z1 = std::min(3 * std::fabs(d1), eff / 2);
   q.d = d;
+  q.in = (!(atStart || atEnd) || q.dist <= 1e-9) && eff > 1e-9 && tau >= c0 - 1e-6 && tau <= l - c1 + 1e-6;   // (on a vertex: its own)
   if (eff > 1e-9) {
     const double r0 = z0 > 0 ? clampd((tau - c0) / z0, 0, 1) : 1, r1 = z1 > 0 ? clampd((l - c1 - tau) / z1, 0, 1) : 1;
     auto ease = [](double r) { return r * r * (3 - 2 * r); };
@@ -196,6 +201,25 @@ void TrimField::places(double x, double y, double slack, std::vector<Place>& out
   if (best == std::numeric_limits<double>::infinity()) return;
   for (int s : *cand) if (segD(s) <= best + slack) out.push_back(placeOn(s, x, y));
   std::sort(out.begin(), out.end(), [](const Place& a, const Place& b) { return a.dist < b.dist; });
+}
+
+void TrimField::members(double x, double y, double maxDist, double nearD, double sigma, double nearTol, std::vector<Place>& out,
+                        const std::vector<char>* pathShown, const std::function<bool(const Place&)>& enough) const {
+  out.clear(); thread_local std::vector<int> wide;
+  const std::vector<int>* cand = &grid.at(x, y);
+  if (maxDist > reach) { grid.around(x, y, maxDist, wide); cand = &wide; }
+  for (int s : *cand) {
+    if (pathShown && !(*pathShown)[segPath[s]]) continue;   // (a path with nothing visible covers nothing)
+    const Path& P = ps->paths[segPath[s]]; const int n = (int)(P.pts.size() / 2), j = segEdge[s], k = (j + 1) % n;
+    const double ax = P.pts[2 * j], ay = P.pts[2 * j + 1], dx = P.pts[2 * k] - ax, dy = P.pts[2 * k + 1] - ay, L2 = dx * dx + dy * dy;
+    const double t = L2 > 0 ? clampd(((x - ax) * dx + (y - ay) * dy) / L2, 0, 1) : 0;
+    const double fx = ax + dx * t - x, fy = ay + dy * t - y; if (hyp(fx, fy) > maxDist) continue;
+    // (cheap first: a foot inside the edge with the point on the fill's side past the near edge is not in its reach)
+    if (t > 0 && t < 1 && L2 > 0) { const double side = m[segPath[s]].side, il = 1 / std::sqrt(L2), d = -(fx * side * dy - fy * side * dx) * il;
+      if (sigma * (d - nearD) < -nearTol) continue; }
+    const Place q = placeOn(s, x, y); if (!q.in) continue;
+    out.push_back(q); if (enough && enough(q)) return;
+  }
 }
 
 double pieceCoverage(const std::vector<PieceShape>& shapes, const Place& q, double Lc, double dc, double h, Cap cap, bool aa) {
