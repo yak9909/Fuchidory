@@ -26,7 +26,7 @@ SIMPLE = True   # --mode simple (the user's simplification, 12/16): only rules 1
 WALLS = False   # --mode walls (the user's question, 12/16): no owner; every other contour edge, own or not, is a wall
 ROUND = False   # --tip round (the user's round-tip mode, 12/17; simple only): the trim length is the original contour's
                 # length (a convex corner's turn counts 0, so the corner comes out all at once when the end passes it);
-                # the trim end is the contour point at that length, and a disc of radius = the size centred on it is
+                # the trim end is the contour point at that length; a disc of radius = the size centred on it and one on the start point are
                 # added; a convex corner is round too (radius = the size about the corner point). Nothing else. (The flat tip is the behaviour at tag fd2lab-flat-tip.)
 
 
@@ -166,8 +166,9 @@ class Border:
         if ROUND:
             if frac <= 0:
                 return np.zeros(0, np.int64)
-            c = self.tip(frac)
-            k = (self.tau <= frac * self.perim + 1e-9) | (np.hypot(self.X - c[0], self.Y - c[1]) <= self.R)
+            c = self.tip(frac); c0 = self.tip(0.0)   # the disc at both ends: the trim end and the start
+            k = (self.tau <= frac * self.perim + 1e-9) | (np.hypot(self.X - c[0], self.Y - c[1]) <= self.R) \
+                | (np.hypot(self.X - c0[0], self.Y - c0[1]) <= self.R)
             return np.where(k)[0]
         return self.order[:int(round(frac * len(self.order)))]
 

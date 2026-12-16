@@ -52,7 +52,7 @@ button.ghost{background:transparent;color:var(--ink);border:1px solid var(--line
 <body>
 <header class="band top">
 <h1>縁取りトリミングの試し</h1>
-<p>縁取りは元の形の輪郭が中心（筆の半分は塗りの下）。はみ出しの切りは入れていない。先端が平らなときは、長さは縁取り部分の中心（面積÷サイズ）で、凸の角は筆が回って四角い角の外形まで埋める。先端が丸いときは、長さは元の輪郭の長さで、凸の角は丸く、角を過ぎるとまとめて出て、先端にサイズと同じ丸を足す。</p>
+<p>縁取りは元の形の輪郭が中心（筆の半分は塗りの下）。はみ出しの切りは入れていない。先端が平らなときは、長さは縁取り部分の中心（面積÷サイズ）で、凸の角は筆が回って四角い角の外形まで埋める。先端が丸いときは、長さは元の輪郭の長さで、凸の角は丸く、角を過ぎるとまとめて出て、両端（始点と先端）にサイズと同じ丸を足す。</p>
 </header>
 <main class="band">
 <section>
@@ -94,7 +94,7 @@ const SHAPES = [
 ];
 const MODES = [
   ['simple', '先端が平ら（ターニングポイント）', '輪郭が中心の筆（辺に垂直）。長さ＝縁取り部分の中心（面積÷サイズ）。凸の角では角の点を中心に回り、四角い角の外形まで届く（角は丸くしない）。はみ出しは切らない。'],
-  ['round', '先端が丸い', '描く範囲は上と同じ。長さ＝元の輪郭の長さ（凸の角を回る分は長さ 0 で、角を過ぎるとまとめて出る）。先端（輪郭の上の、その長さの点）を中心に、縁取りと同じサイズの丸を足す。凸の角も、角の点を中心にした同じサイズの丸。'],
+  ['round', '先端が丸い', '描く範囲は上と同じ。長さ＝元の輪郭の長さ（凸の角を回る分は長さ 0 で、角を過ぎるとまとめて出る）。先端（輪郭の上の、その長さの点）と始点を中心に、縁取りと同じサイズの丸を足す。凸の角も、角の点を中心にした同じサイズの丸。'],
 ];
 const $ = id => document.getElementById(id);
 const cv = $('cv'), ctx = cv.getContext('2d');
@@ -187,10 +187,11 @@ function frame(frac) {
   for (const b of contours) {
     if (b.round) {   // reached by contour length frac * perimeter, plus the disc of radius R at the trim end
       if (frac <= 0) continue;
-      const Lf = frac * b.perim + 1e-9, c = tipOf(b, frac), R2 = b.R * b.R;
+      const Lf = frac * b.perim + 1e-9, c = tipOf(b, frac), c0 = tipOf(b, 0), R2 = b.R * b.R;   // a disc at both ends
       for (let m = 0; m < b.order.length; m++) { const k = b.order[m];
         if (b.taus[m] <= Lf) { cov[k] = 1; continue; }
-        const dx = (k % WS + 0.5) / SS - c[0], dy = (Math.floor(k / WS) + 0.5) / SS - c[1]; if (dx * dx + dy * dy <= R2) cov[k] = 1; }
+        const px = (k % WS + 0.5) / SS, py = (Math.floor(k / WS) + 0.5) / SS;
+        if ((px - c[0]) ** 2 + (py - c[1]) ** 2 <= R2 || (px - c0[0]) ** 2 + (py - c0[1]) ** 2 <= R2) cov[k] = 1; }
       continue; }
     const cnt = Math.round(frac * b.order.length); for (let m = 0; m < cnt; m++) cov[b.order[m]] = 1; }
   return cov;
