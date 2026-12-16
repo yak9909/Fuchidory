@@ -21,6 +21,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import lab
 
 
+SIMPLE = False  # True: the user's simplification (12/16) - only rules 1 and 2: no corner turning, no spill cut
 WALLS = False   # True: the user's question (12/16) - no owner; every other contour edge, own or not, is a wall
 
 
@@ -85,12 +86,14 @@ class Border:
             a = P[i]
             s = (X - a[0]) * t[i, 0] + (Y - a[1]) * t[i, 1]; d = (X - a[0]) * nrm[i, 0] + (Y - a[1]) * nrm[i, 1]
             ok = (s >= 0) & (s <= L[i]) & (np.abs(d) <= R)
-            if not WALLS:
+            if SIMPLE:
+                pass
+            elif not WALLS:
                 ok &= np.abs(d) <= dself + 1e-9                 # Pixar: cut at the own medial axis
             else:
                 ok &= d >= 0   # the fill-side half is under the fill; at a sharp vertex it would graze out past it
             k = np.where(ok)[0]
-            if k.size:
+            if k.size and not SIMPLE:
                 fx = a[0] + s[k] * t[i, 0]; fy = a[1] + s[k] * t[i, 1]
                 if WALLS:   # every contour edge but the pen's own is a wall
                     k = k[~crosses(np.delete(own, i, 0), fx, fy, X[k], Y[k])] if n > 1 else k
@@ -103,7 +106,7 @@ class Border:
             while L[j] <= 1e-12:
                 j = (j + 1) % n
             th = math.atan2(nrm[i, 0] * nrm[j, 1] - nrm[i, 1] * nrm[j, 0], nrm[i, 0] * nrm[j, 0] + nrm[i, 1] * nrm[j, 1])
-            if th > 1e-9:                                       # convex: the pen turns about the corner point
+            if th > 1e-9 and not SIMPLE:                        # convex: the pen turns about the corner point
                 v = P[j]; wx, wy = X - v[0], Y - v[1]; r = np.hypot(wx, wy)
                 phi = np.arctan2(nrm[i, 0] * wy - nrm[i, 1] * wx, nrm[i, 0] * wx + nrm[i, 1] * wy)
                 ok = (r <= R) & (phi >= 0) & (phi <= th)
