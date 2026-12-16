@@ -26,6 +26,10 @@ SIMPLE = True   # --mode simple (the user's simplification, 12/16): only rules 1
                 # 2026-12-16-fuchidory2-border-trim-corners.md)
 CORNER = 'round'  # --corner, SIMPLE only: 'turn' = the pen turns about the corner point out to the square (mitre)
                   # corner; 'round' = it turns with its length kept at R (a round corner, a sector of radius R)
+LAYERED = False  # --mode layered (the user's rule, 12/16): each independent shape (an outer loop and its holes) is
+                 # bordered as if the other shapes were not there, and the borders are laid over each other; within
+                 # a shape the pen runs outward from the contour only and stops where it meets the shape's own
+                 # contour (it never passes through its own fill). Corners as SIMPLE (CORNER).
 WALLS = False   # --mode walls (the user's question, 12/16): no owner; every other contour edge, own or not, is a wall
 
 
@@ -35,7 +39,7 @@ def parse(argv=None):
     a.add_argument('--w', type=int, required=True); a.add_argument('--h', type=int, required=True)
     a.add_argument('--size', type=float, default=16); a.add_argument('--trimEnd', type=float, default=1)
     a.add_argument('--out'); a.add_argument('--ss', type=int, default=3); a.add_argument('--frames', type=int, default=0)
-    a.add_argument('--mode', choices=['simple', 'pixar', 'walls'], default='simple')
+    a.add_argument('--mode', choices=['simple', 'layered', 'pixar', 'walls'], default='simple')
     a.add_argument('--corner', choices=['turn', 'round'], default='round')
     return a.parse_args(argv)
 
@@ -69,6 +73,49 @@ def crosses(edges, fx, fy, X, Y):
     return hit
 
 
+def blocked(edges, fx, fy, X, Y, eps=1e-7):
+    """the segment (fx, fy) -> (X, Y) meets one of `edges` (E, 4) anywhere but at its start (fx, fy): touching a vertex
+    or running along an edge counts (closed test), so a pen through a vertex or along a side cannot slip through"""
+    hit = np.zeros(X.shape, bool)
+    rx = X - fx; ry = Y - fy; rl = np.maximum(np.hypot(rx, ry), 1e-300)
+    for cx, cy, dx, dy in edges:
+        ex, ey = dx - cx, dy - cy; el = math.hypot(ex, ey)
+        if el <= 1e-12:
+            continue
+        qx = cx - fx; qy = cy - fy
+        den = rx * ey - ry * ex
+        par = np.abs(den) <= 1e-12 * rl * el
+        with np.errstate(divide='ignore', invalid='ignore'):
+            u = (qx * ey - qy * ex) / den; v = (qx * ry - qy * rx) / den
+        hit |= ~par & (u * rl > eps) & (u <= 1 + 1e-12) & (v >= -1e-12) & (v <= 1 + 1e-12)
+        col = par & (np.abs(qx * ry - qy * rx) <= 1e-9 * rl)          # parallel and on the same line
+        if col.any():
+            with np.errstate(divide='ignore', invalid='ignore', under='ignore'):
+                tc = (qx * rx + qy * ry) / rl**2; td = ((dx - fx) * rx + (dy - fy) * ry) / rl**2
+            hit |= col & (np.maximum(np.minimum(tc, td), eps / rl) <= np.minimum(np.maximum(tc, td), 1))
+    return hit
+
+
+def inside_pt(pt, Q):
+    """even-odd: the point is inside the closed polygon Q"""
+    c = False; Q = np.asarray(Q)
+    for a, b in zip(Q, np.roll(Q, -1, 0)):
+        if (a[1] > pt[1]) != (b[1] > pt[1]) and pt[0] < a[0] + (b[0] - a[0]) * (pt[1] - a[1]) / (b[1] - a[1]):
+            c = not c
+    return c
+
+
+def shapes_of(loops):
+    """independent shapes: each outer loop (even depth) with the holes directly inside it -> lists of loop indices"""
+    cont = [[j for j in range(len(loops)) if j != i and inside_pt(loops[i][0], loops[j])] for i in range(len(loops))]
+    depth = [len(c) for c in cont]
+    owner = list(range(len(loops)))
+    for i in range(len(loops)):
+        if depth[i] % 2:   # a hole: its shape is the innermost loop containing it
+            owner[i] = max(cont[i], key=lambda j: depth[j])
+    return [[i for i in range(len(loops)) if owner[i] == o] for o in range(len(loops)) if owner[o] == o]
+
+
 class Border:
     def __init__(self, P, R, others, W, H, ss, fill):
         P = np.asarray(P, np.float64); n = len(P); self.R = R
@@ -99,7 +146,14 @@ class Border:
             a = P[i]
             s = (X - a[0]) * t[i, 0] + (Y - a[1]) * t[i, 1]; d = (X - a[0]) * nrm[i, 0] + (Y - a[1]) * nrm[i, 1]
             ok = (s >= 0) & (s <= L[i]) & (np.abs(d) <= R)
-            if SIMPLE:
+            if LAYERED:   # outward only, stopped by the shape's own contour (own edges but this one, its holes)
+                ok &= d >= 0
+                k = np.where(ok)[0]
+                if k.size:
+                    wl_ = np.concatenate([np.delete(own, i, 0), oth]) if len(oth) else np.delete(own, i, 0)
+                    k = k[~blocked(wl_, a[0] + s[k] * t[i, 0], a[1] + s[k] * t[i, 1], X[k], Y[k])]
+                ok = np.zeros(X.shape, bool); ok[k] = True
+            elif SIMPLE:
                 pass
             elif not WALLS:
                 ok &= np.abs(d) <= dself + 1e-9                 # Pixar: cut at the own medial axis
@@ -128,6 +182,12 @@ class Border:
                 else:
                     ok &= (wx * nrm[i, 0] + wy * nrm[i, 1] <= R) & (wx * nrm[j, 0] + wy * nrm[j, 1] <= R)
                 k = np.where(ok)[0]
+                if LAYERED and k.size:   # stopped by the shape's own contour but the two edges at the corner
+                    wl_ = np.delete(own, [i, j], 0)
+                    if len(oth):
+                        wl_ = np.concatenate([wl_, oth])
+                    if len(wl_):
+                        k = k[~blocked(wl_, v[0], v[1], X[k], Y[k])]
                 tau[k] = np.minimum(tau[k], t0 + 0.5 * R * phi[k])   # order only; the length is area / R
                 t0 += 0.5 * R * th
             elif th > 1e-9:                                     # convex: the pen turns about the corner point
@@ -155,6 +215,12 @@ class Border:
 
 def borders(loops, R, W, H, ss, fill):
     loops = [np.asarray(l, np.float64) for l in loops if len(l) >= 3]
+    if LAYERED:   # each shape on its own: the other shapes are not there (neither walls nor fill), borders laid over
+        out = []
+        for sh in shapes_of(loops):
+            sfill = fill_ss([loops[i] for i in sh], W, H, ss)
+            out += [Border(loops[i], R, [loops[j] for j in sh if j != i], W, H, ss, sfill) for i in sh]
+        return out
     return [Border(l, R, [o for j, o in enumerate(loops) if j != i], W, H, ss, fill) for i, l in enumerate(loops)]
 
 
@@ -166,9 +232,10 @@ def render(bs, W, H, ss, frac):
 
 
 def main():
-    global SIMPLE, WALLS, CORNER
+    global SIMPLE, WALLS, CORNER, LAYERED
     args = parse()
-    SIMPLE, WALLS, CORNER = args.mode == 'simple', args.mode == 'walls', args.corner
+    SIMPLE, WALLS, CORNER = args.mode in ('simple', 'layered'), args.mode == 'walls', args.corner
+    LAYERED = args.mode == 'layered'
     loops = lab.with_holes(lab.loops_of(args))
     W, H, ss, R = args.w, args.h, args.ss, args.size
     fill = fill_ss(loops, W, H, ss)
