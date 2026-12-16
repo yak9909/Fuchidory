@@ -21,8 +21,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import lab
 
 
-SIMPLE = False  # True: the user's simplification (12/16) - only rules 1 and 2: no corner turning, no spill cut
-WALLS = False   # True: the user's question (12/16) - no owner; every other contour edge, own or not, is a wall
+SIMPLE = True   # --mode simple (the user's simplification, 12/16): only rules 1 and 2, no spill cut; at a convex
+                # corner the pen turns about the corner point out to the square (mitre) corner, so the corner is filled
+WALLS = False   # --mode walls (the user's question, 12/16): no owner; every other contour edge, own or not, is a wall
 
 
 def parse(argv=None):
@@ -31,6 +32,7 @@ def parse(argv=None):
     a.add_argument('--w', type=int, required=True); a.add_argument('--h', type=int, required=True)
     a.add_argument('--size', type=float, default=16); a.add_argument('--trimEnd', type=float, default=1)
     a.add_argument('--out'); a.add_argument('--ss', type=int, default=3); a.add_argument('--frames', type=int, default=0)
+    a.add_argument('--mode', choices=['simple', 'pixar', 'walls'], default='simple')
     return a.parse_args(argv)
 
 
@@ -66,8 +68,15 @@ def crosses(edges, fx, fy, X, Y):
 class Border:
     def __init__(self, P, R, others, W, H, ss, fill):
         P = np.asarray(P, np.float64); n = len(P); self.R = R
-        x0 = max(0, int(math.floor(P[:, 0].min() - R - 1))); x1 = min(W, int(math.ceil(P[:, 0].max() + R + 1)))
-        y0 = max(0, int(math.floor(P[:, 1].min() - R - 1))); y1 = min(H, int(math.ceil(P[:, 1].max() + R + 1)))
+        reach = R
+        if SIMPLE:   # the square corner reaches R / cos(th / 2) from the corner point
+            Tt = np.roll(P, -1, 0) - P; Lt = np.hypot(*Tt.T); m = Lt > 1e-12
+            nn = np.stack([Tt[m, 1], -Tt[m, 0]], 1) / Lt[m, None]; nj = np.roll(nn, -1, 0)
+            th = np.arctan2(nn[:, 0] * nj[:, 1] - nn[:, 1] * nj[:, 0], (nn * nj).sum(1))
+            if (th > 1e-9).any():
+                reach = max(R, R / math.cos(th[th > 1e-9].max() / 2))
+        x0 = max(0, int(math.floor(P[:, 0].min() - reach - 1))); x1 = min(W, int(math.ceil(P[:, 0].max() + reach + 1)))
+        y0 = max(0, int(math.floor(P[:, 1].min() - reach - 1))); y1 = min(H, int(math.ceil(P[:, 1].max() + reach + 1)))
         self.box = (x0, y0, x1, y1)
         gy, gx = np.mgrid[y0 * ss:y1 * ss, x0 * ss:x1 * ss]
         out = ~fill[y0 * ss:y1 * ss, x0 * ss:x1 * ss]           # only what shows: outside the fill
@@ -106,7 +115,14 @@ class Border:
             while L[j] <= 1e-12:
                 j = (j + 1) % n
             th = math.atan2(nrm[i, 0] * nrm[j, 1] - nrm[i, 1] * nrm[j, 0], nrm[i, 0] * nrm[j, 0] + nrm[i, 1] * nrm[j, 1])
-            if th > 1e-9 and not SIMPLE:                        # convex: the pen turns about the corner point
+            if th > 1e-9 and SIMPLE:   # convex: the pen turns about the corner point and reaches the square corner
+                v = P[j]; wx, wy = X - v[0], Y - v[1]           # (the mitre: the contour moved out by R, edges extended)
+                phi = np.arctan2(nrm[i, 0] * wy - nrm[i, 1] * wx, nrm[i, 0] * wx + nrm[i, 1] * wy)
+                ok = (phi >= 0) & (phi <= th) & (wx * nrm[i, 0] + wy * nrm[i, 1] <= R) & (wx * nrm[j, 0] + wy * nrm[j, 1] <= R)
+                k = np.where(ok)[0]
+                tau[k] = np.minimum(tau[k], t0 + 0.5 * R * phi[k])   # order only; the length is area / R
+                t0 += 0.5 * R * th
+            elif th > 1e-9:                                     # convex: the pen turns about the corner point
                 v = P[j]; wx, wy = X - v[0], Y - v[1]; r = np.hypot(wx, wy)
                 phi = np.arctan2(nrm[i, 0] * wy - nrm[i, 1] * wx, nrm[i, 0] * wx + nrm[i, 1] * wy)
                 ok = (r <= R) & (phi >= 0) & (phi <= th)
@@ -142,7 +158,9 @@ def render(bs, W, H, ss, frac):
 
 
 def main():
+    global SIMPLE, WALLS
     args = parse()
+    SIMPLE, WALLS = args.mode == 'simple', args.mode == 'walls'
     loops = lab.with_holes(lab.loops_of(args))
     W, H, ss, R = args.w, args.h, args.ss, args.size
     fill = fill_ss(loops, W, H, ss)

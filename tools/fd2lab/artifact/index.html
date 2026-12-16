@@ -51,7 +51,7 @@ button.ghost{background:transparent;color:var(--ink);border:1px solid var(--line
 <body>
 <header class="band top">
 <h1>縁取りトリミングの試し</h1>
-<p>縁取りは元の形の輪郭が中心（筆の半分は塗りの下）。トリミングの長さは縁取り部分の中心（面積÷サイズ）。角の処理とはみ出しの切りは入れていない。先端は平ら。</p>
+<p>縁取りは元の形の輪郭が中心（筆の半分は塗りの下）。トリミングの長さは縁取り部分の中心（面積÷サイズ）。凸の角は、筆が角の点を中心に回り、四角い角の外形まで届いて埋める。はみ出しの切りは入れていない。先端は平ら。</p>
 </header>
 <main class="band">
 <section>
@@ -92,7 +92,7 @@ const SHAPES = [
   ['BEAM', '別々の形のすき間（3 px）', ['30,150 230,150 230,160 30,160', '30,100 128.5,100 128.5,130 30,130', '131.5,100 230,100 230,130 131.5,130']],
 ];
 const MODES = [
-  ['simple', '描く位置と長さだけ', '輪郭が中心の筆（辺に垂直）。長さ＝縁取り部分の中心（面積÷サイズ）。角は回さず、はみ出しも切らない。'],
+  ['simple', '描く位置と長さだけ', '輪郭が中心の筆（辺に垂直）。長さ＝縁取り部分の中心（面積÷サイズ）。凸の角では角の点を中心に回り、四角い角の外形まで届く（角は丸くしない）。はみ出しは切らない。'],
 ];
 const $ = id => document.getElementById(id);
 const cv = $('cv'), ctx = cv.getContext('2d');
@@ -124,13 +124,18 @@ function build(name) {
 //    in the order the pen reaches it;
 // 3. the spill cut of Pixar 2023 3.3: within a curve, cut at its medial axis (the pen reaches a point only if its foot
 //    is the point's nearest point of the curve); cut where it meets any other curve.
+// The page shows only 'simple' (the user's simplification, 12/16): rules 1 and 2, no spill cut; at a convex corner the
+// pen turns about the corner point out to the square (mitre) corner - the contour moved out by the size, edges extended.
 function makeBorder(li, R) {
   const P = geo.loops[li], n = P.length, own0 = geo.base[li], E = geo.E, fill = geo.fill;
-  let mnx = 1e9, mny = 1e9, mxx = -1e9, mxy = -1e9; P.forEach(p => { mnx = Math.min(mnx, p[0]); mny = Math.min(mny, p[1]); mxx = Math.max(mxx, p[0]); mxy = Math.max(mxy, p[1]); });
-  const x0 = Math.max(0, Math.floor(mnx - R - 1)) * SS, y0 = Math.max(0, Math.floor(mny - R - 1)) * SS;
-  const x1 = Math.min(W, Math.ceil(mxx + R + 1)) * SS, y1 = Math.min(H, Math.ceil(mxy + R + 1)) * SS;
   const T = [], Ln = [], nr = [];
   for (let i = 0; i < n; i++) { const a = P[i], b = P[(i + 1) % n], dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy); Ln.push(l); T.push(l > 1e-12 ? [dx / l, dy / l] : [1, 0]); nr.push(l > 1e-12 ? [dy / l, -dx / l] : [0, 0]); }
+  const turn = i => { let j = (i + 1) % n; while (Ln[j] <= 1e-12) j = (j + 1) % n; return [j, Math.atan2(nr[i][0] * nr[j][1] - nr[i][1] * nr[j][0], nr[i][0] * nr[j][0] + nr[i][1] * nr[j][1])]; };
+  let reach = R;   // the square corner reaches R / cos(th / 2) from the corner point
+  if (st.mode === 'simple') for (let i = 0; i < n; i++) { if (Ln[i] <= 1e-12) continue; const th = turn(i)[1]; if (th > 1e-9) reach = Math.max(reach, R / Math.cos(th / 2)); }
+  let mnx = 1e9, mny = 1e9, mxx = -1e9, mxy = -1e9; P.forEach(p => { mnx = Math.min(mnx, p[0]); mny = Math.min(mny, p[1]); mxx = Math.max(mxx, p[0]); mxy = Math.max(mxy, p[1]); });
+  const x0 = Math.max(0, Math.floor(mnx - reach - 1)) * SS, y0 = Math.max(0, Math.floor(mny - reach - 1)) * SS;
+  const x1 = Math.min(W, Math.ceil(mxx + reach + 1)) * SS, y1 = Math.min(H, Math.ceil(mxy + reach + 1)) * SS;
   const dself = (px, py) => { let dm = Infinity; for (let e = 0; e < n; e++) { if (Ln[e] <= 1e-12) continue; const a = P[e], dx = T[e][0] * Ln[e], dy = T[e][1] * Ln[e];
     let t = ((px - a[0]) * dx + (py - a[1]) * dy) / (Ln[e] * Ln[e]); t = t < 0 ? 0 : t > 1 ? 1 : t; dm = Math.min(dm, Math.hypot(px - a[0] - t * dx, py - a[1] - t * dy)); } return dm; };
   const clear = (fx, fy, px, py) => { for (let e = 0; e < E.length; e++) { if (e >= own0 && e < own0 + n) continue; const [cx, cy, dx, dy] = E[e];
@@ -143,16 +148,19 @@ function makeBorder(li, R) {
   const ks = [], taus = [];
   for (let sy = y0; sy < y1; sy++) { const py = (sy + 0.5) / SS;
     for (let sx = x0; sx < x1; sx++) { if (fill[sy * WS + sx]) continue; const px = (sx + 0.5) / SS, ds = dself(px, py);
-      if (ds > R) continue;
+      if (ds > reach) continue;
       let tau = Infinity, t0 = 0;
       for (let i = 0; i < n; i++) {
         if (Ln[i] <= 1e-12) continue;
         const a = P[i], qx = px - a[0], qy = py - a[1], s = qx * T[i][0] + qy * T[i][1], d = qx * nr[i][0] + qy * nr[i][1];
         if (s >= 0 && s <= Ln[i] && Math.abs(d) <= R && (simple || (walls ? d >= 0 && wallFree(a[0] + s * T[i][0], a[1] + s * T[i][1], px, py, i, -1) : Math.abs(d) <= ds + 1e-9) && clear(a[0] + s * T[i][0], a[1] + s * T[i][1], px, py)) && t0 + s < tau) tau = t0 + s;
         t0 += Ln[i];
-        let j = (i + 1) % n; while (Ln[j] <= 1e-12) j = (j + 1) % n;
-        const th = Math.atan2(nr[i][0] * nr[j][1] - nr[i][1] * nr[j][0], nr[i][0] * nr[j][0] + nr[i][1] * nr[j][1]);
-        if (th > 1e-9 && !simple) {
+        const [j, th] = turn(i);
+        if (th > 1e-9 && simple) {   // convex: the pen turns about the corner point and reaches the square (mitre) corner
+          const v = P[j], wx = px - v[0], wy = py - v[1], phi = Math.atan2(nr[i][0] * wy - nr[i][1] * wx, nr[i][0] * wx + nr[i][1] * wy);
+          if (phi >= 0 && phi <= th && wx * nr[i][0] + wy * nr[i][1] <= R && wx * nr[j][0] + wy * nr[j][1] <= R && t0 + 0.5 * R * phi < tau) tau = t0 + 0.5 * R * phi;
+          t0 += 0.5 * R * th;
+        } else if (th > 1e-9) {
           const v = P[j], wx = px - v[0], wy = py - v[1], r = Math.hypot(wx, wy), phi = Math.atan2(nr[i][0] * wy - nr[i][1] * wx, nr[i][0] * wx + nr[i][1] * wy);
           if (r <= R && phi >= 0 && phi <= th && (walls ? wallFree(v[0], v[1], px, py, i, j) : r <= ds + 1e-9) && t0 + 0.5 * R * phi < tau && clear(v[0], v[1], px, py)) tau = t0 + 0.5 * R * phi;
           t0 += 0.5 * R * th;
