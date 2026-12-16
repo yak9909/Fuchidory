@@ -23,11 +23,19 @@ import lab
 
 SIMPLE = True   # --mode simple (the user's simplification, 12/16): only rules 1 and 2, no spill cut; at a convex
                 # corner the pen turns about the corner point out to the square (mitre) corner, so the corner is filled
+OUTWARD = False  # --mode outward (the user's request, 12/16 night; the page shows this): SIMPLE, but along an edge the
+                 # pen draws nothing opposite to the normal (the inside); nothing stops it (no walls, no owner)
+BAND = False    # --mode band (the user's proposal, 12/16 night): each edge paints a band in its normal direction only
+                # (outward, width R); at a convex corner the band runs on past the corner point up to the corner's
+                # bisector, so the square corner (a sharp tip too) is split cleanly in two between the two edges; the
+                # pen does not turn. Bands that overlap other bands are not cut, just laid over (first reached).
+STOP = True     # --stop on|off (band only, an option): a band stops where it meets the fill (any contour)
 WALLS = False   # --mode walls (the user's question, 12/16): no owner; every other contour edge, own or not, is a wall
-ROUND = False   # --tip round (the user's round-tip mode, 12/17; simple only): the trim length is the original contour's
-                # length (a convex corner's turn counts 0, so the corner comes out all at once when the end passes it);
-                # the trim end is the contour point at that length; a disc of radius = the size centred on it and one on the start point are
-                # added; a convex corner is round too (radius = the size about the corner point). Nothing else. (The flat tip is the behaviour at tag fd2lab-flat-tip.)
+PIVOT = False   # --pivot on (the user's request, 12/17; outward only): at a concave corner the pen turns about X, the
+                # crossing of the two edges' outer lines (the far vertex of the region where the two bands overlap).
+                # The previous edge's pen stops at F1, X's foot on it; the pen, a line through X, then turns while its
+                # foot slides along the contour F1 -> corner point -> F2 (X's foot on the next edge), sweeping the
+                # quadrilateral X F1 v F2; the next edge's pen goes on from F2. The overlap counts in the length.
 
 
 def parse(argv=None):
@@ -36,8 +44,9 @@ def parse(argv=None):
     a.add_argument('--w', type=int, required=True); a.add_argument('--h', type=int, required=True)
     a.add_argument('--size', type=float, default=16); a.add_argument('--trimEnd', type=float, default=1)
     a.add_argument('--out'); a.add_argument('--ss', type=int, default=3); a.add_argument('--frames', type=int, default=0)
-    a.add_argument('--mode', choices=['simple', 'pixar', 'walls'], default='simple')
-    a.add_argument('--tip', choices=['flat', 'round'], default='flat')
+    a.add_argument('--mode', choices=['simple', 'outward', 'band', 'pixar', 'walls'], default='simple')
+    a.add_argument('--stop', choices=['on', 'off'], default='on')
+    a.add_argument('--pivot', choices=['on', 'off'], default='off')
     return a.parse_args(argv)
 
 
@@ -93,15 +102,28 @@ class Border:
         tau = np.full(X.shape, np.inf)
         T = np.roll(P, -1, 0) - P; L = np.hypot(*T.T); t = T / np.maximum(L, 1e-12)[:, None]
         nrm = np.stack([t[:, 1], -t[:, 0]], 1)                  # away from the fill
+        valid = [i for i in range(n) if L[i] > 1e-12]
+        nxt = {valid[k]: valid[(k + 1) % len(valid)] for k in range(len(valid))}
+        cut_end = {i: 0.0 for i in valid}; cut_start = {i: 0.0 for i in valid}; Xc = {}
+        if PIVOT:
+            for i in valid:
+                j = nxt[i]
+                th = math.atan2(nrm[i, 0] * nrm[j, 1] - nrm[i, 1] * nrm[j, 0], nrm[i] @ nrm[j])
+                if th < -1e-9:   # concave: X = v + R (n_i + n_j) / (1 + n_i.n_j), the outer lines' crossing
+                    v = P[j]; w = R * (nrm[i] + nrm[j]) / (1 + nrm[i] @ nrm[j])
+                    Xc[i] = v + w
+                    cut_end[i] = -(w @ t[i])                    # F1 is this far before v on edge i
+                    cut_start[j] = w @ t[j]                     # F2 is this far after v on edge j
         t0 = 0.0
         for i in range(n):
             if L[i] <= 1e-12:
                 continue
             a = P[i]
             s = (X - a[0]) * t[i, 0] + (Y - a[1]) * t[i, 1]; d = (X - a[0]) * nrm[i, 0] + (Y - a[1]) * nrm[i, 1]
-            ok = (s >= 0) & (s <= L[i]) & (np.abs(d) <= R)
+            ok = (s >= cut_start[i]) & (s <= L[i] - cut_end[i]) & (np.abs(d) <= R)
             if SIMPLE:
-                pass
+                if OUTWARD:
+                    ok &= d >= 0                                # nothing opposite to the normal
             elif not WALLS:
                 ok &= np.abs(d) <= dself + 1e-9                 # Pixar: cut at the own medial axis
             else:
@@ -120,17 +142,27 @@ class Border:
             while L[j] <= 1e-12:
                 j = (j + 1) % n
             th = math.atan2(nrm[i, 0] * nrm[j, 1] - nrm[i, 1] * nrm[j, 0], nrm[i, 0] * nrm[j, 0] + nrm[i, 1] * nrm[j, 1])
+            if i in Xc:   # concave, PIVOT: the quadrilateral X F1 v F2, ordered by the foot of the line X -> point
+                v = P[j]; xc = Xc[i]
+                si = (X - P[i][0]) * t[i, 0] + (Y - P[i][1]) * t[i, 1]; di = (X - P[i][0]) * nrm[i, 0] + (Y - P[i][1]) * nrm[i, 1]
+                sj = (X - v[0]) * t[j, 0] + (Y - v[1]) * t[j, 1]; dj = (X - v[0]) * nrm[j, 0] + (Y - v[1]) * nrm[j, 1]
+                ok = (di >= 0) & (dj >= 0) & (si >= L[i] - cut_end[i]) & (sj <= cut_start[j])
+                k = np.where(ok)[0]
+                with np.errstate(divide='ignore', invalid='ignore'):
+                    li = R / (R - di[k]); fx = xc[0] + li * (X[k] - xc[0]); fy = xc[1] + li * (Y[k] - xc[1])
+                    fsi = (fx - P[i][0]) * t[i, 0] + (fy - P[i][1]) * t[i, 1]     # foot on edge i's line
+                    lj = R / (R - dj[k]); gx_ = xc[0] + lj * (X[k] - xc[0]); gy_ = xc[1] + lj * (Y[k] - xc[1])
+                    fsj = (gx_ - v[0]) * t[j, 0] + (gy_ - v[1]) * t[j, 1]         # foot on edge j's line
+                on_i = np.isfinite(fsi) & (fsi <= L[i])
+                tk = np.where(on_i, t0 - L[i] + fsi, t0 + np.where(np.isfinite(fsj), fsj, cut_start[j]))
+                tau[k] = np.minimum(tau[k], tk)
             if th > 1e-9 and SIMPLE:   # convex: the pen turns about the corner point and reaches the square corner
                 v = P[j]; wx, wy = X - v[0], Y - v[1]           # (the mitre: the contour moved out by R, edges extended)
                 phi = np.arctan2(nrm[i, 0] * wy - nrm[i, 1] * wx, nrm[i, 0] * wx + nrm[i, 1] * wy)
                 ok = (phi >= 0) & (phi <= th) & (wx * nrm[i, 0] + wy * nrm[i, 1] <= R) & (wx * nrm[j, 0] + wy * nrm[j, 1] <= R)
                 k = np.where(ok)[0]
-                if ROUND:   # contour length: the corner has none, it comes out at once; round like the tip's disc
-                    k = k[np.hypot(wx[k], wy[k]) <= R]
-                    tau[k] = np.minimum(tau[k], t0)
-                else:
-                    tau[k] = np.minimum(tau[k], t0 + 0.5 * R * phi[k])   # order only; the length is area / R
-                    t0 += 0.5 * R * th
+                tau[k] = np.minimum(tau[k], t0 + 0.5 * R * phi[k])   # order only; the length is area / R
+                t0 += 0.5 * R * th
             elif th > 1e-9:                                     # convex: the pen turns about the corner point
                 v = P[j]; wx, wy = X - v[0], Y - v[1]; r = np.hypot(wx, wy)
                 phi = np.arctan2(nrm[i, 0] * wy - nrm[i, 1] * wx, nrm[i, 0] * wx + nrm[i, 1] * wy)
@@ -148,33 +180,96 @@ class Border:
         self.order = np.where(reach)[0][np.argsort(tau[reach], kind='stable')]
         self.cell = 1.0 / (ss * ss)                             # area of a sub-sample, px^2
         self.length = len(self.order) * self.cell / R           # the border's centre-line length
-        self.tau, self.X, self.Y = tau, X, Y
-        keep = L > 1e-12
-        self.cum = np.concatenate([[0.0], np.cumsum(L[keep])]); self.seg = [(P[i], t[i]) for i in range(n) if keep[i]]
-        self.perim = float(self.cum[-1])
-
-    def tip(self, frac):
-        """the contour point at length frac * perimeter (from the first vertex, along the contour)"""
-        Lf = frac * self.perim
-        k = min(int(np.searchsorted(self.cum, Lf, side='right')) - 1, len(self.seg) - 1)
-        a, tt = self.seg[k]
-        return a + (Lf - self.cum[k]) * tt
 
     def shown(self, frac):
-        """the sub-samples shown at trim end `frac`: the first frac of the border's area, i.e. of its centre line;
-        ROUND: those the pen reached by contour length frac * perimeter, plus the disc of radius R at the trim end"""
-        if ROUND:
-            if frac <= 0:
-                return np.zeros(0, np.int64)
-            c = self.tip(frac); c0 = self.tip(0.0)   # the disc at both ends: the trim end and the start
-            k = (self.tau <= frac * self.perim + 1e-9) | (np.hypot(self.X - c[0], self.Y - c[1]) <= self.R) \
-                | (np.hypot(self.X - c0[0], self.Y - c0[1]) <= self.R)
-            return np.where(k)[0]
+        """the sub-samples shown at trim end `frac`: the first frac of the border's area, i.e. of its centre line"""
+        return self.order[:int(round(frac * len(self.order)))]
+
+
+def blocked(edges, fx, fy, X, Y, eps=1e-7):
+    """the segment (fx, fy) -> (X, Y) meets one of `edges` (E, 4) anywhere but at its start (fx, fy): touching a vertex
+    or running along an edge counts (closed test), so a pen through a vertex or along a side cannot slip through"""
+    hit = np.zeros(np.broadcast(X, fx).shape, bool)
+    rx = X - fx; ry = Y - fy; rl = np.maximum(np.hypot(rx, ry), 1e-300)
+    for cx, cy, dx, dy in edges:
+        ex, ey = dx - cx, dy - cy; el = math.hypot(ex, ey)
+        if el <= 1e-12:
+            continue
+        qx = cx - fx; qy = cy - fy
+        den = rx * ey - ry * ex
+        par = np.abs(den) <= 1e-12 * rl * el
+        with np.errstate(divide='ignore', invalid='ignore'):
+            u = (qx * ey - qy * ex) / den; v = (qx * ry - qy * rx) / den
+        hit |= ~par & (u * rl > eps) & (u <= 1 + 1e-12) & (v >= -1e-12) & (v <= 1 + 1e-12)
+        col = par & (np.abs(qx * ry - qy * rx) <= 1e-9 * rl)          # parallel and on the same line
+        if col.any():
+            with np.errstate(divide='ignore', invalid='ignore', under='ignore'):
+                tc = (qx * rx + qy * ry) / rl**2; td = ((dx - fx) * rx + (dy - fy) * ry) / rl**2
+            hit |= col & (np.maximum(np.minimum(tc, td), eps / rl) <= np.minimum(np.maximum(tc, td), 1))
+    return hit
+
+
+class BandBorder:
+    """--mode band: per edge, the band in the normal direction (0 <= d <= R) over the edge; at a convex end it runs on
+    past the corner point while the point is on this edge's side of the corner's bisector (w.n_i >= w.n_j: the half
+    of the square corner bounded by this edge's offset line), at a concave end it stops at the corner point (the bands
+    overlap there and are laid over, not cut). Order: along the edge, from the start of its band to its end; the length
+    is the area / R as before. STOP: the pen (foot on the edge's line -> point, along the normal) stops at any contour."""
+    def __init__(self, P, R, others, W, H, ss, fill):
+        P = np.asarray(P, np.float64); n = len(P); self.R = R
+        T = np.roll(P, -1, 0) - P; L = np.hypot(*T.T); t = T / np.maximum(L, 1e-12)[:, None]
+        nrm = np.stack([t[:, 1], -t[:, 0]], 1)                  # away from the fill
+        valid = [i for i in range(n) if L[i] > 1e-12]
+        nxt = {valid[k]: valid[(k + 1) % len(valid)] for k in range(len(valid))}
+        prv = {valid[k]: valid[k - 1] for k in range(len(valid))}
+        turn = lambda i, j: math.atan2(nrm[i, 0] * nrm[j, 1] - nrm[i, 1] * nrm[j, 0], nrm[i] @ nrm[j])
+        ext_end, ext_start, tip = {}, {}, R
+        for i in valid:
+            j, p = nxt[i], prv[i]
+            th = turn(i, j)   # convex end: the square corner's tip w = R (n_i + n_j) / (1 + n_i.n_j); its reach along t_i
+            ext_end[i] = max(0.0, R * (nrm[i] + nrm[j]) @ t[i] / (1 + nrm[i] @ nrm[j])) if th > 1e-9 else 0.0
+            th0 = turn(p, i)
+            ext_start[i] = max(0.0, -R * (nrm[p] + nrm[i]) @ t[i] / (1 + nrm[p] @ nrm[i])) if th0 > 1e-9 else 0.0
+            if th > 1e-9:
+                tip = max(tip, R / math.cos(th / 2))
+        x0 = max(0, int(math.floor(P[:, 0].min() - tip - 1))); x1 = min(W, int(math.ceil(P[:, 0].max() + tip + 1)))
+        y0 = max(0, int(math.floor(P[:, 1].min() - tip - 1))); y1 = min(H, int(math.ceil(P[:, 1].max() + tip + 1)))
+        self.box = (x0, y0, x1, y1)
+        gy, gx = np.mgrid[y0 * ss:y1 * ss, x0 * ss:x1 * ss]
+        out = ~fill[y0 * ss:y1 * ss, x0 * ss:x1 * ss]
+        X = (gx + 0.5) / ss; Y = (gy + 0.5) / ss
+        X, Y = X[out], Y[out]; self.idx = (gy[out], gx[out])
+        own = np.array([[a[0], a[1], b[0], b[1]] for a, b in zip(P, np.roll(P, -1, 0))])
+        oth = np.array([[a[0], a[1], b[0], b[1]] for Q in others for a, b in zip(Q, np.roll(np.asarray(Q), -1, 0))]).reshape(-1, 4)
+        tau = np.full(X.shape, np.inf); base = 0.0
+        for i in valid:
+            a = P[i]; e = P[(i + 1) % n]; j, p = nxt[i], prv[i]
+            s = (X - a[0]) * t[i, 0] + (Y - a[1]) * t[i, 1]; d = (X - a[0]) * nrm[i, 0] + (Y - a[1]) * nrm[i, 1]
+            ok = (d >= 0) & (d <= R) & (s >= -ext_start[i]) & (s <= L[i] + ext_end[i])
+            if ext_end[i] > 0:     # past the end: this edge's half of the square corner
+                wx, wy = X - e[0], Y - e[1]
+                ok &= (s <= L[i]) | (wx * nrm[i, 0] + wy * nrm[i, 1] >= wx * nrm[j, 0] + wy * nrm[j, 1])
+            if ext_start[i] > 0:   # before the start: this edge's half of the corner at its start
+                wx, wy = X - a[0], Y - a[1]
+                ok &= (s >= 0) | (wx * nrm[i, 0] + wy * nrm[i, 1] >= wx * nrm[p, 0] + wy * nrm[p, 1])
+            k = np.where(ok)[0]
+            if STOP and k.size:
+                wl_ = np.concatenate([np.delete(own, i, 0), oth]) if len(oth) else np.delete(own, i, 0)
+                k = k[~blocked(wl_, a[0] + s[k] * t[i, 0], a[1] + s[k] * t[i, 1], X[k], Y[k])]
+            tau[k] = np.minimum(tau[k], base + ext_start[i] + s[k])
+            base += ext_start[i] + L[i] + ext_end[i]
+        r = np.isfinite(tau)
+        self.order = np.where(r)[0][np.argsort(tau[r], kind='stable')]
+        self.cell = 1.0 / (ss * ss); self.length = len(self.order) * self.cell / R
+
+    def shown(self, frac):
         return self.order[:int(round(frac * len(self.order)))]
 
 
 def borders(loops, R, W, H, ss, fill):
     loops = [np.asarray(l, np.float64) for l in loops if len(l) >= 3]
+    if BAND:
+        return [BandBorder(l, R, [o for j, o in enumerate(loops) if j != i], W, H, ss, fill) for i, l in enumerate(loops)]
     return [Border(l, R, [o for j, o in enumerate(loops) if j != i], W, H, ss, fill) for i, l in enumerate(loops)]
 
 
@@ -186,10 +281,11 @@ def render(bs, W, H, ss, frac):
 
 
 def main():
-    global SIMPLE, WALLS, ROUND
+    global SIMPLE, WALLS, BAND, STOP, OUTWARD, PIVOT
     args = parse()
-    SIMPLE, WALLS = args.mode == 'simple', args.mode == 'walls'
-    ROUND = SIMPLE and args.tip == 'round'
+    SIMPLE, WALLS, BAND, STOP = args.mode in ('simple', 'outward'), args.mode == 'walls', args.mode == 'band', args.stop == 'on'
+    OUTWARD = args.mode == 'outward'
+    PIVOT = OUTWARD and args.pivot == 'on'
     loops = lab.with_holes(lab.loops_of(args))
     W, H, ss, R = args.w, args.h, args.ss, args.size
     fill = fill_ss(loops, W, H, ss)
