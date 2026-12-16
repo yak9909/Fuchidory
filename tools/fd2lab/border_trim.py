@@ -27,7 +27,7 @@ WALLS = False   # --mode walls (the user's question, 12/16): no owner; every oth
 ROUND = False   # --tip round (the user's round-tip mode, 12/17; simple only): the trim length is the original contour's
                 # length (a convex corner's turn counts 0, so the corner comes out all at once when the end passes it);
                 # the trim end is the contour point at that length, and a disc of radius = the size centred on it is
-                # added. Nothing else. (The flat tip is the behaviour at tag fd2lab-flat-tip.)
+                # added; a convex corner is round too (radius = the size about the corner point). Nothing else. (The flat tip is the behaviour at tag fd2lab-flat-tip.)
 
 
 def parse(argv=None):
@@ -125,7 +125,8 @@ class Border:
                 phi = np.arctan2(nrm[i, 0] * wy - nrm[i, 1] * wx, nrm[i, 0] * wx + nrm[i, 1] * wy)
                 ok = (phi >= 0) & (phi <= th) & (wx * nrm[i, 0] + wy * nrm[i, 1] <= R) & (wx * nrm[j, 0] + wy * nrm[j, 1] <= R)
                 k = np.where(ok)[0]
-                if ROUND:   # contour length: the corner has none, it comes out at once
+                if ROUND:   # contour length: the corner has none, it comes out at once; round like the tip's disc
+                    k = k[np.hypot(wx[k], wy[k]) <= R]
                     tau[k] = np.minimum(tau[k], t0)
                 else:
                     tau[k] = np.minimum(tau[k], t0 + 0.5 * R * phi[k])   # order only; the length is area / R

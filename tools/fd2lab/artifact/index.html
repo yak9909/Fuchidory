@@ -18,7 +18,7 @@ h1{font:700 clamp(26px,5vw,40px)/1.05 "Space Grotesk","Noto Sans JP",sans-serif;
 .top{background:var(--acc);color:#fff}
 .top p{margin:0;max-width:70ch;font-size:15px}
 main{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:20px;max-width:1240px;margin:0 auto}
-@media(max-width:820px){main{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:820px){main{grid-template-columns:minmax(0,1fr)}main>section.ctl{order:-1}.ctl .note,.ctl .mode span span{display:none}.ctl label{margin:6px 0 2px}.modes{grid-template-columns:1fr 1fr}}
 .view{position:relative;background:var(--mist);border-radius:8px;overflow:hidden;touch-action:manipulation}
 canvas#cv{display:block;width:100%;height:auto;image-rendering:pixelated;cursor:crosshair}
 .busy{position:absolute;inset:0;display:none;place-items:center;background:color-mix(in srgb,var(--bg) 70%,transparent);font-weight:600}
@@ -30,6 +30,7 @@ select{width:100%;min-height:44px;padding:8px 10px;border:1px solid var(--line);
 input[type=range]{width:100%;height:44px;accent-color:var(--acc)}
 .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 .row output{font:600 16px "Space Grotesk",sans-serif;min-width:4.5em}
+.row input[type=range]{flex:1;width:auto}
 button{min-height:44px;padding:8px 16px;border:0;border-radius:8px;background:var(--acc);color:#fff;font-weight:600;cursor:pointer}
 button.ghost{background:transparent;color:var(--ink);border:1px solid var(--line)}
 :focus-visible{outline:3px solid var(--acc);outline-offset:2px}
@@ -51,7 +52,7 @@ button.ghost{background:transparent;color:var(--ink);border:1px solid var(--line
 <body>
 <header class="band top">
 <h1>縁取りトリミングの試し</h1>
-<p>縁取りは元の形の輪郭が中心（筆の半分は塗りの下）。凸の角は四角い角の外形まで埋める。はみ出しの切りは入れていない。先端が平らなときは、長さは縁取り部分の中心（面積÷サイズ）で、筆が角を回る。先端が丸いときは、長さは元の輪郭の長さで、角はまとめて出て、先端にサイズと同じ丸を足す。</p>
+<p>縁取りは元の形の輪郭が中心（筆の半分は塗りの下）。はみ出しの切りは入れていない。先端が平らなときは、長さは縁取り部分の中心（面積÷サイズ）で、凸の角は筆が回って四角い角の外形まで埋める。先端が丸いときは、長さは元の輪郭の長さで、凸の角は丸く、角を過ぎるとまとめて出て、先端にサイズと同じ丸を足す。</p>
 </header>
 <main class="band">
 <section>
@@ -67,7 +68,7 @@ button.ghost{background:transparent;color:var(--ink);border:1px solid var(--line
 <div class="stats"><div><b id="smed">-</b><span>ふだん（中央値）</span></div><div><b id="smax">-</b><span>最も多い歩</span></div><div><b id="smin">-</b><span>最も少ない歩</span></div></div>
 </div>
 </section>
-<section>
+<section class="ctl">
 <label for="shape">形</label>
 <select id="shape"></select>
 <label for="size">サイズ（縁取りの幅）</label>
@@ -93,7 +94,7 @@ const SHAPES = [
 ];
 const MODES = [
   ['simple', '先端が平ら（ターニングポイント）', '輪郭が中心の筆（辺に垂直）。長さ＝縁取り部分の中心（面積÷サイズ）。凸の角では角の点を中心に回り、四角い角の外形まで届く（角は丸くしない）。はみ出しは切らない。'],
-  ['round', '先端が丸い', '描く範囲は上と同じ。長さ＝元の輪郭の長さ（凸の角を回る分は長さ 0 で、角を過ぎるとまとめて出る）。先端（輪郭の上の、その長さの点）を中心に、縁取りと同じサイズの丸を足す。'],
+  ['round', '先端が丸い', '描く範囲は上と同じ。長さ＝元の輪郭の長さ（凸の角を回る分は長さ 0 で、角を過ぎるとまとめて出る）。先端（輪郭の上の、その長さの点）を中心に、縁取りと同じサイズの丸を足す。凸の角も、角の点を中心にした同じサイズの丸。'],
 ];
 const $ = id => document.getElementById(id);
 const cv = $('cv'), ctx = cv.getContext('2d');
@@ -161,7 +162,7 @@ function makeBorder(li, R) {
         if (th > 1e-9 && simple) {   // convex: the pen turns about the corner point and reaches the square (mitre) corner
           const v = P[j], wx = px - v[0], wy = py - v[1], phi = Math.atan2(nr[i][0] * wy - nr[i][1] * wx, nr[i][0] * wx + nr[i][1] * wy);
           const inC = phi >= 0 && phi <= th && wx * nr[i][0] + wy * nr[i][1] <= R && wx * nr[j][0] + wy * nr[j][1] <= R;
-          if (round) { if (inC && t0 < tau) tau = t0; }   // contour length: the corner has none, it comes out at once
+          if (round) { if (inC && wx * wx + wy * wy <= R * R && t0 < tau) tau = t0; }   // round, like the tip's disc   // contour length: the corner has none, it comes out at once
           else { if (inC && t0 + 0.5 * R * phi < tau) tau = t0 + 0.5 * R * phi; t0 += 0.5 * R * th; }
         } else if (th > 1e-9) {
           const v = P[j], wx = px - v[0], wy = py - v[1], r = Math.hypot(wx, wy), phi = Math.atan2(nr[i][0] * wy - nr[i][1] * wx, nr[i][0] * wx + nr[i][1] * wy);
