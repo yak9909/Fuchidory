@@ -36,6 +36,11 @@ PIVOT = False   # --pivot on (the user's request, 12/17; outward only): at a con
                 # The previous edge's pen stops at F1, X's foot on it; the pen, a line through X, then turns while its
                 # foot slides along the contour F1 -> corner point -> F2 (X's foot on the next edge), sweeping the
                 # quadrilateral X F1 v F2; the next edge's pen goes on from F2. The overlap counts in the length.
+                # The flat tip = --mode outward --pivot on (tag fd2lab-flat-tip).
+ROUND = False   # --tip round (the round tip, tag fd2lab-round-tip; = --mode simple, the pen centred on the contour): the
+                # trim length is the original contour's length (a convex corner counts 0 and comes out at once when the
+                # end passes it); a convex corner is round (radius = the size about the corner point); a disc of radius
+                # = the size is added at both ends (the start point and the contour point at the trim length).
 
 
 def parse(argv=None):
@@ -47,6 +52,7 @@ def parse(argv=None):
     a.add_argument('--mode', choices=['simple', 'outward', 'band', 'pixar', 'walls'], default='simple')
     a.add_argument('--stop', choices=['on', 'off'], default='on')
     a.add_argument('--pivot', choices=['on', 'off'], default='off')
+    a.add_argument('--tip', choices=['flat', 'round'], default='flat')
     return a.parse_args(argv)
 
 
@@ -161,8 +167,12 @@ class Border:
                 phi = np.arctan2(nrm[i, 0] * wy - nrm[i, 1] * wx, nrm[i, 0] * wx + nrm[i, 1] * wy)
                 ok = (phi >= 0) & (phi <= th) & (wx * nrm[i, 0] + wy * nrm[i, 1] <= R) & (wx * nrm[j, 0] + wy * nrm[j, 1] <= R)
                 k = np.where(ok)[0]
-                tau[k] = np.minimum(tau[k], t0 + 0.5 * R * phi[k])   # order only; the length is area / R
-                t0 += 0.5 * R * th
+                if ROUND:   # contour length: the corner has none, it comes out at once; round like the end discs
+                    k = k[np.hypot(wx[k], wy[k]) <= R]
+                    tau[k] = np.minimum(tau[k], t0)
+                else:
+                    tau[k] = np.minimum(tau[k], t0 + 0.5 * R * phi[k])   # order only; the length is area / R
+                    t0 += 0.5 * R * th
             elif th > 1e-9:                                     # convex: the pen turns about the corner point
                 v = P[j]; wx, wy = X - v[0], Y - v[1]; r = np.hypot(wx, wy)
                 phi = np.arctan2(nrm[i, 0] * wy - nrm[i, 1] * wx, nrm[i, 0] * wx + nrm[i, 1] * wy)
@@ -180,9 +190,28 @@ class Border:
         self.order = np.where(reach)[0][np.argsort(tau[reach], kind='stable')]
         self.cell = 1.0 / (ss * ss)                             # area of a sub-sample, px^2
         self.length = len(self.order) * self.cell / R           # the border's centre-line length
+        self.tau, self.X, self.Y = tau, X, Y
+        keep = L > 1e-12
+        self.cum = np.concatenate([[0.0], np.cumsum(L[keep])]); self.seg = [(P[i], t[i]) for i in range(n) if keep[i]]
+        self.perim = float(self.cum[-1])
+
+    def tip(self, frac):
+        """the contour point at length frac * perimeter (from the first vertex, along the contour)"""
+        Lf = frac * self.perim
+        k = min(int(np.searchsorted(self.cum, Lf, side='right')) - 1, len(self.seg) - 1)
+        a, tt = self.seg[k]
+        return a + (Lf - self.cum[k]) * tt
 
     def shown(self, frac):
-        """the sub-samples shown at trim end `frac`: the first frac of the border's area, i.e. of its centre line"""
+        """the sub-samples shown at trim end `frac`: the first frac of the border's area, i.e. of its centre line;
+        ROUND: those the pen reached by contour length frac * perimeter, plus a disc of radius R at both ends"""
+        if ROUND:
+            if frac <= 0:
+                return np.zeros(0, np.int64)
+            c = self.tip(frac); c0 = self.tip(0.0)
+            k = (self.tau <= frac * self.perim + 1e-9) | (np.hypot(self.X - c[0], self.Y - c[1]) <= self.R) \
+                | (np.hypot(self.X - c0[0], self.Y - c0[1]) <= self.R)
+            return np.where(k)[0]
         return self.order[:int(round(frac * len(self.order)))]
 
 
@@ -281,11 +310,12 @@ def render(bs, W, H, ss, frac):
 
 
 def main():
-    global SIMPLE, WALLS, BAND, STOP, OUTWARD, PIVOT
+    global SIMPLE, WALLS, BAND, STOP, OUTWARD, PIVOT, ROUND
     args = parse()
     SIMPLE, WALLS, BAND, STOP = args.mode in ('simple', 'outward'), args.mode == 'walls', args.mode == 'band', args.stop == 'on'
     OUTWARD = args.mode == 'outward'
     PIVOT = OUTWARD and args.pivot == 'on'
+    ROUND = args.mode == 'simple' and args.tip == 'round'
     loops = lab.with_holes(lab.loops_of(args))
     W, H, ss, R = args.w, args.h, args.ss, args.size
     fill = fill_ss(loops, W, H, ss)
