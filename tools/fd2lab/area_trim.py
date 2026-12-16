@@ -304,6 +304,23 @@ def disc_shown(c, frac, W, H):
     return out.reshape(c.shape)
 
 
+def tip_shown(c, frac):
+    """the user's round tip (12/16, as stated): Pixar's butt-end trimming as it is, its length measured on the contour
+    (CORNER_LEN = 0), plus a circle of radius R centred on the contour at the trim end. Nothing else"""
+    L = contour_point(c.P, 0.0)[2]
+    s1 = frac * L
+    shown = c.tau <= s1
+    out = np.zeros(c.shape[0] * c.shape[1], np.float32)
+    if frac > 0:
+        hh, ww = c.shape; ss = c.ss
+        iy, ix = np.divmod(c.order, ww)
+        px = c.x0 + (ix + 0.5) / ss; py = c.y0 + (iy + 0.5) / ss
+        q = contour_point(c.P, s1)[0]
+        shown |= (px - q[0]) ** 2 + (py - q[1]) ** 2 <= c.R * c.R
+    out[c.order[shown]] = 1
+    return out.reshape(c.shape)
+
+
 def all_edges(loops):
     E, base = [], []
     for l in loops:
@@ -322,7 +339,8 @@ def make_contours(loops, R, W, H, ss, fill):
 def render(contours, W, H, ss, frac, cap='butt'):
     A = np.zeros((H * ss, W * ss), np.float32)
     for c in contours:
-        s = c.shown(frac) if cap == 'butt' else disc_shown(c, frac, W, H) if cap == 'disc' else round_shown(c, frac); hh, ww = s.shape
+        s = (c.shown(frac) if cap == 'butt' else disc_shown(c, frac, W, H) if cap == 'disc' else tip_shown(c, frac)
+             if cap == 'tip' else round_shown(c, frac)); hh, ww = s.shape
         sub = A[c.y0 * ss:c.y0 * ss + hh, c.x0 * ss:c.x0 * ss + ww]; np.maximum(sub, s, out=sub)
     return A
 
