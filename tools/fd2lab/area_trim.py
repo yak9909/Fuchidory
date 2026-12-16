@@ -116,7 +116,7 @@ def seen(fill, ss, fx, fy, X, Y, cand):
     return out
 
 
-def arrival(loop, R, W, H, ss, fill=None, edges=None, base=0):
+def arrival(loop, R, W, H, ss, fill=None, edges=None, base=0, want_dist=False):
     """for the sub-samples in the loop's reach: when the pen first covers each (the pen's travel: length along edges,
     R/2 * angle at corners - any increasing measure; only the order matters). Returns (y0, x0, tau) over a box"""
     P = np.array(loop, np.float64); n = len(P)
@@ -124,6 +124,11 @@ def arrival(loop, R, W, H, ss, fill=None, edges=None, base=0):
     y0 = max(0, int(math.floor((P[:, 1].min() - R - 1)))); y1 = min(H, int(math.ceil(P[:, 1].max() + R + 1)))
     gx = x0 + (np.arange((x1 - x0) * ss) + 0.5) / ss; gy = y0 + (np.arange((y1 - y0) * ss) + 0.5) / ss
     tau = np.full((len(gy), len(gx)), np.inf)
+    dist = np.zeros((len(gy), len(gx)))   # the distance from the contour of the pen point that reaches it first
+    def put(iy, ix, val, dval):
+        sub = tau[np.ix_(iy, ix)]; dsub = dist[np.ix_(iy, ix)]; better = val < sub
+        sub[better] = val[better]; dsub[better] = dval[better]
+        tau[np.ix_(iy, ix)] = sub; dist[np.ix_(iy, ix)] = dsub
     T = np.roll(P, -1, 0) - P; L = np.hypot(T[:, 0], T[:, 1]); keep = L > 1e-12
     t = np.zeros_like(T); t[keep] = T[keep] / L[keep, None]
     nrm = np.stack([t[:, 1], -t[:, 0]], 1)           # away from the fill (outer loops clockwise, holes the other way)
@@ -148,7 +153,7 @@ def arrival(loop, R, W, H, ss, fill=None, edges=None, base=0):
             elif edges is not None:   # light: leaves the contour outwards only, blocked by any other edge
                 ok &= d >= 0
                 ok &= seen_exact(edges, {base + i}, a[0] + s * t[i, 0], a[1] + s * t[i, 1], X, Y, ok)
-            sub = tau[np.ix_(iy, ix)]; np.minimum(sub, np.where(ok, t0 + s, np.inf), out=sub); tau[np.ix_(iy, ix)] = sub
+            put(iy, ix, np.where(ok, t0 + s, np.inf), np.abs(d))
         t0 += L[i]
         # the corner at the end of edge i: the pen turns from this edge's normal to the next one's
         j = (i + 1) % n
@@ -173,8 +178,10 @@ def arrival(loop, R, W, H, ss, fill=None, edges=None, base=0):
                     ok &= ((di > 0) | (dj > 0)) if th > 0 else ((di > 0) & (dj > 0))
                     ok &= seen_exact(edges, {base + i, base + j}, np.full(X.shape, v[0]), np.full(X.shape, v[1]), X, Y, ok)
                 best = np.minimum(best, np.where(ok, t0 + 0.5 * R * phi, np.inf))
-            sub = tau[np.ix_(iy, ix)]; np.minimum(sub, best, out=sub); tau[np.ix_(iy, ix)] = sub
+            put(iy, ix, best, r)
             t0 += 0.5 * R * abs(th)
+    if want_dist:
+        return y0, x0, tau, dist
     return y0, x0, tau
 
 
@@ -185,7 +192,7 @@ MODE = 'medial'  # 'medial': Pixar 2023's ribbon trimming (own medial axis, othe
 class Contour:
     """one contour: the order of its sub-samples and their running area (in pixels), outside the fill"""
     def __init__(self, loop, R, W, H, ss, fill, edges=None, base=0):
-        self.y0, self.x0, tau = arrival(loop, R, W, H, ss, None, edges if OCCLUDE else None, base)
+        self.y0, self.x0, tau, dist = arrival(loop, R, W, H, ss, None, edges if OCCLUDE else None, base, True)
         hh, ww = tau.shape
         vis = 1.0 - fill[self.y0 * ss:self.y0 * ss + hh, self.x0 * ss:self.x0 * ss + ww]
         idx = np.where(np.isfinite(tau).ravel() & (vis.ravel() > 0))[0]
@@ -194,6 +201,13 @@ class Contour:
         self.cum = np.concatenate([[0.0], np.cumsum(wgt)])   # area before each, in order
         self.order, self.wgt, self.shape = order, wgt, (hh, ww)
         self.total = self.cum[-1]
+        self.R = R
+        # per visible sub-sample (in `order`): v, its place on the border's centre line (area before it / size, as
+        # the centre line's length = the border's area / its width), and d, its distance from the contour
+        self.v = (self.cum[:-1] + 0.5 * wgt) / R
+        self.d = dist.ravel()[order]
+        self.vtot = self.total / R
+        self.table = None
 
     def shown(self, frac):
         """coverage of each sub-sample (box) when the trim end is frac of this contour: the first frac * area, in order"""
@@ -201,6 +215,51 @@ class Contour:
         f = np.clip((target - self.cum[:-1]) / np.maximum(self.wgt, 1e-12), 0, 1)
         out = np.zeros(self.shape[0] * self.shape[1], np.float32); out[self.order] = f * (self.wgt * 0 + 1)
         return out.reshape(self.shape)
+
+
+ROUND_STEPS = 600
+
+
+def capsule(v, d, a, b, R, L):
+    """the visible part of a closed contour's border for the trim window [a, b] (in v, centre-line lengths) with round
+    caps inside the window (Material's CircularDrawingDelegate: the caps lie within the arc; shorter than two caps, a
+    shrunk round block): the band is d in [0, R], its centre line d = R / 2, the caps' radius h = R / 2. A window longer
+    than the loop wraps round (it ends whole at L + 2h, where the two caps have met and filled the waist between them)"""
+    h = 0.5 * R; c = 0.5 * R; span = b - a
+    inside = np.zeros(v.shape, bool)
+    turns = range(-1, int(math.ceil((b + h) / max(L, 1e-9))) + 2)   # (a loop shorter than the caps wraps many times)
+    if span <= 0:
+        return inside
+    if span < 2 * h:   # one dot, growing with the window, at its middle
+        rad = 0.5 * span; mid = a + rad
+        for k in turns:
+            inside |= (v + k * L - mid) ** 2 + (d - c) ** 2 <= rad * rad
+        return inside
+    lo, hi = a + h, b - h
+    for k in turns:
+        u = v + k * L
+        inside |= (u >= lo) & (u <= hi)
+        inside |= (u - lo) ** 2 + (d - c) ** 2 <= h * h
+        inside |= (u - hi) ** 2 + (d - c) ** 2 <= h * h
+    return inside
+
+
+def round_shown(c, frac):
+    """round caps, the trim end frac read through the shown area: the window [0, V] is chosen so that its visible area is
+    frac of the whole (a table of V -> area, V from 0 to L + 2h), so the shown area grows evenly, also while the first dot
+    grows and while the two caps close the waist at the end"""
+    L = c.vtot; h = 0.5 * c.R; vmax = L + 2 * h
+    if c.table is None:
+        Vs = np.linspace(0, vmax, ROUND_STEPS + 1)
+        As = np.array([(c.wgt * capsule(c.v, c.d, 0.0, V, c.R, L)).sum() for V in Vs])
+        As = np.maximum.accumulate(As)
+        c.table = (Vs, As)
+    Vs, As = c.table
+    target = frac * As[-1]
+    V = float(np.interp(target, As, Vs)) if frac < 1 else vmax
+    m = capsule(c.v, c.d, 0.0, V, c.R, L)
+    out = np.zeros(c.shape[0] * c.shape[1], np.float32); out[c.order[m]] = 1
+    return out.reshape(c.shape)
 
 
 def all_edges(loops):
@@ -218,10 +277,10 @@ def make_contours(loops, R, W, H, ss, fill):
     return [Contour(l, R, W, H, ss, fill, E, b) for l, b in zip(loops, base)]
 
 
-def render(contours, W, H, ss, frac):
+def render(contours, W, H, ss, frac, cap='butt'):
     A = np.zeros((H * ss, W * ss), np.float32)
     for c in contours:
-        s = c.shown(frac); hh, ww = s.shape
+        s = c.shown(frac) if cap == 'butt' else round_shown(c, frac); hh, ww = s.shape
         sub = A[c.y0 * ss:c.y0 * ss + hh, c.x0 * ss:c.x0 * ss + ww]; np.maximum(sub, s, out=sub)
     return A
 
