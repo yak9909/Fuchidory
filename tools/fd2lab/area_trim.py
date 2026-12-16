@@ -223,9 +223,11 @@ ROUND_STEPS = 600
 def capsule(v, d, a, b, R, L):
     """the visible part of a closed contour's border for the trim window [a, b] (in v, centre-line lengths) with round
     caps inside the window (Material's CircularDrawingDelegate: the caps lie within the arc; shorter than two caps, a
-    shrunk round block): the band is d in [0, R], its centre line d = R / 2, the caps' radius h = R / 2. A window longer
-    than the loop wraps round (it ends whole at L + 2h, where the two caps have met and filled the waist between them)"""
-    h = 0.5 * R; c = 0.5 * R; span = b - a
+    shrunk round block). The pen is a circle of radius R centred on the contour, half in the fill (the user's drawing
+    position): a cap is that circle, centred at d = 0 (on the contour), radius h = R. Lengths stay those of the border's
+    centre line (v). A window longer than the loop wraps round (it ends whole at L + 2h, where the two caps have met and
+    filled the waist between them)"""
+    h = R; c = 0.0; span = b - a
     inside = np.zeros(v.shape, bool)
     turns = range(-1, int(math.ceil((b + h) / max(L, 1e-9))) + 2)   # (a loop shorter than the caps wraps many times)
     if span <= 0:
@@ -248,7 +250,7 @@ def round_shown(c, frac):
     """round caps, the trim end frac read through the shown area: the window [0, V] is chosen so that its visible area is
     frac of the whole (a table of V -> area, V from 0 to L + 2h), so the shown area grows evenly, also while the first dot
     grows and while the two caps close the waist at the end"""
-    L = c.vtot; h = 0.5 * c.R; vmax = L + 2 * h
+    L = c.vtot; h = c.R; vmax = L + 2 * h   # (the caps: the pen circle, radius R, see capsule)
     if c.table is None:
         Vs = np.linspace(0, vmax, ROUND_STEPS + 1)
         As = np.array([(c.wgt * capsule(c.v, c.d, 0.0, V, c.R, L)).sum() for V in Vs])
