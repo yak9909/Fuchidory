@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>縁取りトリミングの試し</title>
+<meta name="claude:search" content="図形の外側の縁取りをトリミングで描いていく方式を、スマホで試せるページ。形・サイズ・先端の種類・トリミングの値を動かすと、縁取りの描かれ方と、1%ごとに増える面積の棒グラフが変わる。凸の角・凹の角・細い所・小さな穴などの見え方を拡大して確かめられる。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;600&family=Noto+Sans+JP:wght@400;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#07130d);--ink:light-dark(#0b0b10,#e9f4ee);--mist:light-dark(#eafaf2,#0f2219);--line:light-dark(#d6e6dd,#1f3a2d);--acc:#00a862;--red:#e0322b;--src:light-dark(#1d1d22,#d9dde0)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 Inter,"Noto Sans JP",system-ui,sans-serif;overflow-x:clip}
+h1{font:700 clamp(26px,5vw,40px)/1.05 "Space Grotesk","Noto Sans JP",sans-serif;margin:0 0 6px}
+.band{padding:16px max(4vw,16px)}
+.top{background:var(--acc);color:#fff}
+.top p{margin:0;max-width:70ch;font-size:15px}
+main{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:20px;max-width:1240px;margin:0 auto}
+@media(max-width:820px){main{grid-template-columns:minmax(0,1fr)}}
+.view{position:relative;background:var(--mist);border-radius:8px;overflow:hidden;touch-action:manipulation}
+canvas#cv{display:block;width:100%;height:auto;image-rendering:pixelated;cursor:crosshair}
+.busy{position:absolute;inset:0;display:none;place-items:center;background:color-mix(in srgb,var(--bg) 70%,transparent);font-weight:600}
+.busy.on{display:grid}
+.tag{position:absolute;left:8px;top:8px;background:var(--bg);padding:2px 8px;border-radius:6px;font-size:13px}
+label{display:block;font-size:14px;font-weight:600;margin:12px 0 4px}
+select,input[type=range],button{font:16px Inter,"Noto Sans JP",sans-serif}
+select{width:100%;min-height:44px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink)}
+input[type=range]{width:100%;height:44px;accent-color:var(--acc)}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.row output{font:600 16px "Space Grotesk",sans-serif;min-width:4.5em}
+button{min-height:44px;padding:8px 16px;border:0;border-radius:8px;background:var(--acc);color:#fff;font-weight:600;cursor:pointer}
+button.ghost{background:transparent;color:var(--ink);border:1px solid var(--line)}
+:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.modes{display:grid;gap:8px}
+.mode{display:flex;gap:10px;align-items:flex-start;padding:10px;border:1px solid var(--line);border-radius:8px;cursor:pointer}
+.mode input{margin-top:5px;width:18px;height:18px;accent-color:var(--acc)}
+.mode b{display:block}.mode span{font-size:14px;opacity:.85}
+.chart{margin-top:14px}
+.bars{display:flex;align-items:flex-end;gap:1px;height:120px;background:var(--mist);padding:6px;border-radius:8px;position:relative}
+.bars i{flex:1;background:var(--acc);min-height:1px}
+.bars i.hi{background:#f59e0b}.bars i.lo{background:var(--red)}.bars i.now{outline:2px solid var(--ink)}
+.stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:10px}
+.stats div{background:var(--mist);border-radius:8px;padding:8px}
+.stats b{display:block;font:700 22px "Space Grotesk",sans-serif}
+.stats span{font-size:13px}
+.note{font-size:13px;opacity:.8;margin-top:8px}
+</style>
+</head>
+<body>
+<header class="band top">
+<h1>縁取りトリミングの試し</h1>
+<p>縁取りは元の形の輪郭が中心（円が半分埋まる）。細い所の反対側には出さない（Pixar 2023 の切り方：自分の輪郭の中心軸で切り、別の形に当たったら切る）。先端の種類を切り替えて、角での描かれ方を確かめる。</p>
+</header>
+<main class="band">
+<section>
+<div class="view"><canvas id="cv" width="520" height="520" aria-label="縁取りの描画"></canvas><div class="tag" id="tag"></div><div class="busy" id="busy">計算中…</div></div>
+<div class="row" style="margin-top:10px">
+<button id="play">再生</button>
+<button class="ghost" id="zoom">拡大 1×</button>
+<span class="note">画面をタップすると、その場所を中心に拡大します。</span>
+</div>
+<div class="chart">
+<label>1% ごとに増えた面積（橙＝ふだんの1.5倍より多い、赤＝半分より少ない・減った）</label>
+<div class="bars" id="bars"></div>
+<div class="stats"><div><b id="smed">-</b><span>ふだん（中央値）</span></div><div><b id="smax">-</b><span>最も多い歩</span></div><div><b id="smin">-</b><span>最も少ない歩</span></div></div>
+</div>
+</section>
+<section>
+<label for="shape">形</label>
+<select id="shape"></select>
+<label for="size">サイズ（縁取りの幅）</label>
+<div class="row"><input type="range" id="size" min="6" max="60" step="1" value="30"><output id="sizeo">30</output></div>
+<label for="trim">トリミングの終了</label>
+<div class="row"><input type="range" id="trim" min="0" max="100" step="0.5" value="18"><output id="trimo">18%</output></div>
+<label>先端</label>
+<div class="modes" id="modes"></div>
+<p class="note">形は試し用の図形です。輪郭ごとに同時にトリミングします（各輪郭の始点は最初の頂点）。</p>
+</section>
+</main>
+<script>
+{
+const W = 260, H = 260, SS = 2, WS = W * SS, HS = H * SS;
+const SHAPES = [
+  ['L', 'L字（凸と凹の角）', ['100,70 130,70 130,130 190,130 190,190 70,190 70,70']],
+  ['STAR', '星（鋭い角）', ['110,30 125,85 185,85 137,118 155,175 110,140 65,175 83,118 35,85 95,85']],
+  ['SLOT', '細い切れ込み', ['84,40 84,130 80,130 80,40 60,40 60,160 140,160 140,40']],
+  ['RING', '小さな穴', ['40,40 180,40 180,180 40,180', '100,100 100,110 110,110 110,100']],
+  ['PAIR', '並んだ四角（すき間 12）', ['40,60 100,60 100,140 40,140', '112,60 172,60 172,140 112,140']],
+  ['BAR', '細い棒（厚さ 8）', ['20,96 180,96 180,104 20,104']],
+  ['BEAM', '別々の形のすき間（3 px）', ['30,150 230,150 230,160 30,160', '30,100 128.5,100 128.5,130 30,130', '131.5,100 230,100 230,130 131.5,130']],
+];
+const MODES = [
+  ['butt', '平らな先端', '本体だけ。長さ＝縁取り部分の中心（面積÷サイズ）。'],
+  ['round', '丸い先端（範囲の内側）', '輪郭の上を中心にした半径＝サイズの円を、範囲の内側に収める。長さ＝縁取り部分の中心、面積で読み替え。'],
+  ['tip', '先端に丸を足す', '平らな先端の本体＋先端の輪郭の点を中心に半径＝サイズの円。長さ＝元の輪郭の長さ。'],
+];
+const $ = id => document.getElementById(id);
+const cv = $('cv'), ctx = cv.getContext('2d');
+const off = document.createElement('canvas'); off.width = W; off.height = H; const octx = off.getContext('2d');
+let st = {shape: 'L', size: 30, trim: 18, mode: 'round', zoom: 1, cx: 130, cy: 110};
+try { Object.assign(st, JSON.parse(localStorage.getItem('fd2trim') || '{}')); } catch (e) {}
+let geo = null, contours = null, tipCache = null, steps = null, playing = false;
+
+const area2 = l => { let a = 0; for (let i = 0; i < l.length; i++) { const p = l[i], q = l[(i + 1) % l.length]; a += p[0] * q[1] - q[0] * p[1]; } return a; };
+const inside = (pt, l) => { let c = false; for (let i = 0; i < l.length; i++) { const a = l[i], b = l[(i + 1) % l.length]; if ((a[1] > pt[1]) !== (b[1] > pt[1]) && pt[0] < a[0] + (b[0] - a[0]) * (pt[1] - a[1]) / (b[1] - a[1])) c = !c; } return c; };
+function withHoles(loops) {
+  return loops.map((l, i) => { let d = 0; loops.forEach((m, j) => { if (j !== i && inside(l[0], m)) d++; }); const cw = d % 2 === 0; return (area2(l) > 0) === cw ? l : l.slice().reverse(); });
+}
+function build(name) {
+  const loops = withHoles(SHAPES.find(s => s[0] === name)[2].map(p => p.split(' ').map(q => q.split(',').map(Number))));
+  const E = [], base = [];
+  loops.forEach(l => { base.push(E.length); l.forEach((a, i) => { const b = l[(i + 1) % l.length]; E.push([a[0], a[1], b[0], b[1]]); }); });
+  const fill = new Uint8Array(WS * HS);
+  for (let y = 0; y < HS; y++) { const py = (y + 0.5) / SS; for (let x = 0; x < WS; x++) { const px = (x + 0.5) / SS; let w = 0;
+    for (const e of E) { if (e[1] <= py) { if (e[3] > py && (e[2] - e[0]) * (py - e[1]) - (px - e[0]) * (e[3] - e[1]) > 0) w++; } else if (e[3] <= py && (e[2] - e[0]) * (py - e[1]) - (px - e[0]) * (e[3] - e[1]) < 0) w--; }
+    fill[y * WS + x] = w !== 0 ? 1 : 0; } }
+  return {loops, E, base, fill};
+}
+// the pen: a segment across the contour (both halves), parallel along edges, turning at corners; it reaches a point
+// only if it is the point's nearest point of its own curve (Pixar: cut at the medial axis) and its segment meets no
+// other curve's edge (Pixar: cut at other curves)
+function arrival(li, R, cornerLen) {
+  const P = geo.loops[li], n = P.length, own0 = geo.base[li], E = geo.E, fill = geo.fill;
+  let mnx = 1e9, mny = 1e9, mxx = -1e9, mxy = -1e9; P.forEach(p => { mnx = Math.min(mnx, p[0]); mny = Math.min(mny, p[1]); mxx = Math.max(mxx, p[0]); mxy = Math.max(mxy, p[1]); });
+  const x0 = Math.max(0, Math.floor(mnx - R - 1)), y0 = Math.max(0, Math.floor(mny - R - 1));
+  const x1 = Math.min(W, Math.ceil(mxx + R + 1)), y1 = Math.min(H, Math.ceil(mxy + R + 1));
+  const bw = (x1 - x0) * SS, bh = (y1 - y0) * SS;
+  const tau = new Float64Array(bw * bh).fill(Infinity), dist = new Float64Array(bw * bh);
+  const T = [], Ln = [], nr = [];
+  for (let i = 0; i < n; i++) { const a = P[i], b = P[(i + 1) % n], dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy); Ln.push(l); T.push(l > 1e-12 ? [dx / l, dy / l] : [1, 0]); nr.push(l > 1e-12 ? [dy / l, -dx / l] : [0, 0]); }
+  const ownNearest = (fx, fy, px, py) => { const reach = Math.hypot(px - fx, py - fy); let dm = Infinity;
+    for (let e = 0; e < n; e++) { if (Ln[e] <= 1e-12) continue; const a = P[e], dx = T[e][0] * Ln[e], dy = T[e][1] * Ln[e]; let t = ((px - a[0]) * dx + (py - a[1]) * dy) / (Ln[e] * Ln[e]); t = t < 0 ? 0 : t > 1 ? 1 : t; dm = Math.min(dm, Math.hypot(px - a[0] - t * dx, py - a[1] - t * dy)); if (dm < reach - 1e-6 * (1 + reach)) return false; }
+    return dm >= reach - 1e-6 * (1 + reach); };
+  const clear = (fx, fy, px, py) => { for (let e = 0; e < E.length; e++) { if (e >= own0 && e < own0 + n) continue; const [cx, cy, dx, dy] = E[e];
+    const o1 = (px - fx) * (cy - fy) - (py - fy) * (cx - fx), o2 = (px - fx) * (dy - fy) - (py - fy) * (dx - fx);
+    if (o1 * o2 >= 0) continue; const o3 = (dx - cx) * (fy - cy) - (dy - cy) * (fx - cx), o4 = (dx - cx) * (py - cy) - (dy - cy) * (px - cx); if (o3 * o4 < 0) return false; } return true; };
+  const put = (k, val, d) => { if (val < tau[k]) { tau[k] = val; dist[k] = d; } };
+  let t0 = 0;
+  for (let i = 0; i < n; i++) {
+    if (Ln[i] <= 1e-12) continue;
+    const a = P[i], b = P[(i + 1) % n];
+    const bx0 = Math.max(x0, Math.min(a[0], b[0]) - R), bx1 = Math.min(x1, Math.max(a[0], b[0]) + R), by0 = Math.max(y0, Math.min(a[1], b[1]) - R), by1 = Math.min(y1, Math.max(a[1], b[1]) + R);
+    for (let sy = Math.floor((by0 - y0) * SS); sy < Math.ceil((by1 - y0) * SS); sy++) { const py = y0 + (sy + 0.5) / SS;
+      for (let sx = Math.floor((bx0 - x0) * SS); sx < Math.ceil((bx1 - x0) * SS); sx++) { const px = x0 + (sx + 0.5) / SS;
+        if (fill[(y0 * SS + sy) * WS + x0 * SS + sx]) continue;
+        const qx = px - a[0], qy = py - a[1], s = qx * T[i][0] + qy * T[i][1], d = qx * nr[i][0] + qy * nr[i][1];
+        if (s < 0 || s > Ln[i] || Math.abs(d) > R) continue;
+        const fx = a[0] + s * T[i][0], fy = a[1] + s * T[i][1];
+        if (!ownNearest(fx, fy, px, py) || !clear(fx, fy, px, py)) continue;
+        put(sy * bw + sx, t0 + s, Math.abs(d)); } }
+    t0 += Ln[i];
+    let j = (i + 1) % n; while (Ln[j] <= 1e-12) j = (j + 1) % n;
+    const th = Math.atan2(nr[i][0] * nr[j][1] - nr[i][1] * nr[j][0], nr[i][0] * nr[j][0] + nr[i][1] * nr[j][1]);
+    if (Math.abs(th) > 1e-9) {
+      const v = P[j];
+      for (let sy = Math.max(0, Math.floor((v[1] - R - y0) * SS)); sy < Math.min(bh, Math.ceil((v[1] + R - y0) * SS)); sy++) { const py = y0 + (sy + 0.5) / SS;
+        for (let sx = Math.max(0, Math.floor((v[0] - R - x0) * SS)); sx < Math.min(bw, Math.ceil((v[0] + R - x0) * SS)); sx++) { const px = x0 + (sx + 0.5) / SS;
+          if (fill[(y0 * SS + sy) * WS + x0 * SS + sx]) continue;
+          const wx = px - v[0], wy = py - v[1], r = Math.hypot(wx, wy); if (r > R) continue;
+          let best = Infinity;
+          for (const sg of [1, -1]) { const al = Math.atan2(nr[i][0] * sg * wy - nr[i][1] * sg * wx, nr[i][0] * sg * wx + nr[i][1] * sg * wy), phi = th > 0 ? al : -al;
+            if (phi >= 0 && phi <= Math.abs(th)) best = Math.min(best, t0 + cornerLen * 0.5 * R * phi); }
+          if (best === Infinity || !ownNearest(v[0], v[1], px, py) || !clear(v[0], v[1], px, py)) continue;
+          put(sy * bw + sx, best, r); } }
+      t0 += cornerLen * 0.5 * R * Math.abs(th);
+    }
+  }
+  return {x0, y0, bw, bh, tau, dist};
+}
+function makeContour(li, R) {
+  const a = arrival(li, R, 1), idx = [];
+  for (let k = 0; k < a.tau.length; k++) if (a.tau[k] < Infinity) idx.push(k);
+  idx.sort((p, q) => a.tau[p] - a.tau[q]);
+  const w = 1 / (SS * SS), N = idx.length, v = new Float64Array(N), d = new Float64Array(N);
+  for (let m = 0; m < N; m++) { v[m] = (m * w + 0.5 * w) / R; d[m] = a.dist[idx[m]]; }
+  const P = geo.loops[li]; let L = 0; P.forEach((p, i) => { const q = P[(i + 1) % P.length]; L += Math.hypot(q[0] - p[0], q[1] - p[1]); });
+  return {li, x0: a.x0, y0: a.y0, bw: a.bw, bh: a.bh, idx, v, d, N, total: N * w, vtot: N * w / R, R, P, Lc: L, table: null, tauC: null};
+}
+function capsule(c, a, b, out) {
+  const R = c.R, h = R, L = c.vtot, span = b - a, v = c.v, d = c.d;
+  if (span <= 0) return;
+  const k1 = Math.ceil((b + h) / Math.max(L, 1e-9)) + 1;
+  if (span < 2 * h) { const rad = span / 2, mid = a + rad, r2 = rad * rad;
+    for (let m = 0; m < c.N; m++) { if (out[m]) continue; for (let k = -1; k <= k1; k++) { const u = v[m] + k * L - mid; if (u * u + d[m] * d[m] <= r2) { out[m] = 1; break; } } } return; }
+  const lo = a + h, hi = b - h, h2 = h * h;
+  for (let m = 0; m < c.N; m++) { if (out[m]) continue; const dd = d[m] * d[m];
+    for (let k = -1; k <= k1; k++) { const u = v[m] + k * L; if ((u >= lo && u <= hi) || (u - lo) * (u - lo) + dd <= h2 || (u - hi) * (u - hi) + dd <= h2) { out[m] = 1; break; } } }
+}
+function contourPoint(P, s) {
+  const n = P.length; let acc = 0, L = 0; for (let i = 0; i < n; i++) { const q = P[(i + 1) % n]; L += Math.hypot(q[0] - P[i][0], q[1] - P[i][1]); }
+  s = ((s % L) + L) % L;
+  for (let i = 0; i < n; i++) { const p = P[i], q = P[(i + 1) % n], l = Math.hypot(q[0] - p[0], q[1] - p[1]); if (acc + l >= s && l > 0) { const t = (s - acc) / l; return [p[0] + t * (q[0] - p[0]), p[1] + t * (q[1] - p[1])]; } acc += l; }
+  return P[0];
+}
+function shownMask(c, frac, mode) {
+  const out = new Uint8Array(c.N);
+  if (frac <= 0) return out;
+  if (mode === 'butt') { const cnt = Math.round(frac * c.N); for (let m = 0; m < cnt; m++) out[m] = 1; return out; }
+  if (mode === 'round') {
+    const h = c.R, vmax = c.vtot + 2 * h;
+    if (!c.table) { const steps = 160, Vs = [], As = []; let best = 0;
+      for (let k = 0; k <= steps; k++) { const V = vmax * k / steps, o = new Uint8Array(c.N); capsule(c, 0, V, o); let s = 0; for (let m = 0; m < c.N; m++) s += o[m]; best = Math.max(best, s); Vs.push(V); As.push(best); }
+      c.table = {Vs, As}; }
+    const {Vs, As} = c.table, target = frac * As[As.length - 1];
+    let V = vmax; if (frac < 1) { for (let k = 1; k < As.length; k++) if (As[k] >= target) { const f = As[k] === As[k - 1] ? 0 : (target - As[k - 1]) / (As[k] - As[k - 1]); V = Vs[k - 1] + f * (Vs[k] - Vs[k - 1]); break; } }
+    capsule(c, 0, V, out); return out;
+  }
+  // tip: the butt body measured on the contour's own length, plus the pen circle at the trim end
+  if (!c.tauC) { const a = arrival(c.li, c.R, 0); c.tauC = new Float64Array(c.N); for (let m = 0; m < c.N; m++) c.tauC[m] = a.tau[c.idx[m]]; }
+  const s1 = frac * c.Lc, q = contourPoint(c.P, s1), R2 = c.R * c.R;
+  for (let m = 0; m < c.N; m++) { if (c.tauC[m] <= s1) { out[m] = 1; continue; } const k = c.idx[m], px = c.x0 + ((k % c.bw) + 0.5) / SS, py = c.y0 + (Math.floor(k / c.bw) + 0.5) / SS;
+    if ((px - q[0]) ** 2 + (py - q[1]) ** 2 <= R2) out[m] = 1; }
+  return out;
+}
+function frame(frac) {
+  const cov = new Uint8Array(WS * HS);
+  for (const c of contours) { const o = shownMask(c, frac, st.mode); for (let m = 0; m < c.N; m++) if (o[m]) { const k = c.idx[m]; cov[(c.y0 * SS + Math.floor(k / c.bw)) * WS + c.x0 * SS + (k % c.bw)] = 1; } }
+  return cov;
+}
+const area = cov => { let s = 0; for (let i = 0; i < cov.length; i++) s += cov[i]; return s / (SS * SS); };
+function colorOf(v) { const el = document.createElement('i'); el.style.color = v; document.body.appendChild(el); const c = getComputedStyle(el).color; el.remove(); const m = c.match(/[\d.]+/g).map(Number); return m.slice(0, 3); }
+function draw() {
+  if (!geo) return;
+  const cov = frame(st.trim / 100), img = octx.createImageData(W, H), bg = colorOf('var(--bg)'), red = colorOf('var(--red)'), src = colorOf('var(--src)');
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { let a = 0, f = 0;
+    for (let j = 0; j < SS; j++) for (let i = 0; i < SS; i++) { const k = (y * SS + j) * WS + x * SS + i; f += geo.fill[k]; a += cov[k] && !geo.fill[k] ? 1 : 0; }
+    a /= SS * SS; f /= SS * SS; const o = (y * W + x) * 4;
+    for (let ch = 0; ch < 3; ch++) img.data[o + ch] = ((bg[ch] * (1 - a) + red[ch] * a) * (1 - f) + src[ch] * f) | 0;
+    img.data[o + 3] = 255; }
+  octx.putImageData(img, 0, 0);
+  const z = st.zoom, vw = W / z, vh = H / z, sx = Math.min(Math.max(st.cx - vw / 2, 0), W - vw), sy = Math.min(Math.max(st.cy - vh / 2, 0), H - vh);
+  ctx.imageSmoothingEnabled = false; ctx.clearRect(0, 0, cv.width, cv.height); ctx.drawImage(off, sx, sy, vw, vh, 0, 0, cv.width, cv.height);
+  $('tag').textContent = 'トリミング ' + st.trim + '%';
+  [...$('bars').children].forEach((b, i) => b.classList.toggle('now', i + 1 === Math.round(st.trim)));
+}
+function chart() {
+  let prev = 0; steps = [];
+  for (let k = 0; k <= 100; k++) { const a = area(frame(k / 100)); if (k) steps.push(a - prev); prev = a; }
+  const s = steps.slice(1, 99).slice().sort((p, q) => p - q), med = s[Math.floor(s.length / 2)] || 1, mx = Math.max(...steps), mn = Math.min(...steps), top = Math.max(mx, med * 1.6, 1);
+  $('bars').innerHTML = steps.map((v, i) => '<i class="' + (v > med * 1.5 ? 'hi' : v < med * 0.5 ? 'lo' : '') + '" style="height:' + Math.max(1, 100 * Math.max(v, 0) / top) + '%" title="' + (i + 1) + '%: ' + v.toFixed(0) + '"></i>').join('');
+  $('smed').textContent = med.toFixed(0); $('smax').textContent = mx.toFixed(0); $('smin').textContent = mn.toFixed(0);
+}
+function recompute() {
+  $('busy').classList.add('on');
+  setTimeout(() => { geo = build(st.shape); contours = geo.loops.map((l, i) => makeContour(i, st.size)); chart(); draw(); $('busy').classList.remove('on'); }, 30);
+}
+function remodel() { $('busy').classList.add('on'); setTimeout(() => { chart(); draw(); $('busy').classList.remove('on'); }, 30); }
+const save = () => { try { localStorage.setItem('fd2trim', JSON.stringify(st)); } catch (e) {} };
+
+$('shape').innerHTML = SHAPES.map(s => '<option value="' + s[0] + '">' + s[1] + '</option>').join('');
+$('modes').innerHTML = MODES.map(m => '<label class="mode"><input type="radio" name="mode" value="' + m[0] + '" id="m-' + m[0] + '"><span><b>' + m[1] + '</b><span>' + m[2] + '</span></span></label>').join('');
+$('shape').value = st.shape; $('size').value = st.size; $('sizeo').textContent = st.size; $('trim').value = st.trim; $('trimo').textContent = st.trim + '%';
+$('m-' + st.mode).checked = true; $('zoom').textContent = '拡大 ' + st.zoom + '×';
+$('shape').addEventListener('change', e => { st.shape = e.target.value; save(); recompute(); });
+$('size').addEventListener('input', e => { $('sizeo').textContent = e.target.value; });
+$('size').addEventListener('change', e => { st.size = +e.target.value; save(); recompute(); });
+$('trim').addEventListener('input', e => { st.trim = +e.target.value; $('trimo').textContent = st.trim + '%'; draw(); save(); });
+$('modes').addEventListener('change', e => { st.mode = e.target.value; save(); remodel(); });
+$('zoom').addEventListener('click', () => { st.zoom = st.zoom === 1 ? 2 : st.zoom === 2 ? 4 : 1; $('zoom').textContent = '拡大 ' + st.zoom + '×'; save(); draw(); });
+cv.addEventListener('click', e => { const r = cv.getBoundingClientRect(), z = st.zoom, vw = W / z, vh = H / z;
+  const sx = Math.min(Math.max(st.cx - vw / 2, 0), W - vw), sy = Math.min(Math.max(st.cy - vh / 2, 0), H - vh);
+  st.cx = sx + (e.clientX - r.left) / r.width * vw; st.cy = sy + (e.clientY - r.top) / r.height * vh;
+  if (st.zoom === 1) { st.zoom = 2; $('zoom').textContent = '拡大 2×'; } save(); draw(); });
+$('play').addEventListener('click', () => { playing = !playing; $('play').textContent = playing ? '停止' : '再生'; if (playing) { if (st.trim >= 100) st.trim = 0; tick(); } });
+const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+function tick() { if (!playing) return; st.trim = Math.min(100, +(st.trim + (reduce ? 2 : 0.5)).toFixed(1)); $('trim').value = st.trim; $('trimo').textContent = st.trim + '%'; draw();
+  if (st.trim >= 100) { playing = false; $('play').textContent = '再生'; return; } setTimeout(tick, reduce ? 200 : 60); }
+const mq = new MutationObserver(() => draw()); mq.observe(document.documentElement, {attributes: true, attributeFilter: ['data-theme']});
+recompute();
+}
+</script>
+</body>
+</html>
