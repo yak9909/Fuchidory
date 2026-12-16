@@ -65,6 +65,30 @@ def seen_exact(edges, skip, fx, fy, X, Y, cand):
     return out
 
 
+def own_nearest(P, fx, fy, X, Y, cand):
+    """Pixar 2023 (Stylizing Ribbons, 3.3): within one connected curve the pen's segment ends at the curve's medial axis.
+    The medial axis is where a point has two or more nearest curve points, so the segment from f reaches (X, Y) before
+    it iff f is a nearest point of the curve to (X, Y): its distance to the curve is not less than |(X, Y) - f|"""
+    out = np.zeros(X.shape, bool)
+    k = np.where(cand.ravel())[0]
+    if k.size == 0:
+        return out
+    fx = np.broadcast_to(fx, X.shape).ravel()[k]; fy = np.broadcast_to(fy, X.shape).ravel()[k]
+    px = X.ravel()[k]; py = Y.ravel()[k]
+    reach = np.hypot(px - fx, py - fy)
+    A = P; B = np.roll(P, -1, 0); D = B - A; L2 = (D * D).sum(1)
+    lo, hi = min(px.min(), fx.min()), max(px.max(), fx.max()); lo2, hi2 = min(py.min(), fy.min()), max(py.max(), fy.max())
+    r = reach.max()
+    near = np.where((np.maximum(A[:, 0], B[:, 0]) >= lo - r) & (np.minimum(A[:, 0], B[:, 0]) <= hi + r) &
+                    (np.maximum(A[:, 1], B[:, 1]) >= lo2 - r) & (np.minimum(A[:, 1], B[:, 1]) <= hi2 + r) & (L2 > 0))[0]
+    dmin = np.full(k.size, np.inf)
+    for e in near:
+        t = np.clip(((px - A[e, 0]) * D[e, 0] + (py - A[e, 1]) * D[e, 1]) / L2[e], 0, 1)
+        dmin = np.minimum(dmin, np.hypot(px - A[e, 0] - t * D[e, 0], py - A[e, 1] - t * D[e, 1]))
+    out.ravel()[k] = dmin >= reach - 1e-6 * (1 + reach)
+    return out
+
+
 def seen(fill, ss, fx, fy, X, Y, cand):
     """like light blocked by an obstacle (the user, 12/16): the pen at the contour point f reaches the point (X, Y) only
     if the segment between them does not pass through the fill. Marched at half a sub-sample, from 1.5 sub-samples
@@ -104,6 +128,7 @@ def arrival(loop, R, W, H, ss, fill=None, edges=None, base=0):
     t = np.zeros_like(T); t[keep] = T[keep] / L[keep, None]
     nrm = np.stack([t[:, 1], -t[:, 0]], 1)           # away from the fill (outer loops clockwise, holes the other way)
     t0 = 0.0
+    own = set(range(base, base + n))   # this curve's edges: other curves cut the pen where it meets them
     for i in range(n):
         if not keep[i]:
             continue
@@ -116,7 +141,11 @@ def arrival(loop, R, W, H, ss, fill=None, edges=None, base=0):
             X, Y = np.meshgrid(gx[ix], gy[iy]); qx, qy = X - a[0], Y - a[1]
             s = qx * t[i, 0] + qy * t[i, 1]; d = qx * nrm[i, 0] + qy * nrm[i, 1]
             ok = (s >= 0) & (s <= L[i]) & (np.abs(d) <= R)
-            if edges is not None:   # light: leaves the contour outwards only, blocked by any other edge
+            if edges is not None and MODE == 'medial':   # Pixar: cut at the own curve's medial axis and at other curves
+                fx_, fy_ = a[0] + s * t[i, 0], a[1] + s * t[i, 1]
+                ok &= own_nearest(P, fx_, fy_, X, Y, ok)
+                ok &= seen_exact(edges, own, fx_, fy_, X, Y, ok)
+            elif edges is not None:   # light: leaves the contour outwards only, blocked by any other edge
                 ok &= d >= 0
                 ok &= seen_exact(edges, {base + i}, a[0] + s * t[i, 0], a[1] + s * t[i, 1], X, Y, ok)
             sub = tau[np.ix_(iy, ix)]; np.minimum(sub, np.where(ok, t0 + s, np.inf), out=sub); tau[np.ix_(iy, ix)] = sub
@@ -135,7 +164,11 @@ def arrival(loop, R, W, H, ss, fill=None, edges=None, base=0):
                 al = np.arctan2(nrm[i, 0] * sgn * wy - nrm[i, 1] * sgn * wx, nrm[i, 0] * sgn * wx + nrm[i, 1] * sgn * wy)
                 phi = al if th > 0 else -al
                 ok = (r <= R) & (phi >= 0) & (phi <= abs(th))
-                if edges is not None:   # outwards from the corner: outside both edges' half planes (convex) or either's
+                if edges is not None and MODE == 'medial':
+                    vx_, vy_ = np.full(X.shape, v[0]), np.full(X.shape, v[1])
+                    ok &= own_nearest(P, vx_, vy_, X, Y, ok)
+                    ok &= seen_exact(edges, own, vx_, vy_, X, Y, ok)
+                elif edges is not None:   # outwards from the corner: outside both edges' half planes (convex) or either's
                     di, dj = wx * nrm[i, 0] + wy * nrm[i, 1], wx * nrm[j, 0] + wy * nrm[j, 1]
                     ok &= ((di > 0) | (dj > 0)) if th > 0 else ((di > 0) & (dj > 0))
                     ok &= seen_exact(edges, {base + i, base + j}, np.full(X.shape, v[0]), np.full(X.shape, v[1]), X, Y, ok)
@@ -145,7 +178,8 @@ def arrival(loop, R, W, H, ss, fill=None, edges=None, base=0):
     return y0, x0, tau
 
 
-OCCLUDE = True   # the pen's reach is blocked by the fill (False: the first version, the buried half shows through)
+OCCLUDE = True   # the pen's reach is limited (False: the first version, the buried half shows through)
+MODE = 'medial'  # 'medial': Pixar 2023's ribbon trimming (own medial axis, other curves); 'light': blocked by any edge
 
 
 class Contour:
