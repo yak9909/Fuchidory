@@ -87,7 +87,6 @@ button.ghost{background:transparent;color:var(--ink);border:1px solid var(--line
 <label for="simp">単純化（ポリゴン化）</label>
 <select id="simp"></select>
 <div class="row"><input type="range" id="samt" min="0" max="100" step="1" value="10" aria-label="単純化の量"><output id="samto" class="wide"></output></div>
-<div id="pcornerrow"><label for="pcorner">角を残す角度（これより急に曲がる所は必ず頂点、180° で無効）</label><div class="row"><input type="range" id="pcorner" min="10" max="180" step="1"><output id="pcornero"></output></div></div>
 <details id="roughbox"><summary>粗さ（詳細・粗さ・動き）</summary>
 <label for="pdetail">詳細（各辺をさらに分ける数）</label><div class="row"><input type="range" id="pdetail" min="0" max="8" step="1"><output id="pdetailo"></output></div>
 <label for="prough">粗さ</label><div class="row"><input type="range" id="prough" min="0" max="40" step="0.5"><output id="prougho"></output></div>
@@ -95,7 +94,8 @@ button.ghost{background:transparent;color:var(--ink);border:1px solid var(--line
 <div id="pspeedrow"><label for="pspeed">速さ</label><div class="row"><input type="range" id="pspeed" min="0" max="5" step="0.05"><output id="pspeedo"></output></div></div>
 <div id="pholdrow"><label for="phold">コマ間隔</label><div class="row"><input type="range" id="phold" min="1" max="12" step="1"><output id="pholdo"></output></div></div>
 <label for="pseed">シード</label><div class="row"><input type="range" id="pseed" min="0" max="999" step="1"><output id="pseedo"></output></div>
-<label for="pframe">時間（コマ、30 fps。動きを見るときに動かす）</label><div class="row"><input type="range" id="pframe" min="0" max="300" step="1"><output id="pframeo"></output></div>
+<label for="pframe">時間（コマ、30 fps）</label><div class="row"><input type="range" id="pframe" min="0" max="300" step="1"><output id="pframeo"></output></div>
+<div class="row"><button id="rplay" type="button">粗さを再生</button><span class="info" id="rfps"></span></div>
 </details>
 <p class="info" id="simpinfo"></p>
 <p class="note">形は試し用の図形です。輪郭ごとに同時にトリミングします（各輪郭の始点は最初の頂点）。</p>
@@ -132,8 +132,8 @@ const cv = $('cv'), ctx = cv.getContext('2d');
 const off = document.createElement('canvas'); off.width = W; off.height = H; const octx = off.getContext('2d');
 let st = {shape: 'L', size: 30, trim: 18, mode: 'area', zoom: 1, cx: 130, cy: 110};
 try { Object.assign(st, JSON.parse(localStorage.getItem('fd2trim') || '{}')); } catch (e) {}
-if (!['none', 'dp', 'vw', 'levien', 'a4'].includes(st.simp)) st.simp = 'none';
-for (const [k, v] of [['pcorner', 45], ['pdetail', 0], ['prough', 0], ['pspeed', 1], ['phold', 3], ['pseed', 1], ['frame', 0]]) if (typeof st[k] !== 'number') st[k] = v;
+if (!['none', 'dp', 'vw'].includes(st.simp)) st.simp = 'none';
+for (const [k, v] of [['pdetail', 0], ['prough', 0], ['pspeed', 1], ['phold', 3], ['pseed', 1], ['frame', 0]]) if (typeof st[k] !== 'number') st[k] = v;
 if (!['fixed', 'smooth', 'boil'].includes(st.pmotion)) st.pmotion = 'fixed'; if (typeof st.samt !== 'number') st.samt = 10;
 if (!MODES.some(m => m[0] === st.mode)) st.mode = 'pivot'; if (!SHAPES.some(s => s[0] === st.shape)) st.shape = 'L';let geo = null, contours = null, tipCache = null, steps = null, playing = false, dragging = false;
 
@@ -146,20 +146,14 @@ const SIMPS = [
   ['none', 'なし'],
   ['dp', 'Douglas–Peucker（OpenCV approxPolyDP）'],
   ['vw', 'Visvalingam（Bostock）'],
-  ['levien', 'Potrace の曲線 → Levien の平坦化（kurbo）'],
-  ['a4', '曲がり具合から頂点の密度（A-4、前の版のプレビュー）'],
 ];
-// the slider (0-100) -> epsilon px / minArea / tolerance px (kurbo's flatten never ends at 0: at least 0.1) / A-4 単純化 px
-const dpEps = () => st.samt / 2, vwMin = () => st.samt * st.samt, lvTol = () => Math.max(0.1, st.samt / 2), a4Eps = () => st.samt / 2;
-const polyA = () => ({polySimplify: a4Eps(), polyCorner: st.pcorner, polyRough: st.prough, polyDetail: st.pdetail, polyMotion: st.pmotion, polySpeed: st.pspeed, polyHold: st.phold, polySeed: st.pseed});
-const I6 = [1, 0, 0, 1, 0, 0];
+// the slider (0-100) -> epsilon px / minArea; a4Eps: the slider as px, for the roughness's noise grid
+const dpEps = () => st.samt / 2, vwMin = () => st.samt * st.samt, a4Eps = () => st.samt / 2;
+const polyA = () => ({polySimplify: a4Eps(), polyRough: st.prough, polyDetail: st.pdetail, polyMotion: st.pmotion, polySpeed: st.pspeed, polyHold: st.phold, polySeed: st.pseed});
 const flatPts = r => r.flatMap(p => [p[0], p[1]]), pairPts = v => { const o = []; for (let i = 0; i + 1 < v.length; i += 2) o.push([v[i], v[i + 1]]); return o; };
 const roughOn = () => st.prough > 0 || st.pdetail > 0;
 // The fill stays the original shape (the border is painted right up to it); only the pen runs on the simplified loops.
 function simplifyRings(raw, fill1) {
-  // a4: polygonize(loopsW, A, w2l, l2w, frameNo, farOuter, preS, slack, farL) as the preview calls it (line 799), with
-  // identity transforms: preS = 1.5 x the AA width (1 px), slack = size / 2, farL = |Df| = size (outside, distance 0)
-  if (st.simp === 'a4') return A4.polygonize(raw.map(flatPts), polyA(), I6, I6, st.frame, true, 1.5, 0.5 * st.size, st.size).map(pairPts);
   let out = raw;
   if (st.simp === 'dp') out = raw.map(r => Simplify.approxPolyDP(r.map(p => [Math.fround(p[0]), Math.fround(p[1])]), dpEps(), true));   // Point2f
   else if (st.simp === 'vw') {   // GeoJSON-style closed rings, one heap for the shape; keep the points with z >= minArea
@@ -167,14 +161,6 @@ function simplifyRings(raw, fill1) {
     out = z.map(r => { const f = r.filter(p => p[2] >= minArea).map(p => [p[0], p[1]]);
       if (f.length > 1 && f[0][0] === f[f.length - 1][0] && f[0][1] === f[f.length - 1][1]) f.pop();   // the closing duplicate
       return f; });
-  } else if (st.simp === 'levien') {   // the shape filled at one sample per pixel, in Potrace's orientation (row 0 at the bottom)
-    const bm = new Uint8Array(W * H);
-    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) bm[(H - 1 - y) * W + x] = fill1[y * W + x];
-    out = Simplify.potrace(bm, W, H, 2, 'minority', {alphamax: 1.0, opticurve: true, opttolerance: 0.2}).map(p => {
-      const pts = [];
-      Simplify.flatten(Simplify.curvePath(p.fcurve), lvTol(), (t, q) => { if (q) pts.push([q.x, H - q.y]); });   // Potrace (x, y) -> page (x, H - y)
-      if (pts.length > 1 && pts[0][0] === pts[pts.length - 1][0] && pts[0][1] === pts[pts.length - 1][1]) pts.pop();   // closed
-      return pts; });
   }
   // polygonize's own detail and roughness, after the other methods (the noise grid: max(6, 2 x (slider / 2)) px, as
   // polygonize ties it to its 単純化)
@@ -205,15 +191,10 @@ function build(name) {
 //  - vw: Visvalingam as in Mike Bostock's simplify.js (bost.ocks.org/mike/simplify/simplify.js: the effective area
 //        of each point, one heap for all rings of a shape) and its page's filter point[2] >= minArea (index.html
 //        277-279); the projection is left out (the coordinates are already pixels)
-//  - levien: Potrace 1.16 (GPL-2) from a bitmap - decompose.c bm_to_pathlist / findnext / findpath / xor_path, trace.c
-//        calc_sums / calc_lon / bestpolygon / adjust_vertices / reverse, then the curve stage smooth / opticurve
-//        (process_path; defaults turdsize 2, turnpolicy minority, alphamax 1.0, opticurve on, opttolerance 0.2;
-//        pathlist_to_tree only reorders and is left out) - written out as backend_svg.c svg_path does, then flattened
-//        with kurbo's flatten (Levien's own library: cubic -> quadratics by to_quads, Levien's subdivision count)
-//  - a4: polygonize of the old preview (tools/preview/fuchidory_preview.html 142-143, 255-331, 333-360, 406-562, cut
-//        verbatim; = src/core/fd_geom.cpp): design A-4 / D-28, density sqrt(|k| / 8 eps) with corners kept, the push-out
-//        of D-35, detail and roughness (seeded value noise; fixed / smooth / boil). The other methods get the same detail
-//        and roughness after them (roughen, from polygonize's own lines).
+//  - roughness: the detail and rough lines of polygonize in the old preview (tools/preview/fuchidory_preview.html
+//        407-414 h3i / vnoise3 cut verbatim, 512-514 and 548-553), run after the method.
+//  (Potrace + kurbo/Levien and the A-4 polygonize were ported and checked too, then taken out at the user's request,
+//  12/17: commit e1e21e0.)
 const Simplify = (() => {
   // ---- OpenCV approxPolyDP_ ----
   function approxPolyDP(src_contour, eps, is_closed0) {
@@ -413,674 +394,9 @@ const Simplify = (() => {
     return heap;
   }
 
-  // ---- Potrace 1.16 ----
-  // bm: Uint8Array w*h in Potrace's orientation (row 0 at the bottom); returns [{sign, pt (lattice path), vertex}]
-  // where vertex = the adjusted vertices of the optimal polygon (reversed for '-' paths), in Potrace coordinates.
-  const BM_WORDBITS = 64, INFTY = 10000000, INT_MAX = 2147483647;
-  const mod = (a, n) => a >= n ? a % n : a >= 0 ? a : n - 1 - (-1 - a) % n;
-  const floordiv = (a, n) => a >= 0 ? Math.trunc(a / n) : -1 - Math.trunc((-1 - a) / n);
-  const sign = x => x > 0 ? 1 : x < 0 ? -1 : 0;
-  const cyclic = (a, b, c) => a <= c ? (a <= b && b < c) : (a <= b || b < c);
-  const xprod = (p1, p2) => p1.x * p2.y - p1.y * p2.x;
-  function potrace(bm, w, h, turdsize = 2, turnpolicy = 'minority', curve = null) {
-    const GET = (b, x, y) => (x >= 0 && x < w && y >= 0 && y < h) ? b[y * w + x] : 0;
-    function majority(b, x, y) {   // decompose.c majority
-      for (let i = 2; i < 5; i++) {
-        let ct = 0;
-        for (let a = -i + 1; a <= i - 1; a++) {
-          ct += GET(b, x + a, y + i - 1) ? 1 : -1;
-          ct += GET(b, x + i - 1, y + a - 1) ? 1 : -1;
-          ct += GET(b, x + a - 1, y - i) ? 1 : -1;
-          ct += GET(b, x - i, y + a) ? 1 : -1;
-        }
-        if (ct > 0) return 1; else if (ct < 0) return 0;
-      }
-      return 0;
-    }
-    function findpath(b, x0, y0, sgn) {   // decompose.c findpath (turnpolicy: 'minority' default, 'majority', 'right', 'left', 'black', 'white')
-      let x = x0, y = y0, dirx = 0, diry = -1, area = 0;
-      const pt = [];
-      while (true) {
-        pt.push({x, y});
-        x += dirx; y += diry; area += x * diry;
-        if (x === x0 && y === y0) break;
-        const c = GET(b, x + Math.trunc((dirx + diry - 1) / 2), y + Math.trunc((diry - dirx - 1) / 2));
-        const d = GET(b, x + Math.trunc((dirx - diry - 1) / 2), y + Math.trunc((diry + dirx - 1) / 2));
-        let tmp;
-        if (c && !d) {
-          if (turnpolicy === 'right' || (turnpolicy === 'black' && sgn === '+') || (turnpolicy === 'white' && sgn === '-')
-              || (turnpolicy === 'majority' && majority(b, x, y)) || (turnpolicy === 'minority' && !majority(b, x, y))) {
-            tmp = dirx; dirx = diry; diry = -tmp;   /* right turn */
-          } else { tmp = dirx; dirx = -diry; diry = tmp; }   /* left turn */
-        } else if (c) { tmp = dirx; dirx = diry; diry = -tmp; }
-        else if (!d) { tmp = dirx; dirx = -diry; diry = tmp; }
-      }
-      // area is a uint64_t in C: a negative sum wraps to a huge value, and is then clipped to INT_MAX
-      return {pt, len: pt.length, area: area < 0 || area > INT_MAX ? INT_MAX : area, sign: sgn};
-    }
-    function xor_path(b, p) {   // decompose.c xor_path / xor_to_ref: invert [x, inf) and [xa, inf) in line y
-      if (p.len <= 0) return;
-      let y1 = p.pt[p.len - 1].y;
-      const xa = p.pt[0].x & -BM_WORDBITS;
-      for (let k = 0; k < p.len; k++) {
-        const x = p.pt[k].x, y = p.pt[k].y;
-        if (y !== y1) {
-          const yy = Math.min(y, y1), lo = Math.min(x, xa), hi = Math.min(Math.max(x, xa), w);
-          for (let i = lo; i < hi; i++) b[yy * w + i] ^= 1;
-          y1 = y;
-        }
-      }
-    }
-    function findnext(b, p) {   // decompose.c findnext: first set pixel at or after the word of p.x in row p.y, then rows below
-      let x0 = p.x & ~(BM_WORDBITS - 1);
-      for (let y = p.y; y >= 0; y--) {
-        for (let x = x0; x < w && x >= 0; x++) if (b[y * w + x]) { p.x = x; p.y = y; return 0; }
-        x0 = 0;
-      }
-      return 1;
-    }
-    // bm_to_pathlist
-    const bm1 = Uint8Array.from(bm), plist = [], cur = {x: 0, y: h - 1};
-    while (findnext(bm1, cur) === 0) {
-      const sgn = GET(bm, cur.x, cur.y) ? '+' : '-';
-      const p = findpath(bm1, cur.x, cur.y + 1, sgn);
-      xor_path(bm1, p);
-      if (p.area > turdsize) plist.push(p);
-    }
-    // process_path: the polygon stages
-    for (const pp of plist) {
-      calc_sums(pp); calc_lon(pp); bestpolygon(pp); adjust_vertices(pp);
-      if (pp.sign === '-') pp.vertex.reverse();
-      if (curve) {   // process_path goes on: smooth(alphamax), then opticurve(opttolerance) when on
-        pp.curve = privcurve(pp.m); pp.curve.vertex = pp.vertex.slice();
-        smooth(pp.curve, curve.alphamax);
-        if (curve.opticurve) { opticurve(pp, curve.opttolerance); pp.fcurve = pp.ocurve; } else pp.fcurve = pp.curve;
-      }
-    }
-    return plist;
-  }
-  function calc_sums(pp) {
-    const n = pp.len;
-    pp.sums = new Array(n + 1);
-    pp.x0 = pp.pt[0].x; pp.y0 = pp.pt[0].y;
-    pp.sums[0] = {x: 0, y: 0, x2: 0, xy: 0, y2: 0};
-    for (let i = 0; i < n; i++) {
-      const x = pp.pt[i].x - pp.x0, y = pp.pt[i].y - pp.y0, s = pp.sums[i];
-      pp.sums[i + 1] = {x: s.x + x, y: s.y + y, x2: s.x2 + x * x, xy: s.xy + x * y, y2: s.y2 + y * y};
-    }
-  }
-  function calc_lon(pp) {
-    const pt = pp.pt, n = pp.len, pivk = new Int32Array(n), nc = new Int32Array(n), ct = [0, 0, 0, 0];
-    const constraint = [{x: 0, y: 0}, {x: 0, y: 0}];
-    let i, j, k, k1, dir;
-    k = 0;
-    for (i = n - 1; i >= 0; i--) {
-      if (pt[i].x !== pt[k].x && pt[i].y !== pt[k].y) k = i + 1;   /* necessarily i<n-1 in this case */
-      nc[i] = k;
-    }
-    pp.lon = new Int32Array(n);
-    for (i = n - 1; i >= 0; i--) {
-      ct[0] = ct[1] = ct[2] = ct[3] = 0;
-      dir = Math.trunc((3 + 3 * (pt[mod(i + 1, n)].x - pt[i].x) + (pt[mod(i + 1, n)].y - pt[i].y)) / 2);
-      ct[dir]++;
-      constraint[0] = {x: 0, y: 0}; constraint[1] = {x: 0, y: 0};
-      k = nc[i]; k1 = i;
-      let foundk = false;
-      while (true) {
-        dir = Math.trunc((3 + 3 * sign(pt[k].x - pt[k1].x) + sign(pt[k].y - pt[k1].y)) / 2);
-        ct[dir]++;
-        if (ct[0] && ct[1] && ct[2] && ct[3]) { pivk[i] = k1; foundk = true; break; }
-        const cur = {x: pt[k].x - pt[i].x, y: pt[k].y - pt[i].y};
-        if (xprod(constraint[0], cur) < 0 || xprod(constraint[1], cur) > 0) break;   // goto constraint_viol
-        if (Math.abs(cur.x) <= 1 && Math.abs(cur.y) <= 1) { /* no constraint */ }
-        else {
-          let off = {x: cur.x + ((cur.y >= 0 && (cur.y > 0 || cur.x < 0)) ? 1 : -1), y: cur.y + ((cur.x <= 0 && (cur.x < 0 || cur.y < 0)) ? 1 : -1)};
-          if (xprod(constraint[0], off) >= 0) constraint[0] = off;
-          off = {x: cur.x + ((cur.y <= 0 && (cur.y < 0 || cur.x < 0)) ? 1 : -1), y: cur.y + ((cur.x >= 0 && (cur.x > 0 || cur.y < 0)) ? 1 : -1)};
-          if (xprod(constraint[1], off) <= 0) constraint[1] = off;
-        }
-        k1 = k;
-        k = nc[k1];
-        if (!cyclic(k, i, k1)) break;
-      }
-      if (foundk) continue;
-      // constraint_viol: k1 was the last "corner" satisfying the current constraint, and k is the first one violating it
-      const dk = {x: sign(pt[k].x - pt[k1].x), y: sign(pt[k].y - pt[k1].y)};
-      const cur = {x: pt[k1].x - pt[i].x, y: pt[k1].y - pt[i].y};
-      const a = xprod(constraint[0], cur), b = xprod(constraint[0], dk), c = xprod(constraint[1], cur), d = xprod(constraint[1], dk);
-      j = INFTY;
-      if (b < 0) j = floordiv(a, -b);
-      if (d > 0) j = Math.min(j, floordiv(-c, d));
-      pivk[i] = mod(k1 + j, n);
-    }
-    j = pivk[n - 1];
-    pp.lon[n - 1] = j;
-    for (i = n - 2; i >= 0; i--) {
-      if (cyclic(i + 1, pivk[i], j)) j = pivk[i];
-      pp.lon[i] = j;
-    }
-    for (i = n - 1; cyclic(mod(i + 1, n), j, pp.lon[i]); i--) pp.lon[i] = j;
-  }
-  function penalty3(pp, i, j) {
-    const n = pp.len, pt = pp.pt, sums = pp.sums;
-    let x, y, x2, xy, y2, k, r = 0;
-    if (j >= n) { j -= n; r = 1; }
-    if (r === 0) {
-      x = sums[j + 1].x - sums[i].x; y = sums[j + 1].y - sums[i].y;
-      x2 = sums[j + 1].x2 - sums[i].x2; xy = sums[j + 1].xy - sums[i].xy; y2 = sums[j + 1].y2 - sums[i].y2;
-      k = j + 1 - i;
-    } else {
-      x = sums[j + 1].x - sums[i].x + sums[n].x; y = sums[j + 1].y - sums[i].y + sums[n].y;
-      x2 = sums[j + 1].x2 - sums[i].x2 + sums[n].x2; xy = sums[j + 1].xy - sums[i].xy + sums[n].xy; y2 = sums[j + 1].y2 - sums[i].y2 + sums[n].y2;
-      k = j + 1 - i + n;
-    }
-    const px = (pt[i].x + pt[j].x) / 2.0 - pt[0].x, py = (pt[i].y + pt[j].y) / 2.0 - pt[0].y;
-    const ey = (pt[j].x - pt[i].x), ex = -(pt[j].y - pt[i].y);
-    const a = ((x2 - 2 * x * px) / k + px * px), b = ((xy - x * py - y * px) / k + px * py), c = ((y2 - 2 * y * py) / k + py * py);
-    const s = ex * ex * a + 2 * ex * ey * b + ey * ey * c;
-    return Math.sqrt(s);
-  }
-  function bestpolygon(pp) {
-    const n = pp.len, pen = new Float64Array(n + 1), prev = new Int32Array(n + 1), clip0 = new Int32Array(n), clip1 = new Int32Array(n + 1);
-    const seg0 = new Int32Array(n + 1), seg1 = new Int32Array(n + 1);
-    let i, j, m, k, c;
-    for (i = 0; i < n; i++) {
-      c = mod(pp.lon[mod(i - 1, n)] - 1, n);
-      if (c === i) c = mod(i + 1, n);
-      clip0[i] = c < i ? n : c;
-    }
-    j = 1;
-    for (i = 0; i < n; i++) while (j <= clip0[i]) { clip1[j] = i; j++; }
-    i = 0;
-    for (j = 0; i < n; j++) { seg0[j] = i; i = clip0[i]; }
-    seg0[j] = n;
-    m = j;
-    i = n;
-    for (j = m; j > 0; j--) { seg1[j] = i; i = clip1[i]; }
-    seg1[0] = 0;
-    pen[0] = 0;
-    for (j = 1; j <= m; j++) {
-      for (i = seg1[j]; i <= seg0[j]; i++) {
-        let best = -1;
-        for (k = seg0[j - 1]; k >= clip1[i]; k--) {
-          const thispen = penalty3(pp, k, i) + pen[k];
-          if (best < 0 || thispen < best) { prev[i] = k; best = thispen; }
-        }
-        pen[i] = best;
-      }
-    }
-    pp.m = m;
-    pp.po = new Int32Array(m);
-    for (i = n, j = m - 1; i > 0; j--) { i = prev[i]; pp.po[j] = i; }
-  }
-  function pointslope(pp, i, j) {
-    const n = pp.len, sums = pp.sums;
-    let r = 0;
-    while (j >= n) { j -= n; r += 1; }
-    while (i >= n) { i -= n; r -= 1; }
-    while (j < 0) { j += n; r -= 1; }
-    while (i < 0) { i += n; r += 1; }
-    const x = sums[j + 1].x - sums[i].x + r * sums[n].x, y = sums[j + 1].y - sums[i].y + r * sums[n].y;
-    const x2 = sums[j + 1].x2 - sums[i].x2 + r * sums[n].x2, xy = sums[j + 1].xy - sums[i].xy + r * sums[n].xy;
-    const y2 = sums[j + 1].y2 - sums[i].y2 + r * sums[n].y2, k = j + 1 - i + r * n;
-    const ctr = {x: x / k, y: y / k}, dir = {x: 0, y: 0};
-    let a = (x2 - x * x / k) / k, b = (xy - x * y / k) / k, c = (y2 - y * y / k) / k, l;
-    const lambda2 = (a + c + Math.sqrt((a - c) * (a - c) + 4 * b * b)) / 2;   /* larger e.value */
-    a -= lambda2; c -= lambda2;
-    if (Math.abs(a) >= Math.abs(c)) { l = Math.sqrt(a * a + b * b); if (l !== 0) { dir.x = -b / l; dir.y = a / l; } }
-    else { l = Math.sqrt(c * c + b * b); if (l !== 0) { dir.x = -c / l; dir.y = b / l; } }
-    if (l === 0) dir.x = dir.y = 0;
-    return {ctr, dir};
-  }
-  function quadform(Q, w) {
-    const v = [w.x, w.y, 1]; let sum = 0.0;
-    for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) sum += v[i] * Q[i][j] * v[j];
-    return sum;
-  }
-  function adjust_vertices(pp) {
-    const m = pp.m, po = pp.po, n = pp.len, pt = pp.pt, x0 = pp.x0, y0 = pp.y0;
-    const ctr = [], dir = [], q = [];
-    pp.vertex = new Array(m);
-    for (let i = 0; i < m; i++) {
-      let j = po[mod(i + 1, m)];
-      j = mod(j - po[i], n) + po[i];
-      const r = pointslope(pp, po[i], j); ctr.push(r.ctr); dir.push(r.dir);
-    }
-    for (let i = 0; i < m; i++) {
-      const d = dir[i].x * dir[i].x + dir[i].y * dir[i].y, Qi = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
-      if (d !== 0.0) {
-        const v = [dir[i].y, -dir[i].x, 0]; v[2] = -v[1] * ctr[i].y - v[0] * ctr[i].x;
-        for (let l = 0; l < 3; l++) for (let k = 0; k < 3; k++) Qi[l][k] = v[l] * v[k] / d;
-      }
-      q.push(Qi);
-    }
-    for (let i = 0; i < m; i++) {
-      const Q = [[0, 0, 0], [0, 0, 0], [0, 0, 0]], w = {x: 0, y: 0}, s = {x: pt[po[i]].x - x0, y: pt[po[i]].y - y0};
-      const j = mod(i - 1, m);
-      for (let l = 0; l < 3; l++) for (let k = 0; k < 3; k++) Q[l][k] = q[j][l][k] + q[i][l][k];
-      while (true) {
-        const det = Q[0][0] * Q[1][1] - Q[0][1] * Q[1][0];
-        if (det !== 0.0) {
-          w.x = (-Q[0][2] * Q[1][1] + Q[1][2] * Q[0][1]) / det;
-          w.y = (Q[0][2] * Q[1][0] - Q[1][2] * Q[0][0]) / det;
-          break;
-        }
-        const v = [0, 0, 0];
-        if (Q[0][0] > Q[1][1]) { v[0] = -Q[0][1]; v[1] = Q[0][0]; }
-        else if (Q[1][1]) { v[0] = -Q[1][1]; v[1] = Q[1][0]; }
-        else { v[0] = 1; v[1] = 0; }
-        const d = v[0] * v[0] + v[1] * v[1];
-        v[2] = -v[1] * s.y - v[0] * s.x;
-        for (let l = 0; l < 3; l++) for (let k = 0; k < 3; k++) Q[l][k] += v[l] * v[k] / d;
-      }
-      let dx = Math.abs(w.x - s.x), dy = Math.abs(w.y - s.y);
-      if (dx <= .5 && dy <= .5) { pp.vertex[i] = {x: w.x + x0, y: w.y + y0}; continue; }
-      let min = quadform(Q, s), xmin = s.x, ymin = s.y, cand;
-      if (Q[0][0] !== 0.0) {
-        for (let z = 0; z < 2; z++) {
-          w.y = s.y - 0.5 + z; w.x = -(Q[0][1] * w.y + Q[0][2]) / Q[0][0];
-          dx = Math.abs(w.x - s.x); cand = quadform(Q, w);
-          if (dx <= .5 && cand < min) { min = cand; xmin = w.x; ymin = w.y; }
-        }
-      }
-      if (Q[1][1] !== 0.0) {   // fixx
-        for (let z = 0; z < 2; z++) {
-          w.x = s.x - 0.5 + z; w.y = -(Q[1][0] * w.x + Q[1][2]) / Q[1][1];
-          dy = Math.abs(w.y - s.y); cand = quadform(Q, w);
-          if (dy <= .5 && cand < min) { min = cand; xmin = w.x; ymin = w.y; }
-        }
-      }
-      for (let l = 0; l < 2; l++) for (let k = 0; k < 2; k++) {   // corners
-        w.x = s.x - 0.5 + l; w.y = s.y - 0.5 + k; cand = quadform(Q, w);
-        if (cand < min) { min = cand; xmin = w.x; ymin = w.y; }
-      }
-      pp.vertex[i] = {x: xmin + x0, y: ymin + y0};
-    }
-  }
-  // ---- Potrace 1.16 curve stage (trace.c smooth / opticurve, Sec. 2.3.3 / 2.4), run after the polygon stage ----
-  // curve: {n, tag ('curveto' | 'corner'), c: [[p, p, p]], vertex, alpha, alpha0, beta}, points {x, y}
-  const COS179 = -0.999847695156;   /* the cosine of 179 degrees */
-  const interval = (lambda, a, b) => ({x: a.x + lambda * (b.x - a.x), y: a.y + lambda * (b.y - a.y)});
-  const dorth_infty = (p0, p2) => ({x: -sign(p2.y - p0.y), y: sign(p2.x - p0.x)});
-  const dpara = (p0, p1, p2) => { const x1 = p1.x - p0.x, y1 = p1.y - p0.y, x2 = p2.x - p0.x, y2 = p2.y - p0.y; return x1 * y2 - x2 * y1; };
-  const ddenom = (p0, p2) => { const r = dorth_infty(p0, p2); return r.y * (p2.x - p0.x) - r.x * (p2.y - p0.y); };
-  const cprod = (p0, p1, p2, p3) => { const x1 = p1.x - p0.x, y1 = p1.y - p0.y, x2 = p3.x - p2.x, y2 = p3.y - p2.y; return x1 * y2 - x2 * y1; };
-  const iprod = (p0, p1, p2) => { const x1 = p1.x - p0.x, y1 = p1.y - p0.y, x2 = p2.x - p0.x, y2 = p2.y - p0.y; return x1 * x2 + y1 * y2; };
-  const iprod1 = (p0, p1, p2, p3) => { const x1 = p1.x - p0.x, y1 = p1.y - p0.y, x2 = p3.x - p2.x, y2 = p3.y - p2.y; return x1 * x2 + y1 * y2; };
-  const ddist = (p, q) => Math.sqrt((p.x - q.x) * (p.x - q.x) + (p.y - q.y) * (p.y - q.y));
-  const bezier = (t, p0, p1, p2, p3) => { const s = 1 - t;
-    return {x: s * s * s * p0.x + 3 * (s * s * t) * p1.x + 3 * (t * t * s) * p2.x + t * t * t * p3.x,
-            y: s * s * s * p0.y + 3 * (s * s * t) * p1.y + 3 * (t * t * s) * p2.y + t * t * t * p3.y}; };
-  function tangent(p0, p1, p2, p3, q0, q1) {   /* t in [0..1] where the bezier is tangent to q1-q0, or -1.0 */
-    const A = cprod(p0, p1, q0, q1), B = cprod(p1, p2, q0, q1), C = cprod(p2, p3, q0, q1);
-    const a = A - 2 * B + C, b = -2 * A + 2 * B, c = A, d = b * b - 4 * a * c;
-    if (a === 0 || d < 0) return -1.0;
-    const s = Math.sqrt(d), r1 = (-b + s) / (2 * a), r2 = (-b - s) / (2 * a);
-    if (r1 >= 0 && r1 <= 1) return r1; else if (r2 >= 0 && r2 <= 1) return r2; else return -1.0;
-  }
-  function privcurve(m) {   // privcurve_init: calloc'd arrays
-    const P0 = () => ({x: 0, y: 0});
-    return {n: m, tag: new Array(m).fill(0), c: Array.from({length: m}, () => [P0(), P0(), P0()]), vertex: Array.from({length: m}, P0),
-            alpha: new Float64Array(m), alpha0: new Float64Array(m), beta: new Float64Array(m)};
-  }
-  function smooth(curve, alphamax) {
-    const m = curve.n;
-    for (let i = 0; i < m; i++) {
-      const j = mod(i + 1, m), k = mod(i + 2, m), p4 = interval(1 / 2.0, curve.vertex[k], curve.vertex[j]);
-      let alpha;
-      const denom = ddenom(curve.vertex[i], curve.vertex[k]);
-      if (denom !== 0.0) {
-        let dd = dpara(curve.vertex[i], curve.vertex[j], curve.vertex[k]) / denom;
-        dd = Math.abs(dd);
-        alpha = dd > 1 ? (1 - 1.0 / dd) : 0;
-        alpha = alpha / 0.75;
-      } else alpha = 4 / 3.0;
-      curve.alpha0[j] = alpha;   /* remember "original" value of alpha */
-      if (alpha >= alphamax) {   /* pointed corner */
-        curve.tag[j] = 'corner';
-        curve.c[j][1] = curve.vertex[j];
-        curve.c[j][2] = p4;
-      } else {
-        if (alpha < 0.55) alpha = 0.55; else if (alpha > 1) alpha = 1;
-        const p2 = interval(.5 + .5 * alpha, curve.vertex[i], curve.vertex[j]), p3 = interval(.5 + .5 * alpha, curve.vertex[k], curve.vertex[j]);
-        curve.tag[j] = 'curveto';
-        curve.c[j][0] = p2; curve.c[j][1] = p3; curve.c[j][2] = p4;
-      }
-      curve.alpha[j] = alpha;   /* store the "cropped" value of alpha */
-      curve.beta[j] = 0.5;
-    }
-  }
-  function opti_penalty(pp, i, j, opttolerance, convc, areac) {   /* best fit from i+.5 to j+.5; null if impossible */
-    const m = pp.curve.n, V = pp.curve.vertex, C = pp.curve.c;
-    let k, k1, k2, t, d, d1, d2, pt;
-    if (i === j) return null;   /* sanity - a full loop can never be an opticurve */
-    k = i;
-    const i1 = mod(i + 1, m);
-    k1 = mod(k + 1, m);
-    const conv = convc[k1];
-    if (conv === 0) return null;
-    d = ddist(V[i], V[i1]);
-    for (k = k1; k !== j; k = k1) {
-      k1 = mod(k + 1, m); k2 = mod(k + 2, m);
-      if (convc[k1] !== conv) return null;
-      if (sign(cprod(V[i], V[i1], V[k1], V[k2])) !== conv) return null;
-      if (iprod1(V[i], V[i1], V[k1], V[k2]) < d * ddist(V[k1], V[k2]) * COS179) return null;
-    }
-    /* the curve we're working in: */
-    const p0 = C[mod(i, m)][2]; let p1 = V[mod(i + 1, m)], p2 = V[mod(j, m)]; const p3 = C[mod(j, m)][2];
-    /* determine its area */
-    let area = areac[j] - areac[i];
-    area -= dpara(V[0], C[i][2], C[j][2]) / 2;
-    if (i >= j) area += areac[m];
-    const A1 = dpara(p0, p1, p2), A2 = dpara(p0, p1, p3), A3 = dpara(p0, p2, p3);
-    const A4 = A1 + A3 - A2;
-    if (A2 === A1) return null;   /* this should never happen */
-    t = A3 / (A3 - A4);
-    const s = A2 / (A2 - A1), A = A2 * t / 2.0;
-    if (A === 0.0) return null;   /* this should never happen */
-    const R = area / A;   /* relative area */
-    const alpha = 2 - Math.sqrt(4 - R / 0.3);   /* overall alpha for p0-o-p3 curve */
-    const res = {c: [interval(t * alpha, p0, p1), interval(s * alpha, p3, p2)], alpha, t, s, pen: 0};
-    p1 = res.c[0]; p2 = res.c[1];   /* the proposed curve is now (p0,p1,p2,p3) */
-    /* check tangency with edges */
-    for (k = mod(i + 1, m); k !== j; k = k1) {
-      k1 = mod(k + 1, m);
-      t = tangent(p0, p1, p2, p3, V[k], V[k1]);
-      if (t < -.5) return null;
-      pt = bezier(t, p0, p1, p2, p3);
-      d = ddist(V[k], V[k1]);
-      if (d === 0.0) return null;   /* this should never happen */
-      d1 = dpara(V[k], V[k1], pt) / d;
-      if (Math.abs(d1) > opttolerance) return null;
-      if (iprod(V[k], V[k1], pt) < 0 || iprod(V[k1], V[k], pt) < 0) return null;
-      res.pen += d1 * d1;
-    }
-    /* check corners */
-    for (k = i; k !== j; k = k1) {
-      k1 = mod(k + 1, m);
-      t = tangent(p0, p1, p2, p3, C[k][2], C[k1][2]);
-      if (t < -.5) return null;
-      pt = bezier(t, p0, p1, p2, p3);
-      d = ddist(C[k][2], C[k1][2]);
-      if (d === 0.0) return null;   /* this should never happen */
-      d1 = dpara(C[k][2], C[k1][2], pt) / d;
-      d2 = dpara(C[k][2], C[k1][2], V[k1]) / d;
-      d2 *= 0.75 * pp.curve.alpha[k1];
-      if (d2 < 0) { d1 = -d1; d2 = -d2; }
-      if (d1 < d2 - opttolerance) return null;
-      if (d1 < d2) res.pen += (d1 - d2) * (d1 - d2);
-    }
-    return res;
-  }
-  function opticurve(pp, opttolerance) {
-    const m = pp.curve.n, cv = pp.curve;
-    const pt = new Int32Array(m + 1), pen = new Float64Array(m + 1), len = new Int32Array(m + 1), opt = new Array(m + 1);
-    const convc = new Int32Array(m), areac = new Float64Array(m + 1);
-    let i, j, i1;
-    /* pre-calculate convexity: +1 = right turn, -1 = left turn, 0 = corner */
-    for (i = 0; i < m; i++) convc[i] = cv.tag[i] === 'curveto' ? sign(dpara(cv.vertex[mod(i - 1, m)], cv.vertex[i], cv.vertex[mod(i + 1, m)])) : 0;
-    /* pre-calculate areas */
-    let area = 0.0; areac[0] = 0.0;
-    const p0 = cv.vertex[0];
-    for (i = 0; i < m; i++) {
-      i1 = mod(i + 1, m);
-      if (cv.tag[i1] === 'curveto') {
-        const alpha = cv.alpha[i1];
-        area += 0.3 * alpha * (4 - alpha) * dpara(cv.c[i][2], cv.vertex[i1], cv.c[i1][2]) / 2;
-        area += dpara(p0, cv.c[i][2], cv.c[i1][2]) / 2;
-      }
-      areac[i + 1] = area;
-    }
-    pt[0] = -1; pen[0] = 0; len[0] = 0;
-    for (j = 1; j <= m; j++) {   /* calculate best path from 0 to j */
-      pt[j] = j - 1; pen[j] = pen[j - 1]; len[j] = len[j - 1] + 1;
-      for (i = j - 2; i >= 0; i--) {
-        const o = opti_penalty(pp, i, mod(j, m), opttolerance, convc, areac);
-        if (!o) break;
-        if (len[j] > len[i] + 1 || (len[j] === len[i] + 1 && pen[j] > pen[i] + o.pen)) {
-          pt[j] = i; pen[j] = pen[i] + o.pen; len[j] = len[i] + 1; opt[j] = o;
-        }
-      }
-    }
-    const om = len[m], oc = privcurve(om), s = new Float64Array(om), t = new Float64Array(om);
-    j = m;
-    for (i = om - 1; i >= 0; i--) {
-      if (pt[j] === j - 1) {
-        oc.tag[i] = cv.tag[mod(j, m)];
-        oc.c[i][0] = cv.c[mod(j, m)][0]; oc.c[i][1] = cv.c[mod(j, m)][1]; oc.c[i][2] = cv.c[mod(j, m)][2];
-        oc.vertex[i] = cv.vertex[mod(j, m)];
-        oc.alpha[i] = cv.alpha[mod(j, m)]; oc.alpha0[i] = cv.alpha0[mod(j, m)]; oc.beta[i] = cv.beta[mod(j, m)];
-        s[i] = t[i] = 1.0;
-      } else {
-        oc.tag[i] = 'curveto';
-        oc.c[i][0] = opt[j].c[0]; oc.c[i][1] = opt[j].c[1]; oc.c[i][2] = cv.c[mod(j, m)][2];
-        oc.vertex[i] = interval(opt[j].s, cv.c[mod(j, m)][2], cv.vertex[mod(j, m)]);
-        oc.alpha[i] = opt[j].alpha; oc.alpha0[i] = opt[j].alpha;
-        s[i] = opt[j].s; t[i] = opt[j].t;
-      }
-      j = pt[j];
-    }
-    /* calculate beta parameters */
-    for (i = 0; i < om; i++) { i1 = mod(i + 1, om); oc.beta[i] = s[i] / (s[i] + t[i1]); }
-    pp.ocurve = oc;
-  }
-  // the curve as path elements, as backend_svg.c svg_path writes it: moveto c[m-1][2], then per segment a corner's two
-  // lines (c[1], c[2]) or a curveto (c[0], c[1], c[2]), closepath
-  function curvePath(curve) {
-    const m = curve.n, els = [{t: 'M', p: curve.c[m - 1][2]}];
-    for (let i = 0; i < m; i++) {
-      const c = curve.c[i];
-      if (curve.tag[i] === 'corner') { els.push({t: 'L', p: c[1]}, {t: 'L', p: c[2]}); }
-      else if (curve.tag[i] === 'curveto') els.push({t: 'C', p1: c[0], p2: c[1], p3: c[2]});
-    }
-    els.push({t: 'Z'});
-    return els;
-  }
-
-  // ---- kurbo flatten (linebender/kurbo main: kurbo/src/bezpath.rs flatten, cubicbez.rs to_quads / ToQuads /
-  // subsegment / eval / deriv, quadbez.rs estimate_subdiv / determine_subdiv_t / eval / approx_parabola_*); Levien's
-  // "Flattening quadratic Béziers" as he ships it: a cubic is cut into quadratics (to_quads) and the subdivision count is
-  // summed over them. Points {x, y}. ----
-  const TO_QUAD_TOL = 0.1;   /* proportion of tolerance budget that goes to cubic to quadratic conversion */
-  const vsub = (a, b) => ({x: a.x - b.x, y: a.y - b.y}), vadd = (a, b) => ({x: a.x + b.x, y: a.y + b.y}), vmul = (a, k) => ({x: a.x * k, y: a.y * k});
-  const vdot = (a, b) => a.x * b.x + a.y * b.y, vcross = (a, b) => a.x * b.y - a.y * b.x, vhypot = a => Math.sqrt(vdot(a, a));
-  const signum = x => Number.isNaN(x) ? NaN : (x > 0 || Object.is(x, 0)) ? 1 : -1;   // Rust f64::signum (+0 -> 1, -0 -> -1)
-  const asUsize = x => Number.isNaN(x) || x <= 0 ? 0 : x >= 9007199254740991 ? 9007199254740991 : Math.trunc(x);   // Rust `as usize` (saturating)
-  const D4 = (0.67 * 0.67) * (0.67 * 0.67);   // D.powi(4)
-  const approx_parabola_integral = x => x / (1.0 - 0.67 + Math.sqrt(Math.sqrt(D4 + 0.25 * x * x)));
-  const approx_parabola_inv_integral = x => x * (1.0 - 0.39 + Math.sqrt(0.39 * 0.39 + 0.25 * x * x));
-  function quadEval(q, t) { const mt = 1.0 - t;
-    return vadd(vmul(q.p0, mt * mt), vmul(vadd(vmul(q.p1, mt * 2.0), vmul(q.p2, t)), t)); }
-  function cubicEval(c, t) { const mt = 1.0 - t;
-    return vadd(vmul(c.p0, mt * mt * mt), vmul(vadd(vmul(c.p1, mt * mt * 3.0), vmul(vadd(vmul(c.p2, mt * 3.0), vmul(c.p3, t)), t)), t)); }
-  const cubicDeriv = c => ({p0: vmul(vsub(c.p1, c.p0), 3.0), p1: vmul(vsub(c.p2, c.p1), 3.0), p2: vmul(vsub(c.p3, c.p2), 3.0)});
-  function cubicSubsegment(c, t0, t1) {
-    const p0 = cubicEval(c, t0), p3 = cubicEval(c, t1), d = cubicDeriv(c), scale = (t1 - t0) * (1.0 / 3.0);
-    return {p0, p1: vadd(p0, vmul(quadEval(d, t0), scale)), p2: vsub(p3, vmul(quadEval(d, t1), scale)), p3};
-  }
-  function toQuads(c, accuracy) {   // CubicBez::to_quads + ToQuads::next
-    const max_hypot2 = 432.0 * accuracy * accuracy;
-    const p1x2 = vsub(vmul(c.p1, 3.0), c.p0), p2x2 = vsub(vmul(c.p2, 3.0), c.p3), e = vsub(p2x2, p1x2), err = vdot(e, e);
-    const n = Math.max(asUsize(Math.ceil(Math.pow(err / max_hypot2, 1. / 6.0))), 1), out = [];
-    for (let i = 0; i < n; i++) {
-      const t0 = i / n, t1 = (i + 1) / n, seg = cubicSubsegment(c, t0, t1);
-      const q1 = vsub(vmul(seg.p1, 3.0), seg.p0), q2 = vsub(vmul(seg.p2, 3.0), seg.p3);
-      out.push({t0, t1, q: {p0: seg.p0, p1: vmul(vadd(q1, q2), 1 / 4.0), p2: seg.p3}});
-    }
-    return out;
-  }
-  function estimate_subdiv(q, sqrt_tol) {
-    const d01 = vsub(q.p1, q.p0), d12 = vsub(q.p2, q.p1), dd = vsub(d01, d12);
-    const cross = vcross(vsub(q.p2, q.p0), dd);
-    const x0 = vdot(d01, dd) * (1 / cross), x2 = vdot(d12, dd) * (1 / cross);
-    const scale = Math.abs(cross / (vhypot(dd) * (x2 - x0)));
-    const a0 = approx_parabola_integral(x0), a2 = approx_parabola_integral(x2);
-    let val;
-    if (Number.isFinite(scale)) {
-      const da = Math.abs(a2 - a0), sqrt_scale = Math.sqrt(scale);
-      if (signum(x0) === signum(x2)) val = da * sqrt_scale;
-      else { const xmin = sqrt_tol / sqrt_scale; val = sqrt_tol * da / approx_parabola_integral(xmin); }   // cusp case
-    } else val = 0.0;
-    const u0 = approx_parabola_inv_integral(a0), u2 = approx_parabola_inv_integral(a2), uscale = 1 / (u2 - u0);
-    return {a0, a2, u0, uscale, val};
-  }
-  function determine_subdiv_t(params, x) {
-    const a = params.a0 + (params.a2 - params.a0) * x, u = approx_parabola_inv_integral(a);
-    return (u - params.u0) * params.uscale;
-  }
-  function flatten(path, tolerance, callback) {   // bezpath.rs flatten; path: [{t: 'M'|'L'|'Q'|'C'|'Z', ...}]
-    const sqrt_tol = Math.sqrt(tolerance);
-    let last_pt = null;
-    for (const el of path) {
-      if (el.t === 'M') { last_pt = el.p; callback('M', el.p); }
-      else if (el.t === 'L') { last_pt = el.p; callback('L', el.p); }
-      else if (el.t === 'Q') {
-        if (last_pt) {
-          const q = {p0: last_pt, p1: el.p1, p2: el.p2}, params = estimate_subdiv(q, sqrt_tol);
-          const n = Math.max(asUsize(Math.ceil(0.5 * params.val / sqrt_tol)), 1), step = 1.0 / n;
-          for (let i = 1; i < n; i++) { const u = i * step, t = determine_subdiv_t(params, u); callback('L', quadEval(q, t)); }
-          callback('L', el.p2);
-        }
-        last_pt = el.p2;
-      } else if (el.t === 'C') {
-        if (last_pt) {
-          const c = {p0: last_pt, p1: el.p1, p2: el.p2, p3: el.p3};
-          const iter = toQuads(c, tolerance * TO_QUAD_TOL), quad_buf = [];
-          const sqrt_remain_tol = sqrt_tol * Math.sqrt(1.0 - TO_QUAD_TOL);
-          let sum = 0.0;
-          for (const {q} of iter) { const params = estimate_subdiv(q, sqrt_remain_tol); sum += params.val; quad_buf.push([q, params]); }
-          const n = Math.max(asUsize(Math.ceil(0.5 * sum / sqrt_remain_tol)), 1);
-          const step = sum / n;
-          let i = 1, val_sum = 0.0;
-          for (const [q, params] of quad_buf) {
-            let target = i * step;
-            const recip_val = 1 / params.val;
-            while (target < val_sum + params.val) {
-              const u = (target - val_sum) * recip_val, t = determine_subdiv_t(params, u);
-              callback('L', quadEval(q, t));
-              i += 1;
-              if (i === n + 1) break;
-              target = i * step;
-            }
-            val_sum += params.val;
-          }
-          callback('L', el.p3);
-        }
-        last_pt = el.p3;
-      } else if (el.t === 'Z') { last_pt = null; callback('Z', null); }
-    }
-  }
-  return {approxPolyDP, visvalingam, potrace, curvePath, flatten};
+  return {approxPolyDP, visvalingam};
 })();
 const A4 = (() => {
-const clamp = (x, a, b) => (x < a ? a : x > b ? b : x);
-const hyp = (x, y) => Math.sqrt(x * x + y * y); // Math.hypot is much slower in V8
-// ===== polyline helpers (flat arrays [x0,y0,x1,y1,...]; loops are implicitly closed) =====
-function area(p) { let a = 0; const n = p.length; for (let i = 0; i < n; i += 2) { const j = (i + 2) % n; a += p[i] * p[j + 1] - p[j] * p[i + 1]; } return a / 2; }
-function mapPts(p, m) { const o = new Array(p.length); for (let i = 0; i < p.length; i += 2) { o[i] = m[0] * p[i] + m[2] * p[i + 1] + m[4]; o[i + 1] = m[1] * p[i] + m[3] * p[i + 1] + m[5]; } return o; }
-function revPts(p) { const o = []; for (let i = p.length - 2; i >= 0; i -= 2) o.push(p[i], p[i + 1]); return o; }
-function rdpClosed(p, eps) {
-  const n = p.length / 2; if (n < 4 || eps <= 0) return p;
-  let far = 0, fd = -1; for (let i = 1; i < n; i++) { const d = (p[2 * i] - p[0]) ** 2 + (p[2 * i + 1] - p[1]) ** 2; if (d > fd) { fd = d; far = i; } }
-  const keep = new Uint8Array(n); keep[0] = keep[far] = 1; const stack = [[0, far], [far, n]];
-  while (stack.length) {
-    const [a, b] = stack.pop(); const ax = p[2 * (a % n)], ay = p[2 * (a % n) + 1], bx = p[2 * (b % n)], by = p[2 * (b % n) + 1];
-    const dx = bx - ax, dy = by - ay, L = hyp(dx, dy); let md = -1, mi = -1;
-    for (let k = a + 1; k < b; k++) { const i = k % n; const qx = p[2 * i] - ax, qy = p[2 * i + 1] - ay; const d = L > 0 ? Math.abs(qx * dy - qy * dx) / L : hyp(qx, qy); if (d > md) { md = d; mi = k; } }
-    if (md > eps) { keep[mi % n] = 1; stack.push([a, mi], [mi, b]); }
-  }
-  const o = []; for (let i = 0; i < n; i++) if (keep[i]) o.push(p[2 * i], p[2 * i + 1]); return o.length >= 6 ? o : p;
-}
-function smoothClosed(p, sigma) {
-  if (sigma <= 0) return p;
-  const n = p.length / 2; let L = 0; for (let i = 0; i < n; i++) { const j = (i + 1) % n; L += hyp(p[2 * j] - p[2 * i], p[2 * j + 1] - p[2 * i + 1]); }
-  const m = Math.max(8, Math.round(L / Math.max(0.5, sigma / 3))); const step = L / m;
-  const rs = new Float64Array(m * 2); let seg = 0, acc = 0;
-  const sl = (i) => { const j = (i + 1) % n; return hyp(p[2 * j] - p[2 * i], p[2 * j + 1] - p[2 * i + 1]); };
-  let segLen = sl(0);
-  for (let k = 0; k < m; k++) { const target = k * step; while (acc + segLen < target && seg < n - 1) { acc += segLen; seg++; segLen = sl(seg); }
-    const t = segLen > 0 ? (target - acc) / segLen : 0, j = (seg + 1) % n; rs[2 * k] = p[2 * seg] + (p[2 * j] - p[2 * seg]) * t; rs[2 * k + 1] = p[2 * seg + 1] + (p[2 * j + 1] - p[2 * seg + 1]) * t; }
-  const K = Math.min(Math.ceil(3 * sigma / step), Math.floor(m / 2) - 1); const wts = []; let ws = 0;
-  for (let k = -K; k <= K; k++) { const w = Math.exp(-0.5 * (k * step / sigma) ** 2); wts.push(w); ws += w; }
-  const o = new Array(m * 2);
-  for (let i = 0; i < m; i++) { let x = 0, y = 0; for (let k = -K; k <= K; k++) { const q = ((i + k) % m + m) % m; x += rs[2 * q] * wts[k + K]; y += rs[2 * q + 1] * wts[k + K]; } o[2 * i] = x / ws; o[2 * i + 1] = y / ws; }
-  return rdpClosed(o, 0.05);
-}
-function centroidOf(p) {
-  const n = p.length / 2; let cx = 0, cy = 0, a = 0;
-  for (let i = 0; i < n; i++) { const j = (i + 1) % n; const cr = p[2 * i] * p[2 * j + 1] - p[2 * j] * p[2 * i + 1]; a += cr; cx += (p[2 * i] + p[2 * j]) * cr; cy += (p[2 * i + 1] + p[2 * j + 1]) * cr; }
-  if (Math.abs(a) < 1e-9) { let sx = 0, sy = 0; for (let i = 0; i < n; i++) { sx += p[2 * i]; sy += p[2 * i + 1]; } return [sx / n, sy / n]; }
-  return [cx / (3 * a), cy / (3 * a)];
-}
-// start point: the middle of the outline's topmost part (deg: 0 = up, clockwise; in layer space).
-// The topmost part is the stretch of the outline within 1px of its highest point; its ends are taken where the outline
-// crosses that band, so the point moves smoothly as the shape changes. (The earlier rule - where a ray from the
-// centroid leaves the outline - landed on the diagonal stroke of "ド", far from its top.)
-function startOnRing(p, deg) {
-  const n = p.length / 2, th = deg * Math.PI / 180, dx = Math.sin(th), dy = -Math.cos(th), tol = 1;
-  const hAt = (i) => p[2 * i] * dx + p[2 * i + 1] * dy;
-  let hmax = -Infinity, im = 0; for (let i = 0; i < n; i++) { const hv = hAt(i); if (hv > hmax) { hmax = hv; im = i; } }
-  const lim = hmax - tol, cum = arcTable(p, n), L = cum[n];
-  let a = im, b = im, steps = 0;
-  while (steps < n - 1 && hAt((a - 1 + n) % n) >= lim) { a = (a - 1 + n) % n; steps++; }
-  while (steps < n - 1 && hAt((b + 1) % n) >= lim) { b = (b + 1) % n; steps++; }
-  if (steps >= n - 1) return { i: im, u: 0 }; // the whole outline is within the band
-  // extend both ends to where the neighbouring segments cross the band edge
-  const pa = (a - 1 + n) % n, ha = hAt(a), hpa = hAt(pa), ta = ha > hpa ? (ha - lim) / (ha - hpa) : 0; // fraction back from a
-  const nb = (b + 1) % n, hb = hAt(b), hnb = hAt(nb), tb = hb > hnb ? (hb - lim) / (hb - hnb) : 0;   // fraction on from b
-  let sA = cum[a] - ta * (cum[a] - cum[pa] + (a === 0 ? L : 0)), sB = cum[b] + tb * (cum[b + 1] - cum[b]);
-  if (sB < sA) sB += L;
-  let sm = ((sA + sB) / 2) % L; if (sm < 0) sm += L;
-  let lo = 0, hi = n - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (cum[m] <= sm) lo = m; else hi = m - 1; }
-  const seg = cum[lo + 1] - cum[lo];
-  return { i: lo, u: seg > 0 ? clamp((sm - cum[lo]) / seg, 0, 1 - 1e-9) : 0 };
-}
-// rotate a loop so it starts at (segment i, fraction u); result is implicitly closed, without duplicate points
-function rotateLoop(p, i, u) {
-  const n = p.length / 2; const j = (i + 1) % n;
-  const sx = p[2 * i] + (p[2 * j] - p[2 * i]) * u, sy = p[2 * i + 1] + (p[2 * j + 1] - p[2 * i + 1]) * u;
-  const o = [sx, sy];
-  for (let k = 1; k <= n; k++) { const q = (i + k) % n; const x = p[2 * q], y = p[2 * q + 1]; if (hyp(x - o[o.length - 2], y - o[o.length - 1]) > 1e-9) o.push(x, y); }
-  if (o.length >= 4 && hyp(o[o.length - 2] - sx, o[o.length - 1] - sy) < 1e-9) o.length -= 2;
-  return o;
-}
-function windingAt(x, y, loops) { // nonzero winding number of a point
-  let w = 0;
-  for (const p of loops) { const n = p.length / 2;
-    for (let i = 0; i < n; i++) { const j = (i + 1) % n; const y0 = p[2 * i + 1], y1 = p[2 * j + 1];
-      if (y0 <= y) { if (y1 > y && (p[2 * j] - p[2 * i]) * (y - y0) - (x - p[2 * i]) * (y1 - y0) > 0) w++; }
-      else if (y1 <= y && (p[2 * j] - p[2 * i]) * (y - y0) - (x - p[2 * i]) * (y1 - y0) < 0) w--; } }
-  return w;
-}
-// ===== A-3 corners: detection + reconstruction =====
-function turnAngles(pts, n) { // pts implicitly closed, n points
-  const turn = new Float64Array(n);
-  for (let i = 0; i < n; i++) { const a = (i - 1 + n) % n, b = (i + 1) % n; const ex = pts[2 * i] - pts[2 * a], ey = pts[2 * i + 1] - pts[2 * a + 1], fx = pts[2 * b] - pts[2 * i], fy = pts[2 * b + 1] - pts[2 * i + 1];
-    turn[i] = Math.atan2(ex * fy - ey * fx, ex * fx + ey * fy); }
-  return turn;
-}
-function arcTable(pts, n) { const cum = new Float64Array(n + 1); for (let i = 1; i <= n; i++) { const a = i - 1, b = i % n; cum[i] = cum[i - 1] + hyp(pts[2 * b] - pts[2 * a], pts[2 * b + 1] - pts[2 * a + 1]); } return cum; }
-function windowVisit(n, cum, L, i, w, f) { f(i); const half = Math.floor(n / 2);
-  const arcd = (a, b) => { const d = Math.abs(cum[b] - cum[a]); return Math.min(d, L - d); };
-  for (let k = 1; k <= half; k++) { const j = (i + k) % n; if (arcd(i, j) > w) break; f(j); }
-  for (let k = 1; k < n - half; k++) { const j = (i - k + n) % n; if (arcd(i, j) > w) break; f(j); } }
-// Returns corner positions as { i: vertex index, s: arc position (turning-weighted, continuous) }
-function findCorners(pts, n, cum, turn, w1, minDeg) {
-  const L = cum[n]; const score = new Float64Array(n);
-  for (let i = 0; i < n; i++) { let a = 0, b = 0; windowVisit(n, cum, L, i, w1, (j) => { a += turn[j]; }); windowVisit(n, cum, L, i, 4 * w1, (j) => { b += turn[j]; }); score[i] = Math.abs(a) - Math.abs(b) / 4; }
-  const thr = 0.75 * minDeg * Math.PI / 180; const out = [];
-  for (let i = 0; i < n; i++) {
-    if (score[i] < thr) continue; let ok = true;
-    windowVisit(n, cum, L, i, w1, (j) => { if (j !== i && (score[j] > score[i] || (score[j] === score[i] && j < i))) ok = false; });
-    if (!ok) continue;
-    let ws = 0, sw = 0; windowVisit(n, cum, L, i, w1, (j) => { let d = cum[j] - cum[i]; if (d > L / 2) d -= L; if (d < -L / 2) d += L; const wt = Math.abs(turn[j]); ws += wt * d; sw += wt; });
-    out.push({ i, s: ((cum[i] + (sw > 0 ? ws / sw : 0)) % L + L) % L });
-  }
-  return out.sort((a, b) => a.s - b.s);
-}
-function pointAt(pts, n, cum, s) { const L = cum[n]; s = ((s % L) + L) % L; let lo = 0, hi = n - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (cum[m] <= s) lo = m; else hi = m - 1; }
-  const b = (lo + 1) % n, seg = cum[lo + 1] - cum[lo], t = seg > 0 ? (s - cum[lo]) / seg : 0; return [pts[2 * lo] + (pts[2 * b] - pts[2 * lo]) * t, pts[2 * lo + 1] + (pts[2 * b + 1] - pts[2 * lo + 1]) * t]; }
-// ===== A-4 polygonize (angular manga border) =====
 function h3i(x, y, z, seed) { let h = Math.imul(x | 0, 374761393) ^ Math.imul(y | 0, 668265263) ^ Math.imul(z | 0, 1440662683) ^ Math.imul(seed | 0, 1103515245);
   h = Math.imul(h ^ (h >>> 13), 1274126177); h ^= h >>> 16; return (h >>> 0) / 4294967295 * 2 - 1; }
 function vnoise3(x, y, z, seed) {
@@ -1089,155 +405,6 @@ function vnoise3(x, y, z, seed) {
   return L(L(L(h3i(xi, yi, zi, seed), h3i(xi + 1, yi, zi, seed), fx), L(h3i(xi, yi + 1, zi, seed), h3i(xi + 1, yi + 1, zi, seed), fx), fy),
            L(L(h3i(xi, yi, zi + 1, seed), h3i(xi + 1, yi, zi + 1, seed), fx), L(h3i(xi, yi + 1, zi + 1, seed), h3i(xi + 1, yi + 1, zi + 1, seed), fx), fy), fz);
 }
-// Tolerance-based simplification, like approxPolyDP / curve flattening: no vertices on straight runs, corners always kept,
-// curved runs get ~sqrt(|curvature| / 8 eps) vertices per px (chord sagitta = chord^2 * curvature / 8 <= eps).
-// Placement is continuous (cumulative density from stable anchors), so small input changes only nudge vertices.
-function polyVertices(p0, eps, cornerDeg, maxDev, dfL) {
-  const st = startOnRing(p0, 0); const p = rotateLoop(p0, st.i, st.u); const n = p.length / 2; if (n < 3) return { v: p0, sv: null };
-  const cum = arcTable(p, n), L = cum[n]; if (L < 1e-6) return { v: p0, sv: null };
-  const turn = turnAngles(p, n); const w1 = clamp(eps * 0.5, 1, 4);
-  const corners = cornerDeg < 179.5 ? findCorners(p, n, cum, turn, w1, cornerDeg) : [];
-  // curvature per vertex without the turning that belongs to corners, smoothed along the arc
-  const tw = Float64Array.from(turn); for (const c of corners) windowVisit(n, cum, L, c.i, w1 * 1.5, (j) => { tw[j] = 0; });
-  const kap = new Float64Array(n);
-  for (let i = 0; i < n; i++) { const la = cum[i] - cum[(i - 1 + n) % n] + (i === 0 ? L : 0), lb = cum[i + 1] - cum[i]; kap[i] = tw[i] / Math.max(1e-6, (la + lb) / 2); }
-  const sig = Math.max(2, eps), ks = new Float64Array(n);
-  for (let i = 0; i < n; i++) { let a = 0, wsum = 0; windowVisit(n, cum, L, i, 3 * sig, (j) => { let d = cum[j] - cum[i]; if (d > L / 2) d -= L; if (d < -L / 2) d += L; const wt = Math.exp(-0.5 * (d / sig) ** 2); a += Math.abs(kap[j]) * wt; wsum += wt; }); ks[i] = a / wsum; } // |curvature|: the two bends of an S must not cancel
-  // cumulative density N(s) at vertices (trapezoid)
-  const Ncum = new Float64Array(n + 1); // vertex density so that a facet strays at most eps from the curve at the border's outer edge (distance dfL), not only
-  // at the outline: an arc of curvature k offset by d has radius 1/k + d, so its facet sag is (k + d k^2) l^2 / 8
-  const dd = dfL || 0, rho = (i) => { const k = Math.abs(ks[i % n]); return Math.sqrt((k + dd * k * k) / (8 * eps)); };
-  for (let i = 0; i < n; i++) Ncum[i + 1] = Ncum[i] + 0.5 * (rho(i) + rho(i + 1)) * (cum[i + 1] - cum[i]);
-  const Nat = (s) => { s = ((s % L) + L) % L; let lo = 0, hi = n - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (cum[m] <= s) lo = m; else hi = m - 1; } const seg = cum[lo + 1] - cum[lo]; return Ncum[lo] + (seg > 0 ? (s - cum[lo]) / seg : 0) * (Ncum[lo + 1] - Ncum[lo]); };
-  const sAtN = (target) => { // inverse of N on the unwrapped loop (target may exceed Ncum[n])
-    const tot = Ncum[n]; let wraps = 0; while (target >= tot && tot > 0) { target -= tot; wraps++; }
-    let lo = 0, hi = n - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (Ncum[m] <= target) lo = m; else hi = m - 1; }
-    const dn = Ncum[lo + 1] - Ncum[lo]; return wraps * L + cum[lo] + (dn > 0 ? (target - Ncum[lo]) / dn : 0) * (cum[lo + 1] - cum[lo]); };
-  const anchors = corners.length ? corners : [{ s: 0, i: 0 }];
-  const out = [], sv = [], ck = []; // ck: 1 where the vertex is a detected corner
-  for (let q = 0; q < anchors.length; q++) {
-    const a = anchors[q], sA = a.s, sB = q + 1 < anchors.length ? anchors[q + 1].s : anchors[0].s + L;
-    let dv = Math.abs(cum[a.i] - sA); dv = Math.min(dv, L - dv);
-    const [ax, ay] = dv < 1.5 ? [p[2 * a.i], p[2 * a.i + 1]] : pointAt(p, n, cum, sA); // a corner sits on its (sharpened) vertex
-    out.push(ax, ay); sv.push(sA); ck.push(corners.length ? 1 : 0);
-    // vertices at every whole step of the cumulative density, counted from this anchor
-    const NA = Nat(sA), NB = NA + (sB < L ? Nat(sB) - NA : Ncum[n] - NA + Nat(sB - L));
-    for (let k = 1; NA + k < NB - 1e-6; k++) { const s = sAtN(NA + k); if (s >= sB - 1e-6) break; const [x, y] = pointAt(p, n, cum, s); out.push(x, y); sv.push(s); ck.push(0); }
-  }
-  if (out.length < 6) { // too few vertices (a nearly straight loop at a large tolerance): use a triangle by arc length
-    const o = []; for (let k = 0; k < 3; k++) { const [x, y] = pointAt(p, n, cum, k * L / 3); o.push(x, y); }
-    return { v: o, sv: [0, L / 3, 2 * L / 3], ck: [0, 0, 0], p, cum, L };
-  }
-  // safety net: where the outline strays from an edge by more than 2x the tolerance (and never more than maxDev, which is
-  // tied to the border size so a very large tolerance cannot balloon the outline), add a vertex at its farthest point
-  for (let pass = 0; pass < 6; pass++) {
-    let added = false; const m = out.length / 2;
-    for (let i = m - 1; i >= 0; i--) {
-      const j = (i + 1) % m, ax = out[2 * i], ay = out[2 * i + 1], dx = out[2 * j] - ax, dy = out[2 * j + 1] - ay, l = hyp(dx, dy); if (l < 1e-9) continue;
-      let s0 = sv[i], s1 = i + 1 < m ? sv[i + 1] : sv[0] + L; const o = Math.floor(s0 / L) * L; s0 -= o; s1 -= o;
-      let best = Math.min(2 * eps, maxDev || Infinity), bs = -1;
-      for (let k = 0; k < n; k++) { let sk = cum[k]; if (sk <= s0) sk += L; if (sk <= s0 || sk >= s1) continue;
-        const d = Math.abs((p[2 * k] - ax) * dy - (p[2 * k + 1] - ay) * dx) / l; if (d > best) { best = d; bs = sk + o; } }
-      if (bs >= 0) { const [x, y] = pointAt(p, n, cum, bs); out.splice(2 * i + 2, 0, x, y); sv.splice(i + 1, 0, bs); ck.splice(i + 1, 0, 0); added = true; }
-    }
-    if (!added) break;
-  }
-  return { v: out, sv, ck, p, cum, L };
-}
-// Where an edge cuts into the outline by more than `slack`, push it out (parallel) until it cuts in by at most `slack`,
-// so the border keeps at least (size - slack) of its thickness and the source never pokes out, while the outline stays
-// angular like 角縁取り (edges may cut in a little, as in a polygon expansion). nSign picks the side to push toward.
-function containPolygon(v, sv, p, cum, L, nSign, slack) {
-  const m = v.length / 2; if (m < 3 || !sv) return v;
-  const n = p.length / 2;
-  const NX = new Float64Array(m), NY = new Float64Array(m), sh = new Float64Array(m);
-  const firstAfter = (x) => { let lo = 0, hi = n; while (lo < hi) { const mid = (lo + hi) >> 1; if (cum[mid] <= x) lo = mid + 1; else hi = mid; } return lo; };
-  for (let i = 0; i < m; i++) {
-    const j = (i + 1) % m, ax = v[2 * i], ay = v[2 * i + 1], dx = v[2 * j] - ax, dy = v[2 * j + 1] - ay, l = hyp(dx, dy);
-    const ux = l > 1e-9 ? dx / l : 0, uy = l > 1e-9 ? dy / l : 0;
-    const nx = nSign * uy, ny = -nSign * ux; NX[i] = nx; NY[i] = ny;
-    let s0 = sv[i], s1 = i + 1 < m ? sv[i + 1] : sv[0] + L; const o = Math.floor(s0 / L) * L; s0 -= o; s1 -= o;
-    let mx = 0;
-    if (l > 1e-9) { let k = firstAfter(s0), base = 0;
-      for (let guard = 0; guard <= n + 1; guard++) { if (k >= n) { k = 0; base += L; } if (cum[k] + base >= s1) break;
-        const d = (p[2 * k] - ax) * nx + (p[2 * k + 1] - ay) * ny; if (d > mx) mx = d; k++; } }
-    sh[i] = Math.max(0, mx - slack);
-  }
-  // Each vertex moves the least distance that puts it beyond both of its edges' shifted lines (m.n_h >= sh_h, m.n_i >= sh_i).
-  // This is continuous in the input (a projection onto a convex set), so the outline does not jump from frame to frame,
-  // and since both ends of every edge lie beyond that edge's shifted line, the contour stays behind it.
-  // A sharp corner whose pushed-out edges meet far away is cut flat at 1.5x the push (miter-clip, continuous: no popping).
-  const out = [];
-  for (let i = 0; i < m; i++) {
-    const h = (i - 1 + m) % m, a = sh[h], b = sh[i], hx = NX[h], hy = NY[h], ix = NX[i], iy = NY[i], vx = v[2 * i], vy = v[2 * i + 1];
-    if (a <= 1e-9 && b <= 1e-9) { out.push(vx, vy); continue; }
-    let mx, my, both = false;
-    if (a * (hx * ix + hy * iy) >= b - 1e-9) { mx = a * hx; my = a * hy; }
-    else if (b * (hx * ix + hy * iy) >= a - 1e-9) { mx = b * ix; my = b * iy; }
-    else { both = true; const det = hx * iy - hy * ix;
-      if (Math.abs(det) > 1e-6) { mx = (a * iy - b * hy) / det; my = (hx * b - ix * a) / det; } else { mx = a * hx + b * ix; my = a * hy + b * iy; } }
-    const lim = 1.5 * Math.max(a, b), ml = hyp(mx, my);
-    if (!both || ml <= lim) { out.push(vx + mx, vy + my); continue; }
-    const ux = mx / ml, uy = my / ml;
-    const cut = (nx, ny, c) => { const det = nx * uy - ny * ux; return Math.abs(det) < 1e-9 ? [ux * lim, uy * lim] : [(c * uy - ny * lim) / det, (nx * lim - ux * c) / det]; };
-    const q1 = cut(hx, hy, a), q2 = cut(ix, iy, b);
-    out.push(vx + q1[0], vy + q1[1], vx + q2[0], vy + q2[1]);
-  }
-  return out;
-}
-function polygonize(loopsW, A, w2l, l2w, frameNo, farOuter, preS, slack, farL) { // slack: half the border size (layer units)
-  const eps = Math.max(0.25, A.polySimplify), J = A.polyRough, detail = Math.max(0, Math.round(A.polyDetail));
-  let tt = 0; if (A.polyMotion === 'smooth') tt = A.polySpeed * frameNo / 30; else if (A.polyMotion === 'boil') tt = Math.floor(frameNo / Math.max(1, A.polyHold)) * 1.618;
-  const cell = Math.max(6, eps * 2);
-  const loopsL = loopsW.map((l) => mapPts(l, w2l));
-  const out = [];
-  for (const lL of loopsL) {
-    // light smoothing first, so that re-rasterising a moving vector layer does not make corners and vertices flicker
-    // edges may stray at most 0.75x the size, so the push-out below stays under 0.25x the size
-    const pv = polyVertices(smoothClosed(lL, preS), eps, A.polyCorner, 1.5 * slack, farL); let v = pv.v, sv = pv.sv;
-    // corners were found on the lightly smoothed outline, which rounds sharp corners inward; put each corner vertex back
-    // on the sharp corner of the real outline (otherwise e.g. the end of a stroke is pulled in and its border thins out)
-    if (pv.ck) { v = v.slice(); const nL = lL.length / 2, r2 = (2 * preS + 0.5) ** 2;
-      for (let i = 0; i < pv.ck.length; i++) { if (!pv.ck[i]) continue; let bd = r2, bx = 0, by = 0, hit = false;
-        for (let k = 0; k < nL; k++) { const dx = lL[2 * k] - v[2 * i], dy = lL[2 * k + 1] - v[2 * i + 1], d = dx * dx + dy * dy; if (d < bd) { bd = d; bx = lL[2 * k]; by = lL[2 * k + 1]; hit = true; } }
-        if (hit) { // nearest vertex may sit beside the tip; take the one with the sharpest turn nearby instead
-          let best = -1, sx = bx, sy = by;
-          for (let k = 0; k < nL; k++) { const dx = lL[2 * k] - v[2 * i], dy = lL[2 * k + 1] - v[2 * i + 1]; if (dx * dx + dy * dy > r2) continue;
-            const a = (k - 1 + nL) % nL, b2 = (k + 1) % nL, ex = lL[2 * k] - lL[2 * a], ey = lL[2 * k + 1] - lL[2 * a + 1], fx = lL[2 * b2] - lL[2 * k], fy = lL[2 * b2 + 1] - lL[2 * k + 1];
-            const t = Math.abs(Math.atan2(ex * fy - ey * fx, ex * fx + ey * fy)); if (t > best) { best = t; sx = lL[2 * k]; sy = lL[2 * k + 1]; } }
-          v[2 * i] = sx; v[2 * i + 1] = sy; } }
-      // drop vertices left within 2px of a corner (or 1px of the previous kept vertex): such tiny zigzags are invisible
-      // on the outline, but offsetting by a large size turns their odd direction into long straight cuts of the border
-      const m = pv.ck.length, keep = new Uint8Array(m).fill(1), near = (i, j) => hyp(v[2 * i] - v[2 * j], v[2 * i + 1] - v[2 * j + 1]);
-      for (let i = 0; i < m; i++) { if (pv.ck[i]) continue;
-        for (const j of [(i - 1 + m) % m, (i + 1) % m]) if (pv.ck[j] && near(i, j) < 2) keep[i] = 0; }
-      for (let i = 0; i < m; i++) { const j = (i + 1) % m; if (keep[i] && keep[j] && j !== i && near(i, j) < 1) keep[pv.ck[j] && !pv.ck[i] ? i : j] = 0; }
-      if (keep.reduce((a2, b2) => a2 + b2, 0) >= 3) { const nv = [], ns = []; for (let i = 0; i < m; i++) if (keep[i]) { nv.push(v[2 * i], v[2 * i + 1]); ns.push(sv[i]); } v = nv; sv = ns; } }
-    // never let the outline double back on itself: where two neighbouring vertices both turn by more than 150 degrees the
-    // second is out of order (a fold); remove it. A fold is invisible on the outline but becomes a slit when offset far.
-    for (let guard = 0; guard < 50 && v.length >= 8; guard++) {
-      const m = v.length / 2, tr = (i) => { const a = (i - 1 + m) % m, b = (i + 1) % m, ex = v[2 * i] - v[2 * a], ey = v[2 * i + 1] - v[2 * a + 1], fx = v[2 * b] - v[2 * i], fy = v[2 * b + 1] - v[2 * i + 1];
-        return Math.abs(Math.atan2(ex * fy - ey * fx, ex * fx + ey * fy)); };
-      let hit = -1; for (let i = 0; i < m; i++) if (tr(i) > 2.618 && tr((i + 1) % m) > 2.618) { hit = (i + 1) % m; break; }
-      if (hit < 0) break;
-      v = v.slice(0, 2 * hit).concat(v.slice(2 * hit + 2)); if (sv) sv = sv.slice(0, hit).concat(sv.slice(hit + 1));
-    }
-    if (detail > 0) { const o = [], so = []; const m = v.length / 2;
-      for (let i = 0; i < m; i++) { const j = (i + 1) % m, s0 = sv ? sv[i] : 0, s1 = sv ? (i + 1 < m ? sv[i + 1] : sv[0] + pv.L) : 0;
-        for (let k = 0; k <= detail; k++) { const t = k / (detail + 1); o.push(v[2 * i] + (v[2 * j] - v[2 * i]) * t, v[2 * i + 1] + (v[2 * j + 1] - v[2 * i + 1]) * t); so.push(s0 + (s1 - s0) * t); } }
-      v = o; sv = sv ? so : null; }
-    if (J > 0) { v = v.slice(); for (let i = 0; i < v.length; i += 2) { const x = v[i] / cell, y = v[i + 1] / cell;
-      v[i] += J * vnoise3(x, y, tt, A.polySeed * 2 + 1); v[i + 1] += J * vnoise3(x + 71.3, y - 37.9, tt + 13.1, A.polySeed * 2 + 2); } }
-    if (sv) { // which side of this contour is filled (probe just left of its longest segment)
-      const n = lL.length / 2; let k = 0, best = -1; for (let i = 0; i < n; i++) { const j = (i + 1) % n, l = hyp(lL[2 * j] - lL[2 * i], lL[2 * j + 1] - lL[2 * i + 1]); if (l > best) { best = l; k = i; } }
-      const j = (k + 1) % n, ux = (lL[2 * j] - lL[2 * k]) / best, uy = (lL[2 * j + 1] - lL[2 * k + 1]) / best, e = Math.min(0.25, best * 0.25);
-      const filledLeft = windingAt((lL[2 * k] + lL[2 * j]) / 2 - uy * e, (lL[2 * k + 1] + lL[2 * j + 1]) / 2 + ux * e, loopsL) !== 0;
-      v = containPolygon(v, sv, pv.p, pv.cum, pv.L, (filledLeft ? 1 : -1) * (farOuter ? 1 : -1), slack); }
-    out.push(mapPts(v, l2w));
-  }
-  return out; // one polygon per contour (not unioned), so each contour keeps its own path for trimming / gradients
-}
-
 // polygonize's detail and roughness (lines 512-514 and 548-553 above), for the other methods: no arc positions (sv)
 function roughen(v, A, frameNo, eps0) {
   const eps = Math.max(0.25, eps0), J = A.polyRough, detail = Math.max(0, Math.round(A.polyDetail));
@@ -1251,7 +418,7 @@ function roughen(v, A, frameNo, eps0) {
     v[i] += J * vnoise3(x, y, tt, A.polySeed * 2 + 1); v[i + 1] += J * vnoise3(x + 71.3, y - 37.9, tt + 13.1, A.polySeed * 2 + 2); } }
   return v;
 }
-return {polygonize, roughen};
+return {roughen};
 })();
 // ==== simplify: end ====
 // The border on the three rules (the same as tools/fd2lab/border_trim.py), flat ends, nothing added:
@@ -1385,23 +552,37 @@ function recompute() {
   $('busy').classList.add('on');
   setTimeout(() => { geo = build(st.shape); contours = geo.loops.map((l, i) => makeBorder(i, st.size)); simpInfo(); chart(); draw(); $('busy').classList.remove('on'); }, 30);
 }
-const PCTL = [['pcorner', 'pcorner', v => v + '°'], ['pdetail', 'pdetail', v => String(v)], ['prough', 'prough', v => v + ' px'],
+const PCTL = [['pdetail', 'pdetail', v => String(v)], ['prough', 'prough', v => v + ' px'],
   ['pspeed', 'pspeed', v => v + ' 回/秒'], ['phold', 'phold', v => v + ' コマ'], ['pseed', 'pseed', v => String(v)], ['pframe', 'frame', v => String(v)]];
+// roughness playback: the frame goes on by 1 at 30 fps (as fast as the border can be redrawn); a shape once computed is
+// kept by its settings and the noise time, so a boil (the same shape for some frames) and a loop back are quick
+let roughPlaying = false; const roughCache = new Map();
+const noiseT = () => st.pmotion === 'smooth' ? st.pspeed * st.frame / 30 : st.pmotion === 'boil' ? Math.floor(st.frame / Math.max(1, st.phold)) * 1.618 : 0;
+const roughKey = () => JSON.stringify([st.shape, st.size, st.mode, st.simp, st.samt, st.prough, st.pdetail, st.pmotion, st.pseed, noiseT()]);
+function roughTick() {
+  if (!roughPlaying) return;
+  const t0 = performance.now();
+  st.frame = (st.frame + 1) % 301; $('pframe').value = st.frame; simpLabel();
+  const k = roughKey(); let c = roughCache.get(k);
+  if (!c) { geo = build(st.shape); c = {geo, contours: geo.loops.map((l, i) => makeBorder(i, st.size))}; roughCache.set(k, c);
+    if (roughCache.size > 90) roughCache.delete(roughCache.keys().next().value); }
+  geo = c.geo; contours = c.contours; simpInfo(); draw();
+  const dt = performance.now() - t0; $('rfps').textContent = '約 ' + Math.min(30, 1000 / Math.max(dt, 1000 / 30)).toFixed(0) + ' コマ/秒（計算が追いつかないと遅くなります）';
+  setTimeout(roughTick, Math.max(0, 1000 / 30 - dt));
+}
 function simpLabel() {
   $('samt').disabled = st.simp === 'none';
-  $('samto').textContent = st.simp === 'dp' ? 'ε ' + dpEps().toFixed(1) + ' px' : st.simp === 'vw' ? '最小の面積 ' + vwMin() : st.simp === 'levien' ? '許容誤差 ' + lvTol().toFixed(1) + ' px' : st.simp === 'a4' ? '単純化 ' + Math.max(0.25, a4Eps()).toFixed(1) + ' px' : '-';
-  $('pcornerrow').hidden = st.simp !== 'a4'; $('pspeedrow').hidden = st.pmotion !== 'smooth'; $('pholdrow').hidden = st.pmotion !== 'boil';
+  $('samto').textContent = st.simp === 'dp' ? 'ε ' + dpEps().toFixed(1) + ' px' : st.simp === 'vw' ? '最小の面積 ' + vwMin() : '-';
+  $('pspeedrow').hidden = st.pmotion !== 'smooth'; $('pholdrow').hidden = st.pmotion !== 'boil';
   for (const [id, k, f] of PCTL) $(id + 'o').textContent = f(st[k]);
 }
 function simpInfo() {
   let t = st.simp === 'none' ? '' : '頂点 ' + geo.nIn + ' → ' + geo.nOut + '（青い線と点が、単純化した輪郭。塗りは元の形のまま）';
   if (st.simp === 'vw') t += '。最小の面積は Bostock の値（3 点の三角形の面積の 2 倍、px²）';
-  if (st.simp === 'levien') t += '。形を 1 画素 1 点で塗ったビットマップを Potrace で曲線に（既定の設定）、kurbo で折れ線に';
-  if (st.simp === 'a4') t += '。前の版のプレビューの polygonize（元の形に食い込みすぎないように辺を外へ出す段を含む）';
   if (roughOn()) t += '。詳細 ' + st.pdetail + '、粗さ ' + st.prough + ' px（' + {fixed: '固定', smooth: 'なめらか', boil: 'コマ打ち'}[st.pmotion] + '、コマ ' + st.frame + '）';
   if (geo.dropped) t += '。3 点未満になった輪郭が ' + geo.dropped + ' 個あり、その輪郭は縁取りなし';
   if (geo.err) t += '。エラー: ' + geo.err + '（単純化せずに表示）';
-  $('simpinfo').textContent = t;
+  $('simpinfo').textContent = t.replace(/^。/, '');
 }
 function remodel() { $('busy').classList.add('on'); setTimeout(() => { chart(); draw(); $('busy').classList.remove('on'); }, 30); }
 const save = () => { try { localStorage.setItem('fd2trim', JSON.stringify(st)); } catch (e) {} };
@@ -1413,6 +594,8 @@ $('m-' + st.mode).checked = true; $('zoom').textContent = '拡大 ' + st.zoom + 
 $('simp').innerHTML = SIMPS.map(s => '<option value="' + s[0] + '">' + s[1] + '</option>').join(''); $('simp').value = st.simp; $('samt').value = st.samt; simpLabel();
 $('simp').addEventListener('change', e => { st.simp = e.target.value; simpLabel(); save(); recompute(); });
 $('pmotion').value = st.pmotion;
+$('rplay').addEventListener('click', () => { roughPlaying = !roughPlaying; $('rplay').textContent = roughPlaying ? '停止' : '粗さを再生';
+  if (roughPlaying) roughTick(); else { $('rfps').textContent = ''; save(); recompute(); } });
 $('pmotion').addEventListener('change', e => { st.pmotion = e.target.value; simpLabel(); save(); recompute(); });
 for (const [id, k] of PCTL) { $(id).value = st[k];
   $(id).addEventListener('input', e => { st[k] = +e.target.value; simpLabel(); });
