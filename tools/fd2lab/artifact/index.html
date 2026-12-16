@@ -50,6 +50,8 @@ button.ghost{background:transparent;color:var(--ink);border:1px solid var(--line
 .stats b{display:block;font:700 22px "Space Grotesk",sans-serif}
 .stats span{font-size:13px}
 .note{font-size:13px;opacity:.8;margin-top:8px}
+.info{font-size:13px;margin:4px 0 0}
+.row output.wide{min-width:9em;font-size:14px}
 </style>
 </head>
 <body>
@@ -82,6 +84,10 @@ button.ghost{background:transparent;color:var(--ink);border:1px solid var(--line
 <div class="row"><input type="range" id="size" min="6" max="60" step="1" value="30"><output id="sizeo">30</output></div>
 <label>先端の形</label>
 <div class="modes" id="modes"></div>
+<label for="simp">単純化（ポリゴン化）</label>
+<select id="simp"></select>
+<div class="row"><input type="range" id="samt" min="0" max="100" step="1" value="10" aria-label="単純化の量"><output id="samto" class="wide"></output></div>
+<p class="info" id="simpinfo"></p>
 <p class="note">形は試し用の図形です。輪郭ごとに同時にトリミングします（各輪郭の始点は最初の頂点）。</p>
 </section>
 </main>
@@ -103,6 +109,8 @@ const SHAPES = [
   ['VAL30', '谷（曲がり 30°）', ['40,100 130,124.12 220,100 220,200 40,200']],
   ['BOWL', 'おわん（細かい辺の凹んだ弧、1 か所 約 6°）', ['40,80 52.3,88.31 65.36,95.36 79.06,101.09 93.25,105.43 107.81,108.35 122.58,109.82 137.42,109.82 152.19,108.35 166.75,105.43 180.94,101.09 194.64,95.36 207.7,88.31 220,80 220,200 40,200']],
   ['HOLE', '丸い穴（24 角形、1 か所 15°）', ['30,30 230,30 230,230 30,230', '190,130 187.96,145.53 181.96,160 172.43,172.43 160,181.96 145.53,187.96 130,190 114.47,187.96 100,181.96 87.57,172.43 78.04,160 72.04,145.53 70,130 72.04,114.47 78.04,100 87.57,87.57 100,78.04 114.47,72.04 130,70 145.53,72.04 160,78.04 172.43,87.57 181.96,100 187.96,114.47']],
+  ['CIRCLE', '円（96 角形）', ['210,130 209.83,135.23 209.32,140.44 208.46,145.61 207.27,150.71 205.75,155.72 203.91,160.61 201.75,165.38 199.28,170 196.52,174.45 193.47,178.7 190.15,182.75 186.57,186.57 182.75,190.15 178.7,193.47 174.45,196.52 170,199.28 165.38,201.75 160.61,203.91 155.72,205.75 150.71,207.27 145.61,208.46 140.44,209.32 135.23,209.83 130,210 124.77,209.83 119.56,209.32 114.39,208.46 109.29,207.27 104.28,205.75 99.39,203.91 94.62,201.75 90,199.28 85.55,196.52 81.3,193.47 77.25,190.15 73.43,186.57 69.85,182.75 66.53,178.7 63.48,174.45 60.72,170 58.25,165.38 56.09,160.61 54.25,155.72 52.73,150.71 51.54,145.61 50.68,140.44 50.17,135.23 50,130 50.17,124.77 50.68,119.56 51.54,114.39 52.73,109.29 54.25,104.28 56.09,99.39 58.25,94.62 60.72,90 63.48,85.55 66.53,81.3 69.85,77.25 73.43,73.43 77.25,69.85 81.3,66.53 85.55,63.48 90,60.72 94.62,58.25 99.39,56.09 104.28,54.25 109.29,52.73 114.39,51.54 119.56,50.68 124.77,50.17 130,50 135.23,50.17 140.44,50.68 145.61,51.54 150.71,52.73 155.72,54.25 160.61,56.09 165.38,58.25 170,60.72 174.45,63.48 178.7,66.53 182.75,69.85 186.57,73.43 190.15,77.25 193.47,81.3 196.52,85.55 199.28,90 201.75,94.62 203.91,99.39 205.75,104.28 207.27,109.29 208.46,114.39 209.32,119.56 209.83,124.77']],
+  ['BLOB', 'ふくらんだ形（180 点、凸と凹）', ['209.43,130 210.06,132.8 210.37,135.62 210.39,138.45 210.14,141.26 209.65,144.04 208.95,146.78 208.08,149.47 207.07,152.1 205.95,154.68 204.76,157.21 203.53,159.71 202.26,162.17 200.99,164.62 199.71,167.07 198.44,169.51 197.16,171.97 195.87,174.43 194.55,176.9 193.19,179.37 191.75,181.82 190.23,184.23 188.6,186.59 186.84,188.86 184.93,191.01 182.86,193 180.62,194.79 178.21,196.36 175.64,197.67 172.92,198.68 170.06,199.38 167.09,199.75 164.03,199.77 160.92,199.46 157.8,198.81 154.69,197.84 151.64,196.6 148.67,195.1 145.81,193.41 143.09,191.57 140.52,189.65 138.11,187.7 135.86,185.79 133.77,183.98 131.83,182.34 130,180.92 128.26,179.76 126.58,178.91 124.91,178.4 123.22,178.24 121.46,178.44 119.59,178.99 117.57,179.87 115.36,181.04 112.95,182.47 110.31,184.1 107.43,185.86 104.31,187.7 100.96,189.54 97.4,191.32 93.66,192.95 89.78,194.37 85.8,195.53 81.79,196.36 77.79,196.83 73.87,196.89 70.1,196.53 66.53,195.73 63.21,194.5 60.21,192.84 57.55,190.79 55.29,188.37 53.43,185.63 52,182.61 51,179.36 50.42,175.95 50.24,172.41 50.43,168.81 50.95,165.19 51.76,161.61 52.81,158.09 54.05,154.68 55.41,151.39 56.85,148.24 58.31,145.24 59.75,142.39 61.13,139.68 62.4,137.1 63.55,134.65 64.57,132.29 65.43,130 66.14,127.77 66.72,125.58 67.18,123.4 67.55,121.22 67.84,119.04 68.1,116.84 68.36,114.63 68.65,112.41 69,110.18 69.45,107.96 70.01,105.76 70.71,103.6 71.56,101.5 72.57,99.46 73.73,97.51 75.04,95.66 76.49,93.91 78.05,92.26 79.71,90.71 81.44,89.26 83.22,87.88 85.02,86.56 86.81,85.27 88.58,83.99 90.3,82.69 91.97,81.32 93.57,79.86 95.12,78.29 96.61,76.56 98.06,74.67 99.48,72.6 100.91,70.35 102.35,67.91 103.86,65.29 105.44,62.53 107.14,59.64 108.98,56.68 110.97,53.69 113.15,50.72 115.51,47.83 118.07,45.1 120.81,42.58 123.73,40.33 126.8,38.43 130,36.92 133.29,35.85 136.62,35.27 139.96,35.19 143.26,35.64 146.46,36.63 149.53,38.13 152.4,40.14 155.06,42.62 157.45,45.52 159.56,48.78 161.37,52.35 162.88,56.15 164.08,60.12 165,64.17 165.66,68.24 166.08,72.25 166.32,76.15 166.43,79.86 166.45,83.35 166.44,86.58 166.45,89.51 166.56,92.14 166.8,94.47 167.22,96.49 167.86,98.23 168.76,99.72 169.93,100.99 171.38,102.09 173.12,103.06 175.13,103.95 177.38,104.81 179.85,105.68 182.5,106.62 185.28,107.67 188.13,108.84 191,110.18 193.83,111.7 196.57,113.4 199.17,115.3 201.56,117.38 203.72,119.64 205.61,122.05 207.2,124.6 208.48,127.26']],
 ];
 const MODES = [   // ターニングポイント2: the flat tip (tag fd2lab-flat-tip) and the round tip (tag fd2lab-round-tip)
   ['pivot', '先端が平ら', '筆は輪郭から外側（法線の向き）にだけ伸びる（辺に垂直、長さはサイズ）。凸の角では角の点を中心に回り、四角い角の外形まで届く。凹の角では、両方の辺の帯が重なる部分の頂点（外側の縁どうしの交点 X）を中心に筆を回す。長さ＝縁取り部分の中心（面積÷サイズ）。'],
@@ -113,6 +121,7 @@ const cv = $('cv'), ctx = cv.getContext('2d');
 const off = document.createElement('canvas'); off.width = W; off.height = H; const octx = off.getContext('2d');
 let st = {shape: 'L', size: 30, trim: 18, mode: 'area', zoom: 1, cx: 130, cy: 110};
 try { Object.assign(st, JSON.parse(localStorage.getItem('fd2trim') || '{}')); } catch (e) {}
+if (!['none', 'dp', 'vw', 'potrace'].includes(st.simp)) st.simp = 'none'; if (typeof st.samt !== 'number') st.samt = 10;
 if (!MODES.some(m => m[0] === st.mode)) st.mode = 'pivot'; if (!SHAPES.some(s => s[0] === st.shape)) st.shape = 'L';let geo = null, contours = null, tipCache = null, steps = null, playing = false, dragging = false;
 
 const area2 = l => { let a = 0; for (let i = 0; i < l.length; i++) { const p = l[i], q = l[(i + 1) % l.length]; a += p[0] * q[1] - q[0] * p[1]; } return a; };
@@ -120,16 +129,537 @@ const inside = (pt, l) => { let c = false; for (let i = 0; i < l.length; i++) { 
 function withHoles(loops) {
   return loops.map((l, i) => { let d = 0; loops.forEach((m, j) => { if (j !== i && inside(l[0], m)) d++; }); const cw = d % 2 === 0; return (area2(l) > 0) === cw ? l : l.slice().reverse(); });
 }
-function build(name) {
-  const loops = withHoles(SHAPES.find(s => s[0] === name)[2].map(p => p.split(' ').map(q => q.split(',').map(Number))));
-  const E = [], base = [];
-  loops.forEach(l => { base.push(E.length); l.forEach((a, i) => { const b = l[(i + 1) % l.length]; E.push([a[0], a[1], b[0], b[1]]); }); });
-  const fill = new Uint8Array(WS * HS);
-  for (let y = 0; y < HS; y++) { const py = (y + 0.5) / SS; for (let x = 0; x < WS; x++) { const px = (x + 0.5) / SS; let w = 0;
-    for (const e of E) { if (e[1] <= py) { if (e[3] > py && (e[2] - e[0]) * (py - e[1]) - (px - e[0]) * (e[3] - e[1]) > 0) w++; } else if (e[3] <= py && (e[2] - e[0]) * (py - e[1]) - (px - e[0]) * (e[3] - e[1]) < 0) w--; }
-    fill[y * WS + x] = w !== 0 ? 1 : 0; } }
-  return {loops, E, base, fill};
+const SIMPS = [
+  ['none', 'なし'],
+  ['dp', 'Douglas–Peucker（OpenCV approxPolyDP）'],
+  ['vw', 'Visvalingam（Bostock）'],
+  ['potrace', 'Potrace（多角形の段階）'],
+];
+const dpEps = () => st.samt / 2, vwMin = () => st.samt * st.samt;   // the slider (0-100) -> epsilon px / minArea
+// The fill stays the original shape (the border is painted right up to it); only the pen runs on the simplified loops.
+function simplifyRings(raw, fill1) {
+  if (st.simp === 'dp') return raw.map(r => Simplify.approxPolyDP(r.map(p => [Math.fround(p[0]), Math.fround(p[1])]), dpEps(), true));   // Point2f
+  if (st.simp === 'vw') {   // GeoJSON-style closed rings, one heap for the shape; keep the points with z >= minArea
+    const z = Simplify.visvalingam(raw.map(r => r.concat([r[0]]))), minArea = vwMin();
+    return z.map(r => { const f = r.filter(p => p[2] >= minArea).map(p => [p[0], p[1]]);
+      if (f.length > 1 && f[0][0] === f[f.length - 1][0] && f[0][1] === f[f.length - 1][1]) f.pop();   // the closing duplicate
+      return f; });
+  }
+  if (st.simp === 'potrace') {   // the shape filled at one sample per pixel, in Potrace's orientation (row 0 at the bottom)
+    const bm = new Uint8Array(W * H);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) bm[(H - 1 - y) * W + x] = fill1[y * W + x];
+    return Simplify.potrace(bm, W, H).map(p => p.vertex.map(v => [v.x, H - v.y]));   // Potrace point (x, y) -> page (x, H - y)
+  }
+  return raw;
 }
+const windFill = (E, ss) => { const w_ = W * ss, h_ = H * ss, f = new Uint8Array(w_ * h_);
+  for (let y = 0; y < h_; y++) { const py = (y + 0.5) / ss; for (let x = 0; x < w_; x++) { const px = (x + 0.5) / ss; let w = 0;
+    for (const e of E) { if (e[1] <= py) { if (e[3] > py && (e[2] - e[0]) * (py - e[1]) - (px - e[0]) * (e[3] - e[1]) > 0) w++; } else if (e[3] <= py && (e[2] - e[0]) * (py - e[1]) - (px - e[0]) * (e[3] - e[1]) < 0) w--; }
+    f[y * w_ + x] = w !== 0 ? 1 : 0; } }
+  return f; };
+const edgesOf = loops => { const E = [], base = []; loops.forEach(l => { base.push(E.length); l.forEach((a, i) => { const b = l[(i + 1) % l.length]; E.push([a[0], a[1], b[0], b[1]]); }); }); return {E, base}; };
+function build(name) {
+  const raw = SHAPES.find(s => s[0] === name)[2].map(p => p.split(' ').map(q => q.split(',').map(Number)));
+  const orig = withHoles(raw), Eo = edgesOf(orig).E;
+  const fill = windFill(Eo, SS);
+  let poly = raw, err = '';
+  if (st.simp !== 'none') { try { poly = simplifyRings(raw, windFill(Eo, 1)); } catch (e) { err = String(e.message || e); poly = raw; } }
+  const dropped = poly.filter(l => l.length < 3).length;
+  const loops = withHoles(poly.filter(l => l.length >= 3)), {E, base} = edgesOf(loops);
+  return {orig, loops, E, base, fill, err, dropped, nIn: raw.reduce((s, l) => s + l.length, 0), nOut: loops.reduce((s, l) => s + l.length, 0)};
+}
+// ==== simplify: begin ====
+// Polygon simplification, ported line by line from the original implementations (12/17):
+//  - dp: OpenCV approxPolyDP_ as released in 4.14.0 (modules/imgproc/src/approx.cpp; 5.1.0 geometry/src/approx.cpp is
+//        the same). The 4.x branch changed the clean-up test to (dx != 0 || dy != 0) on 2026-12-03 ("Fix approxPolyDP
+//        horizontal and vertical cleanup"), not in any release yet; this follows the release, which cv2 runs.
+//  - vw: Visvalingam as in Mike Bostock's simplify.js (bost.ocks.org/mike/simplify/simplify.js: the effective area
+//        of each point, one heap for all rings of a shape) and its page's filter point[2] >= minArea (index.html
+//        277-279); the projection is left out (the coordinates are already pixels)
+//  - potrace: Potrace 1.16 (GPL-2) decompose.c bm_to_pathlist / findnext / findpath / xor_path and trace.c calc_sums /
+//        calc_lon / bestpolygon / adjust_vertices, then reverse() for '-' paths (process_path); default turdsize 2,
+//        turnpolicy minority. pathlist_to_tree (it only reorders the list) is left out.
+const Simplify = (() => {
+  // ---- OpenCV approxPolyDP_ ----
+  function approxPolyDP(src_contour, eps, is_closed0) {
+    const count0 = src_contour.length;
+    let init_iters = 3;
+    const slice = {start: 0, end: 0}, right_slice = {start: 0, end: 0};
+    let start_pt = [-1000000, -1000000], end_pt = [0, 0], pt = [0, 0];
+    let i = 0, j, pos = 0, wpos, count = count0, new_count = 0;
+    let is_closed = is_closed0 ? 1 : 0;
+    let le_eps = false;
+    const stack = [], dst_contour = new Array(count0);
+    const PUSH_SLICE = s => stack.push({start: s.start, end: s.end});
+    const READ_PT = () => { const p = src_contour[pos]; if (++pos >= count) pos = 0; return p; };
+    const READ_DST_PT = () => { const p = dst_contour[pos]; if (++pos >= count) pos = 0; return p; };
+    const WRITE_PT = p => { dst_contour[new_count++] = p; };
+    if (count === 0) return [];
+    eps *= eps;
+    if (!is_closed) {
+      right_slice.start = count;
+      end_pt = src_contour[0];
+      start_pt = src_contour[count - 1];
+      if (start_pt[0] !== end_pt[0] || start_pt[1] !== end_pt[1]) { slice.start = 0; slice.end = count - 1; PUSH_SLICE(slice); }
+      else { is_closed = 1; init_iters = 1; }
+    }
+    if (is_closed) {
+      // 1. Find approximately two farthest points of the contour
+      right_slice.start = 0;
+      for (i = 0; i < init_iters; i++) {
+        let dist, max_dist = 0;
+        pos = (pos + right_slice.start) % count;
+        start_pt = READ_PT();
+        for (j = 1; j < count; j++) {
+          pt = READ_PT();
+          const dx = pt[0] - start_pt[0], dy = pt[1] - start_pt[1];
+          dist = dx * dx + dy * dy;
+          if (dist > max_dist) { max_dist = dist; right_slice.start = j; }
+        }
+        le_eps = max_dist <= eps;
+      }
+      // 2. initialize the stack
+      if (!le_eps) {
+        right_slice.end = slice.start = pos % count;
+        slice.end = right_slice.start = (right_slice.start + slice.start) % count;
+        PUSH_SLICE(right_slice);
+        PUSH_SLICE(slice);
+      } else WRITE_PT(start_pt);
+    }
+    // 3. run recursive process
+    while (stack.length > 0) {
+      const s = stack.pop(); slice.start = s.start; slice.end = s.end;
+      end_pt = src_contour[slice.end];
+      pos = slice.start;
+      start_pt = READ_PT();
+      if (pos !== slice.end) {
+        let max_dist_2_mul_segment_len_2 = 0;
+        const dx = end_pt[0] - start_pt[0], dy = end_pt[1] - start_pt[1];
+        const segment_len_2 = dx * dx + dy * dy;
+        if (!(dx !== 0 || dy !== 0)) throw new Error('approxPolyDP: CV_Assert(dx != 0 || dy != 0)');
+        while (pos !== slice.end) {
+          pt = READ_PT();
+          const projection = (pt[0] - start_pt[0]) * dx + (pt[1] - start_pt[1]) * dy;
+          let dist_2_mul_segment_len_2;
+          if (projection < 0) dist_2_mul_segment_len_2 = ((pt[0] - start_pt[0]) * (pt[0] - start_pt[0]) + (pt[1] - start_pt[1]) * (pt[1] - start_pt[1])) * segment_len_2;
+          else if (projection > segment_len_2) dist_2_mul_segment_len_2 = ((pt[0] - end_pt[0]) * (pt[0] - end_pt[0]) + (pt[1] - end_pt[1]) * (pt[1] - end_pt[1])) * segment_len_2;
+          else { const dist = (pt[1] - start_pt[1]) * dx - (pt[0] - start_pt[0]) * dy; dist_2_mul_segment_len_2 = dist * dist; }
+          if (dist_2_mul_segment_len_2 > max_dist_2_mul_segment_len_2) {
+            max_dist_2_mul_segment_len_2 = dist_2_mul_segment_len_2;
+            right_slice.start = (pos + count - 1) % count;
+          }
+        }
+        le_eps = max_dist_2_mul_segment_len_2 <= eps * segment_len_2;
+      } else {
+        le_eps = true;
+        start_pt = src_contour[slice.start];
+      }
+      if (le_eps) WRITE_PT(start_pt);
+      else {
+        right_slice.end = slice.end;
+        slice.end = right_slice.start;
+        PUSH_SLICE(right_slice);
+        PUSH_SLICE(slice);
+      }
+    }
+    if (!is_closed) WRITE_PT(src_contour[count - 1]);
+    // last stage: do final clean-up of the approximated contour - remove extra points on the [almost] straight lines.
+    is_closed = is_closed0 ? 1 : 0;
+    count = new_count;
+    pos = is_closed ? count - 1 : 0;
+    start_pt = READ_DST_PT();
+    wpos = pos;
+    pt = READ_DST_PT();
+    for (i = is_closed ? 0 : 1; i < count - (is_closed ? 0 : 1) && new_count > 2; i++) {
+      end_pt = READ_DST_PT();
+      const dx = end_pt[0] - start_pt[0], dy = end_pt[1] - start_pt[1];
+      const dist = Math.abs((pt[0] - start_pt[0]) * dy - (pt[1] - start_pt[1]) * dx);
+      const successive_inner_product = (pt[0] - start_pt[0]) * (end_pt[0] - pt[0]) + (pt[1] - start_pt[1]) * (end_pt[1] - pt[1]);
+      if (dist * dist <= 0.5 * eps * (dx * dx + dy * dy) && dx !== 0 && dy !== 0 && successive_inner_product >= 0) {
+        new_count--;
+        dst_contour[wpos] = start_pt = end_pt;
+        if (++wpos >= count) wpos = 0;
+        pt = READ_DST_PT();
+        i++;
+        continue;
+      }
+      dst_contour[wpos] = start_pt = pt;
+      if (++wpos >= count) wpos = 0;
+      pt = end_pt;
+    }
+    if (!is_closed) dst_contour[wpos] = pt;
+    return dst_contour.slice(0, new_count);
+  }
+
+  // ---- Bostock simplify.js (Visvalingam) ----
+  // rings: GeoJSON-style closed rings (the first point repeated at the end); returns the same rings of points
+  // [x, y, z] with z = the effective area (|cross product| = twice the triangle's area), all rings in one heap.
+  function visvalingam(rings) {
+    let heap = minHeap(), maxArea = 0, triangle;
+    const out = rings.map(lineString => {
+      const points = lineString.map(p => [p[0], p[1]]), triangles = [];
+      for (let i = 1, n = lineString.length - 1; i < n; ++i) {
+        triangle = points.slice(i - 1, i + 2);
+        if (triangle[1][2] = area(triangle)) { triangles.push(triangle); heap.push(triangle); }
+      }
+      for (let i = 0, n = triangles.length; i < n; ++i) {
+        triangle = triangles[i];
+        triangle.previous = triangles[i - 1];
+        triangle.next = triangles[i + 1];
+      }
+      return points;
+    });
+    while (triangle = heap.pop()) {
+      // If the area of the current point is less than that of the previous point to be eliminated, use the latter's
+      // area instead. This ensures that the current point cannot be eliminated without eliminating previously-
+      // eliminated points.
+      if (triangle[1][2] < maxArea) triangle[1][2] = maxArea;
+      else maxArea = triangle[1][2];
+      if (triangle.previous) {
+        triangle.previous.next = triangle.next;
+        triangle.previous[2] = triangle[2];
+        update(triangle.previous);
+      } else {
+        triangle[0][2] = triangle[1][2];
+      }
+      if (triangle.next) {
+        triangle.next.previous = triangle.previous;
+        triangle.next[0] = triangle[0];
+        update(triangle.next);
+      } else {
+        triangle[2][2] = triangle[1][2];
+      }
+    }
+    function update(triangle) {
+      heap.remove(triangle);
+      triangle[1][2] = area(triangle);
+      heap.push(triangle);
+    }
+    return out;
+  }
+  function compare(a, b) { return a[1][2] - b[1][2]; }
+  function area(t) { return Math.abs((t[0][0] - t[2][0]) * (t[1][1] - t[0][1]) - (t[0][0] - t[1][0]) * (t[2][1] - t[0][1])); }
+  function minHeap() {
+    const heap = {}, array = [];
+    heap.push = function() {
+      for (let i = 0, n = arguments.length; i < n; ++i) { const object = arguments[i]; up(object.index = array.push(object) - 1); }
+      return array.length;
+    };
+    heap.pop = function() {
+      const removed = array[0], object = array.pop();
+      if (array.length) { array[object.index = 0] = object; down(0); }
+      return removed;
+    };
+    heap.remove = function(removed) {
+      const i = removed.index, object = array.pop();
+      if (i !== array.length) { array[object.index = i] = object; (compare(object, removed) < 0 ? up : down)(i); }
+      return i;
+    };
+    function up(i) {
+      const object = array[i];
+      while (i > 0) {
+        const up = ((i + 1) >> 1) - 1, parent = array[up];
+        if (compare(object, parent) >= 0) break;
+        array[parent.index = i] = parent;
+        array[object.index = i = up] = object;
+      }
+    }
+    function down(i) {
+      const object = array[i];
+      while (true) {
+        let right = (i + 1) << 1, left = right - 1, down = i, child = array[down];
+        if (left < array.length && compare(array[left], child) < 0) child = array[down = left];
+        if (right < array.length && compare(array[right], child) < 0) child = array[down = right];
+        if (down === i) break;
+        array[child.index = i] = child;
+        array[object.index = i = down] = object;
+      }
+    }
+    return heap;
+  }
+
+  // ---- Potrace 1.16 ----
+  // bm: Uint8Array w*h in Potrace's orientation (row 0 at the bottom); returns [{sign, pt (lattice path), vertex}]
+  // where vertex = the adjusted vertices of the optimal polygon (reversed for '-' paths), in Potrace coordinates.
+  const BM_WORDBITS = 64, INFTY = 10000000, INT_MAX = 2147483647;
+  const mod = (a, n) => a >= n ? a % n : a >= 0 ? a : n - 1 - (-1 - a) % n;
+  const floordiv = (a, n) => a >= 0 ? Math.trunc(a / n) : -1 - Math.trunc((-1 - a) / n);
+  const sign = x => x > 0 ? 1 : x < 0 ? -1 : 0;
+  const cyclic = (a, b, c) => a <= c ? (a <= b && b < c) : (a <= b || b < c);
+  const xprod = (p1, p2) => p1.x * p2.y - p1.y * p2.x;
+  function potrace(bm, w, h, turdsize = 2, turnpolicy = 'minority') {
+    const GET = (b, x, y) => (x >= 0 && x < w && y >= 0 && y < h) ? b[y * w + x] : 0;
+    function majority(b, x, y) {   // decompose.c majority
+      for (let i = 2; i < 5; i++) {
+        let ct = 0;
+        for (let a = -i + 1; a <= i - 1; a++) {
+          ct += GET(b, x + a, y + i - 1) ? 1 : -1;
+          ct += GET(b, x + i - 1, y + a - 1) ? 1 : -1;
+          ct += GET(b, x + a - 1, y - i) ? 1 : -1;
+          ct += GET(b, x - i, y + a) ? 1 : -1;
+        }
+        if (ct > 0) return 1; else if (ct < 0) return 0;
+      }
+      return 0;
+    }
+    function findpath(b, x0, y0, sgn) {   // decompose.c findpath (turnpolicy: 'minority' default, 'majority', 'right', 'left', 'black', 'white')
+      let x = x0, y = y0, dirx = 0, diry = -1, area = 0;
+      const pt = [];
+      while (true) {
+        pt.push({x, y});
+        x += dirx; y += diry; area += x * diry;
+        if (x === x0 && y === y0) break;
+        const c = GET(b, x + Math.trunc((dirx + diry - 1) / 2), y + Math.trunc((diry - dirx - 1) / 2));
+        const d = GET(b, x + Math.trunc((dirx - diry - 1) / 2), y + Math.trunc((diry + dirx - 1) / 2));
+        let tmp;
+        if (c && !d) {
+          if (turnpolicy === 'right' || (turnpolicy === 'black' && sgn === '+') || (turnpolicy === 'white' && sgn === '-')
+              || (turnpolicy === 'majority' && majority(b, x, y)) || (turnpolicy === 'minority' && !majority(b, x, y))) {
+            tmp = dirx; dirx = diry; diry = -tmp;   /* right turn */
+          } else { tmp = dirx; dirx = -diry; diry = tmp; }   /* left turn */
+        } else if (c) { tmp = dirx; dirx = diry; diry = -tmp; }
+        else if (!d) { tmp = dirx; dirx = -diry; diry = tmp; }
+      }
+      // area is a uint64_t in C: a negative sum wraps to a huge value, and is then clipped to INT_MAX
+      return {pt, len: pt.length, area: area < 0 || area > INT_MAX ? INT_MAX : area, sign: sgn};
+    }
+    function xor_path(b, p) {   // decompose.c xor_path / xor_to_ref: invert [x, inf) and [xa, inf) in line y
+      if (p.len <= 0) return;
+      let y1 = p.pt[p.len - 1].y;
+      const xa = p.pt[0].x & -BM_WORDBITS;
+      for (let k = 0; k < p.len; k++) {
+        const x = p.pt[k].x, y = p.pt[k].y;
+        if (y !== y1) {
+          const yy = Math.min(y, y1), lo = Math.min(x, xa), hi = Math.min(Math.max(x, xa), w);
+          for (let i = lo; i < hi; i++) b[yy * w + i] ^= 1;
+          y1 = y;
+        }
+      }
+    }
+    function findnext(b, p) {   // decompose.c findnext: first set pixel at or after the word of p.x in row p.y, then rows below
+      let x0 = p.x & ~(BM_WORDBITS - 1);
+      for (let y = p.y; y >= 0; y--) {
+        for (let x = x0; x < w && x >= 0; x++) if (b[y * w + x]) { p.x = x; p.y = y; return 0; }
+        x0 = 0;
+      }
+      return 1;
+    }
+    // bm_to_pathlist
+    const bm1 = Uint8Array.from(bm), plist = [], cur = {x: 0, y: h - 1};
+    while (findnext(bm1, cur) === 0) {
+      const sgn = GET(bm, cur.x, cur.y) ? '+' : '-';
+      const p = findpath(bm1, cur.x, cur.y + 1, sgn);
+      xor_path(bm1, p);
+      if (p.area > turdsize) plist.push(p);
+    }
+    // process_path: the polygon stages
+    for (const pp of plist) {
+      calc_sums(pp); calc_lon(pp); bestpolygon(pp); adjust_vertices(pp);
+      if (pp.sign === '-') pp.vertex.reverse();
+    }
+    return plist;
+  }
+  function calc_sums(pp) {
+    const n = pp.len;
+    pp.sums = new Array(n + 1);
+    pp.x0 = pp.pt[0].x; pp.y0 = pp.pt[0].y;
+    pp.sums[0] = {x: 0, y: 0, x2: 0, xy: 0, y2: 0};
+    for (let i = 0; i < n; i++) {
+      const x = pp.pt[i].x - pp.x0, y = pp.pt[i].y - pp.y0, s = pp.sums[i];
+      pp.sums[i + 1] = {x: s.x + x, y: s.y + y, x2: s.x2 + x * x, xy: s.xy + x * y, y2: s.y2 + y * y};
+    }
+  }
+  function calc_lon(pp) {
+    const pt = pp.pt, n = pp.len, pivk = new Int32Array(n), nc = new Int32Array(n), ct = [0, 0, 0, 0];
+    const constraint = [{x: 0, y: 0}, {x: 0, y: 0}];
+    let i, j, k, k1, dir;
+    k = 0;
+    for (i = n - 1; i >= 0; i--) {
+      if (pt[i].x !== pt[k].x && pt[i].y !== pt[k].y) k = i + 1;   /* necessarily i<n-1 in this case */
+      nc[i] = k;
+    }
+    pp.lon = new Int32Array(n);
+    for (i = n - 1; i >= 0; i--) {
+      ct[0] = ct[1] = ct[2] = ct[3] = 0;
+      dir = Math.trunc((3 + 3 * (pt[mod(i + 1, n)].x - pt[i].x) + (pt[mod(i + 1, n)].y - pt[i].y)) / 2);
+      ct[dir]++;
+      constraint[0] = {x: 0, y: 0}; constraint[1] = {x: 0, y: 0};
+      k = nc[i]; k1 = i;
+      let foundk = false;
+      while (true) {
+        dir = Math.trunc((3 + 3 * sign(pt[k].x - pt[k1].x) + sign(pt[k].y - pt[k1].y)) / 2);
+        ct[dir]++;
+        if (ct[0] && ct[1] && ct[2] && ct[3]) { pivk[i] = k1; foundk = true; break; }
+        const cur = {x: pt[k].x - pt[i].x, y: pt[k].y - pt[i].y};
+        if (xprod(constraint[0], cur) < 0 || xprod(constraint[1], cur) > 0) break;   // goto constraint_viol
+        if (Math.abs(cur.x) <= 1 && Math.abs(cur.y) <= 1) { /* no constraint */ }
+        else {
+          let off = {x: cur.x + ((cur.y >= 0 && (cur.y > 0 || cur.x < 0)) ? 1 : -1), y: cur.y + ((cur.x <= 0 && (cur.x < 0 || cur.y < 0)) ? 1 : -1)};
+          if (xprod(constraint[0], off) >= 0) constraint[0] = off;
+          off = {x: cur.x + ((cur.y <= 0 && (cur.y < 0 || cur.x < 0)) ? 1 : -1), y: cur.y + ((cur.x >= 0 && (cur.x > 0 || cur.y < 0)) ? 1 : -1)};
+          if (xprod(constraint[1], off) <= 0) constraint[1] = off;
+        }
+        k1 = k;
+        k = nc[k1];
+        if (!cyclic(k, i, k1)) break;
+      }
+      if (foundk) continue;
+      // constraint_viol: k1 was the last "corner" satisfying the current constraint, and k is the first one violating it
+      const dk = {x: sign(pt[k].x - pt[k1].x), y: sign(pt[k].y - pt[k1].y)};
+      const cur = {x: pt[k1].x - pt[i].x, y: pt[k1].y - pt[i].y};
+      const a = xprod(constraint[0], cur), b = xprod(constraint[0], dk), c = xprod(constraint[1], cur), d = xprod(constraint[1], dk);
+      j = INFTY;
+      if (b < 0) j = floordiv(a, -b);
+      if (d > 0) j = Math.min(j, floordiv(-c, d));
+      pivk[i] = mod(k1 + j, n);
+    }
+    j = pivk[n - 1];
+    pp.lon[n - 1] = j;
+    for (i = n - 2; i >= 0; i--) {
+      if (cyclic(i + 1, pivk[i], j)) j = pivk[i];
+      pp.lon[i] = j;
+    }
+    for (i = n - 1; cyclic(mod(i + 1, n), j, pp.lon[i]); i--) pp.lon[i] = j;
+  }
+  function penalty3(pp, i, j) {
+    const n = pp.len, pt = pp.pt, sums = pp.sums;
+    let x, y, x2, xy, y2, k, r = 0;
+    if (j >= n) { j -= n; r = 1; }
+    if (r === 0) {
+      x = sums[j + 1].x - sums[i].x; y = sums[j + 1].y - sums[i].y;
+      x2 = sums[j + 1].x2 - sums[i].x2; xy = sums[j + 1].xy - sums[i].xy; y2 = sums[j + 1].y2 - sums[i].y2;
+      k = j + 1 - i;
+    } else {
+      x = sums[j + 1].x - sums[i].x + sums[n].x; y = sums[j + 1].y - sums[i].y + sums[n].y;
+      x2 = sums[j + 1].x2 - sums[i].x2 + sums[n].x2; xy = sums[j + 1].xy - sums[i].xy + sums[n].xy; y2 = sums[j + 1].y2 - sums[i].y2 + sums[n].y2;
+      k = j + 1 - i + n;
+    }
+    const px = (pt[i].x + pt[j].x) / 2.0 - pt[0].x, py = (pt[i].y + pt[j].y) / 2.0 - pt[0].y;
+    const ey = (pt[j].x - pt[i].x), ex = -(pt[j].y - pt[i].y);
+    const a = ((x2 - 2 * x * px) / k + px * px), b = ((xy - x * py - y * px) / k + px * py), c = ((y2 - 2 * y * py) / k + py * py);
+    const s = ex * ex * a + 2 * ex * ey * b + ey * ey * c;
+    return Math.sqrt(s);
+  }
+  function bestpolygon(pp) {
+    const n = pp.len, pen = new Float64Array(n + 1), prev = new Int32Array(n + 1), clip0 = new Int32Array(n), clip1 = new Int32Array(n + 1);
+    const seg0 = new Int32Array(n + 1), seg1 = new Int32Array(n + 1);
+    let i, j, m, k, c;
+    for (i = 0; i < n; i++) {
+      c = mod(pp.lon[mod(i - 1, n)] - 1, n);
+      if (c === i) c = mod(i + 1, n);
+      clip0[i] = c < i ? n : c;
+    }
+    j = 1;
+    for (i = 0; i < n; i++) while (j <= clip0[i]) { clip1[j] = i; j++; }
+    i = 0;
+    for (j = 0; i < n; j++) { seg0[j] = i; i = clip0[i]; }
+    seg0[j] = n;
+    m = j;
+    i = n;
+    for (j = m; j > 0; j--) { seg1[j] = i; i = clip1[i]; }
+    seg1[0] = 0;
+    pen[0] = 0;
+    for (j = 1; j <= m; j++) {
+      for (i = seg1[j]; i <= seg0[j]; i++) {
+        let best = -1;
+        for (k = seg0[j - 1]; k >= clip1[i]; k--) {
+          const thispen = penalty3(pp, k, i) + pen[k];
+          if (best < 0 || thispen < best) { prev[i] = k; best = thispen; }
+        }
+        pen[i] = best;
+      }
+    }
+    pp.m = m;
+    pp.po = new Int32Array(m);
+    for (i = n, j = m - 1; i > 0; j--) { i = prev[i]; pp.po[j] = i; }
+  }
+  function pointslope(pp, i, j) {
+    const n = pp.len, sums = pp.sums;
+    let r = 0;
+    while (j >= n) { j -= n; r += 1; }
+    while (i >= n) { i -= n; r -= 1; }
+    while (j < 0) { j += n; r -= 1; }
+    while (i < 0) { i += n; r += 1; }
+    const x = sums[j + 1].x - sums[i].x + r * sums[n].x, y = sums[j + 1].y - sums[i].y + r * sums[n].y;
+    const x2 = sums[j + 1].x2 - sums[i].x2 + r * sums[n].x2, xy = sums[j + 1].xy - sums[i].xy + r * sums[n].xy;
+    const y2 = sums[j + 1].y2 - sums[i].y2 + r * sums[n].y2, k = j + 1 - i + r * n;
+    const ctr = {x: x / k, y: y / k}, dir = {x: 0, y: 0};
+    let a = (x2 - x * x / k) / k, b = (xy - x * y / k) / k, c = (y2 - y * y / k) / k, l;
+    const lambda2 = (a + c + Math.sqrt((a - c) * (a - c) + 4 * b * b)) / 2;   /* larger e.value */
+    a -= lambda2; c -= lambda2;
+    if (Math.abs(a) >= Math.abs(c)) { l = Math.sqrt(a * a + b * b); if (l !== 0) { dir.x = -b / l; dir.y = a / l; } }
+    else { l = Math.sqrt(c * c + b * b); if (l !== 0) { dir.x = -c / l; dir.y = b / l; } }
+    if (l === 0) dir.x = dir.y = 0;
+    return {ctr, dir};
+  }
+  function quadform(Q, w) {
+    const v = [w.x, w.y, 1]; let sum = 0.0;
+    for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) sum += v[i] * Q[i][j] * v[j];
+    return sum;
+  }
+  function adjust_vertices(pp) {
+    const m = pp.m, po = pp.po, n = pp.len, pt = pp.pt, x0 = pp.x0, y0 = pp.y0;
+    const ctr = [], dir = [], q = [];
+    pp.vertex = new Array(m);
+    for (let i = 0; i < m; i++) {
+      let j = po[mod(i + 1, m)];
+      j = mod(j - po[i], n) + po[i];
+      const r = pointslope(pp, po[i], j); ctr.push(r.ctr); dir.push(r.dir);
+    }
+    for (let i = 0; i < m; i++) {
+      const d = dir[i].x * dir[i].x + dir[i].y * dir[i].y, Qi = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
+      if (d !== 0.0) {
+        const v = [dir[i].y, -dir[i].x, 0]; v[2] = -v[1] * ctr[i].y - v[0] * ctr[i].x;
+        for (let l = 0; l < 3; l++) for (let k = 0; k < 3; k++) Qi[l][k] = v[l] * v[k] / d;
+      }
+      q.push(Qi);
+    }
+    for (let i = 0; i < m; i++) {
+      const Q = [[0, 0, 0], [0, 0, 0], [0, 0, 0]], w = {x: 0, y: 0}, s = {x: pt[po[i]].x - x0, y: pt[po[i]].y - y0};
+      const j = mod(i - 1, m);
+      for (let l = 0; l < 3; l++) for (let k = 0; k < 3; k++) Q[l][k] = q[j][l][k] + q[i][l][k];
+      while (true) {
+        const det = Q[0][0] * Q[1][1] - Q[0][1] * Q[1][0];
+        if (det !== 0.0) {
+          w.x = (-Q[0][2] * Q[1][1] + Q[1][2] * Q[0][1]) / det;
+          w.y = (Q[0][2] * Q[1][0] - Q[1][2] * Q[0][0]) / det;
+          break;
+        }
+        const v = [0, 0, 0];
+        if (Q[0][0] > Q[1][1]) { v[0] = -Q[0][1]; v[1] = Q[0][0]; }
+        else if (Q[1][1]) { v[0] = -Q[1][1]; v[1] = Q[1][0]; }
+        else { v[0] = 1; v[1] = 0; }
+        const d = v[0] * v[0] + v[1] * v[1];
+        v[2] = -v[1] * s.y - v[0] * s.x;
+        for (let l = 0; l < 3; l++) for (let k = 0; k < 3; k++) Q[l][k] += v[l] * v[k] / d;
+      }
+      let dx = Math.abs(w.x - s.x), dy = Math.abs(w.y - s.y);
+      if (dx <= .5 && dy <= .5) { pp.vertex[i] = {x: w.x + x0, y: w.y + y0}; continue; }
+      let min = quadform(Q, s), xmin = s.x, ymin = s.y, cand;
+      if (Q[0][0] !== 0.0) {
+        for (let z = 0; z < 2; z++) {
+          w.y = s.y - 0.5 + z; w.x = -(Q[0][1] * w.y + Q[0][2]) / Q[0][0];
+          dx = Math.abs(w.x - s.x); cand = quadform(Q, w);
+          if (dx <= .5 && cand < min) { min = cand; xmin = w.x; ymin = w.y; }
+        }
+      }
+      if (Q[1][1] !== 0.0) {   // fixx
+        for (let z = 0; z < 2; z++) {
+          w.x = s.x - 0.5 + z; w.y = -(Q[1][0] * w.x + Q[1][2]) / Q[1][1];
+          dy = Math.abs(w.y - s.y); cand = quadform(Q, w);
+          if (dy <= .5 && cand < min) { min = cand; xmin = w.x; ymin = w.y; }
+        }
+      }
+      for (let l = 0; l < 2; l++) for (let k = 0; k < 2; k++) {   // corners
+        w.x = s.x - 0.5 + l; w.y = s.y - 0.5 + k; cand = quadform(Q, w);
+        if (cand < min) { min = cand; xmin = w.x; ymin = w.y; }
+      }
+      pp.vertex[i] = {x: xmin + x0, y: ymin + y0};
+    }
+  }
+  return {approxPolyDP, visvalingam, potrace};
+})();
+// ==== simplify: end ====
 // The border on the three rules (the same as tools/fd2lab/border_trim.py), flat ends, nothing added:
 // 1. drawn centred on the contour: a pen across the contour, the size on each side, perpendicular along an edge,
 //    turning about the corner point at a convex corner (the fill-side half is under the fill);
@@ -238,6 +768,11 @@ function draw() {
   octx.putImageData(img, 0, 0);
   const z = st.zoom, vw = W / z, vh = H / z, sx = Math.min(Math.max(st.cx - vw / 2, 0), W - vw), sy = Math.min(Math.max(st.cy - vh / 2, 0), H - vh);
   ctx.imageSmoothingEnabled = false; ctx.clearRect(0, 0, cv.width, cv.height); ctx.drawImage(off, sx, sy, vw, vh, 0, 0, cv.width, cv.height);
+  if (st.simp !== 'none') {   // the simplified loops the pen runs on, over the picture (the fill is the original shape)
+    const k = cv.width / vw; ctx.save(); ctx.lineWidth = 1.5; ctx.strokeStyle = '#2b7fff'; ctx.fillStyle = '#2b7fff';
+    for (const l of geo.loops) { ctx.beginPath(); l.forEach((p, i) => { const X = (p[0] - sx) * k, Y = (p[1] - sy) * k; if (i) ctx.lineTo(X, Y); else ctx.moveTo(X, Y); }); ctx.closePath(); ctx.stroke();
+      l.forEach(p => { ctx.beginPath(); ctx.arc((p[0] - sx) * k, (p[1] - sy) * k, 2.5, 0, 2 * Math.PI); ctx.fill(); }); }
+    ctx.restore(); }
   $('tag').textContent = 'トリミング ' + st.trim.toFixed(1) + '%';
   [...$('bars').children].forEach((b, i) => b.classList.toggle('now', i + 1 === Math.round(st.trim)));
 }
@@ -250,7 +785,19 @@ function chart() {
 }
 function recompute() {
   $('busy').classList.add('on');
-  setTimeout(() => { geo = build(st.shape); contours = geo.loops.map((l, i) => makeBorder(i, st.size)); chart(); draw(); $('busy').classList.remove('on'); }, 30);
+  setTimeout(() => { geo = build(st.shape); contours = geo.loops.map((l, i) => makeBorder(i, st.size)); simpInfo(); chart(); draw(); $('busy').classList.remove('on'); }, 30);
+}
+function simpLabel() {
+  $('samt').disabled = st.simp === 'none' || st.simp === 'potrace';
+  $('samto').textContent = st.simp === 'dp' ? 'ε ' + dpEps().toFixed(1) + ' px' : st.simp === 'vw' ? '最小の面積 ' + vwMin() : st.simp === 'potrace' ? '既定の設定' : '-';
+}
+function simpInfo() {
+  let t = st.simp === 'none' ? '' : '頂点 ' + geo.nIn + ' → ' + geo.nOut + '（青い線と点が、単純化した輪郭。塗りは元の形のまま）';
+  if (st.simp === 'vw') t += '。最小の面積は Bostock の値（3 点の三角形の面積の 2 倍、px²）';
+  if (st.simp === 'potrace') t += '。形を 1 画素 1 点で塗ったビットマップから。turdsize 2、turnpolicy minority（Potrace の既定）';
+  if (geo.dropped) t += '。3 点未満になった輪郭が ' + geo.dropped + ' 個あり、その輪郭は縁取りなし';
+  if (geo.err) t += '。エラー: ' + geo.err + '（単純化せずに表示）';
+  $('simpinfo').textContent = t;
 }
 function remodel() { $('busy').classList.add('on'); setTimeout(() => { chart(); draw(); $('busy').classList.remove('on'); }, 30); }
 const save = () => { try { localStorage.setItem('fd2trim', JSON.stringify(st)); } catch (e) {} };
@@ -259,6 +806,10 @@ $('shape').innerHTML = SHAPES.map(s => '<option value="' + s[0] + '">' + s[1] + 
 $('modes').innerHTML = MODES.map(m => '<label class="mode"><input type="radio" name="mode" value="' + m[0] + '" id="m-' + m[0] + '"><span><b>' + m[1] + '</b><span>' + m[2] + '</span></span></label>').join('');
 $('shape').value = st.shape; $('size').value = st.size; $('sizeo').textContent = st.size; $('trim').value = st.trim; $('trimo').textContent = (+st.trim).toFixed(1) + '%';
 $('m-' + st.mode).checked = true; $('zoom').textContent = '拡大 ' + st.zoom + '×';
+$('simp').innerHTML = SIMPS.map(s => '<option value="' + s[0] + '">' + s[1] + '</option>').join(''); $('simp').value = st.simp; $('samt').value = st.samt; simpLabel();
+$('simp').addEventListener('change', e => { st.simp = e.target.value; simpLabel(); save(); recompute(); });
+$('samt').addEventListener('input', e => { st.samt = +e.target.value; simpLabel(); });
+$('samt').addEventListener('change', e => { st.samt = +e.target.value; simpLabel(); save(); recompute(); });
 $('shape').addEventListener('change', e => { st.shape = e.target.value; save(); recompute(); });
 $('size').addEventListener('input', e => { $('sizeo').textContent = e.target.value; });
 $('size').addEventListener('change', e => { st.size = +e.target.value; save(); recompute(); });
