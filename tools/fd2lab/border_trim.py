@@ -23,12 +23,6 @@ import lab
 
 SIMPLE = True   # --mode simple (the user's simplification, 12/16): only rules 1 and 2, no spill cut; at a convex
                 # corner the pen turns about the corner point out to the square (mitre) corner, so the corner is filled
-OUTWARD = False  # --mode outward (the user's request, 12/16 night): SIMPLE, but the pen draws nothing opposite to the
-                 # normal (the inside): along an edge only the outward half; nothing stops it (no walls, no owner)
-AROUND = False   # --mode around (my proposal, tried at the user's request, 12/16 night): OUTWARD, and a point the pen
-                 # reaches only across the fill is drawn when the shortest way to it that goes round the fill (the
-                 # pen's bristles bend round, never through) is no longer than the pen there (R; at a square corner,
-                 # the pen's length in that direction)
 WALLS = False   # --mode walls (the user's question, 12/16): no owner; every other contour edge, own or not, is a wall
 
 
@@ -38,7 +32,7 @@ def parse(argv=None):
     a.add_argument('--w', type=int, required=True); a.add_argument('--h', type=int, required=True)
     a.add_argument('--size', type=float, default=16); a.add_argument('--trimEnd', type=float, default=1)
     a.add_argument('--out'); a.add_argument('--ss', type=int, default=3); a.add_argument('--frames', type=int, default=0)
-    a.add_argument('--mode', choices=['simple', 'outward', 'around', 'pixar', 'walls'], default='simple')
+    a.add_argument('--mode', choices=['simple', 'pixar', 'walls'], default='simple')
     return a.parse_args(argv)
 
 
@@ -71,71 +65,6 @@ def crosses(edges, fx, fy, X, Y):
     return hit
 
 
-def blocked(edges, fx, fy, X, Y, eps=1e-7):
-    """the segment (fx, fy) -> (X, Y) meets one of `edges` (E, 4) anywhere but at its start (fx, fy): touching a vertex
-    or running along an edge counts (closed test), so a pen through a vertex or along a side cannot slip through"""
-    hit = np.zeros(np.broadcast(X, fx).shape, bool)
-    rx = X - fx; ry = Y - fy; rl = np.maximum(np.hypot(rx, ry), 1e-300)
-    for cx, cy, dx, dy in edges:
-        ex, ey = dx - cx, dy - cy; el = math.hypot(ex, ey)
-        if el <= 1e-12:
-            continue
-        qx = cx - fx; qy = cy - fy
-        den = rx * ey - ry * ex
-        par = np.abs(den) <= 1e-12 * rl * el
-        with np.errstate(divide='ignore', invalid='ignore'):
-            u = (qx * ey - qy * ex) / den; v = (qx * ry - qy * rx) / den
-        hit |= ~par & (u * rl > eps) & (u <= 1 + 1e-12) & (v >= -1e-12) & (v <= 1 + 1e-12)
-        col = par & (np.abs(qx * ry - qy * rx) <= 1e-9 * rl)          # parallel and on the same line
-        if col.any():
-            with np.errstate(divide='ignore', invalid='ignore', under='ignore'):
-                tc = (qx * rx + qy * ry) / rl**2; td = ((dx - fx) * rx + (dy - fy) * ry) / rl**2
-            hit |= col & (np.maximum(np.minimum(tc, td), eps / rl) <= np.minimum(np.maximum(tc, td), 1))
-    return hit
-
-
-class Around:
-    """shortest ways that go round the fill (never through its inside; along its sides is fine), between any points:
-    by the polygon's vertices (a visibility graph). Lab code: a straight piece is 'clear' when it properly crosses no
-    edge and none of 31 points along it is strictly inside the fill."""
-    def __init__(self, loops):
-        self.E = np.array([[a[0], a[1], b[0], b[1]] for Q in loops for a, b in zip(Q, np.roll(np.asarray(Q), -1, 0))])
-        self.V = np.array([v for Q in loops for v in np.asarray(Q)], np.float64)
-        nv = len(self.V); D = np.full((nv, nv), np.inf); np.fill_diagonal(D, 0)
-        for a in range(nv):
-            ok = self.clear(np.full(nv, self.V[a, 0]), np.full(nv, self.V[a, 1]), self.V[:, 0], self.V[:, 1])
-            D[a, ok] = np.hypot(*(self.V[ok] - self.V[a]).T)
-        for m in range(nv):   # Floyd-Warshall
-            D = np.minimum(D, D[:, m:m + 1] + D[m:m + 1, :])
-        self.D = D
-
-    def strictly_inside(self, X, Y):
-        c = np.zeros(X.shape, bool); near = np.zeros(X.shape, bool)
-        for ax, ay, bx, by in self.E:
-            c ^= ((ay > Y) != (by > Y)) & (X < ax + (bx - ax) * (Y - ay) / np.where(by != ay, by - ay, 1))
-            vx, vy = bx - ax, by - ay; l2 = vx * vx + vy * vy
-            t = np.clip(((X - ax) * vx + (Y - ay) * vy) / l2, 0, 1)
-            near |= np.hypot(X - ax - t * vx, Y - ay - t * vy) <= 1e-7
-        return c & ~near
-
-    def clear(self, fx, fy, X, Y):
-        ok = ~crosses(self.E, fx, fy, X, Y)
-        for q in np.linspace(0, 1, 33)[1:-1]:
-            ok &= ~self.strictly_inside(fx + q * (X - fx), fy + q * (Y - fy))
-        return ok
-
-    def length(self, fx, fy, X, Y):
-        """the shortest way round the fill from (fx, fy) to (X, Y), arrays of the same length"""
-        N = len(X); nv = len(self.V)
-        Cf = np.full((N, nv), np.inf); Cp = np.full((N, nv), np.inf)
-        for a in range(nv):
-            ax, ay = self.V[a]
-            o = self.clear(fx, fy, np.full(N, ax), np.full(N, ay)); Cf[o, a] = np.hypot(fx - ax, fy - ay)[o]
-            o = self.clear(X, Y, np.full(N, ax), np.full(N, ay)); Cp[o, a] = np.hypot(X - ax, Y - ay)[o]
-        via = (Cf[:, :, None] + self.D[None, :, :]).min(axis=1)    # f -> ... -> vertex b
-        return (via + Cp).min(axis=1)
-
-
 class Border:
     def __init__(self, P, R, others, W, H, ss, fill):
         P = np.asarray(P, np.float64); n = len(P); self.R = R
@@ -157,7 +86,6 @@ class Border:
         oth = np.array([[a[0], a[1], b[0], b[1]] for Q in others for a, b in zip(Q, np.roll(np.asarray(Q), -1, 0))]).reshape(-1, 4)
         own = np.array([[a[0], a[1], b[0], b[1]] for a, b in zip(P, np.roll(P, -1, 0))])
         tau = np.full(X.shape, np.inf)
-        around = Around([P] + [np.asarray(Q, np.float64) for Q in others]) if AROUND else None
         T = np.roll(P, -1, 0) - P; L = np.hypot(*T.T); t = T / np.maximum(L, 1e-12)[:, None]
         nrm = np.stack([t[:, 1], -t[:, 0]], 1)                  # away from the fill
         t0 = 0.0
@@ -168,17 +96,7 @@ class Border:
             s = (X - a[0]) * t[i, 0] + (Y - a[1]) * t[i, 1]; d = (X - a[0]) * nrm[i, 0] + (Y - a[1]) * nrm[i, 1]
             ok = (s >= 0) & (s <= L[i]) & (np.abs(d) <= R)
             if SIMPLE:
-                if OUTWARD or AROUND:
-                    ok &= d >= 0                                # nothing opposite to the normal
-                if AROUND:   # across the fill: only if the way round is no longer than the pen (R)
-                    k = np.where(ok)[0]
-                    if k.size:
-                        fx = a[0] + s[k] * t[i, 0]; fy = a[1] + s[k] * t[i, 1]
-                        wl_ = np.concatenate([np.delete(own, i, 0), oth]) if len(oth) else np.delete(own, i, 0)
-                        b = blocked(wl_, fx, fy, X[k], Y[k])
-                        if b.any():
-                            far = around.length(fx[b], fy[b], X[k][b], Y[k][b]) > R + 1e-9
-                            ok[k[b][far]] = False
+                pass
             elif not WALLS:
                 ok &= np.abs(d) <= dself + 1e-9                 # Pixar: cut at the own medial axis
             else:
@@ -202,17 +120,6 @@ class Border:
                 phi = np.arctan2(nrm[i, 0] * wy - nrm[i, 1] * wx, nrm[i, 0] * wx + nrm[i, 1] * wy)
                 ok = (phi >= 0) & (phi <= th) & (wx * nrm[i, 0] + wy * nrm[i, 1] <= R) & (wx * nrm[j, 0] + wy * nrm[j, 1] <= R)
                 k = np.where(ok)[0]
-                if AROUND and k.size:   # across the fill: only if the way round is no longer than the pen there
-                    wl_ = np.delete(own, [i, j], 0)
-                    if len(oth):
-                        wl_ = np.concatenate([wl_, oth])
-                    b = blocked(wl_, v[0], v[1], X[k], Y[k]) if len(wl_) else np.zeros(k.size, bool)
-                    if b.any():
-                        kb = k[b]; ci = np.cos(phi[kb]); cj = np.cos(th - phi[kb])
-                        pen = np.minimum(np.where(ci > 1e-12, R / np.maximum(ci, 1e-12), np.inf),
-                                         np.where(cj > 1e-12, R / np.maximum(cj, 1e-12), np.inf))
-                        geo = around.length(np.full(kb.size, v[0]), np.full(kb.size, v[1]), X[kb], Y[kb])
-                        k = np.concatenate([k[~b], kb[geo <= pen + 1e-9]])
                 tau[k] = np.minimum(tau[k], t0 + 0.5 * R * phi[k])   # order only; the length is area / R
                 t0 += 0.5 * R * th
             elif th > 1e-9:                                     # convex: the pen turns about the corner point
@@ -251,10 +158,9 @@ def render(bs, W, H, ss, frac):
 
 
 def main():
-    global SIMPLE, WALLS, OUTWARD, AROUND
+    global SIMPLE, WALLS
     args = parse()
-    SIMPLE, WALLS = args.mode in ('simple', 'outward', 'around'), args.mode == 'walls'
-    OUTWARD, AROUND = args.mode == 'outward', args.mode == 'around'
+    SIMPLE, WALLS = args.mode == 'simple', args.mode == 'walls'
     loops = lab.with_holes(lab.loops_of(args))
     W, H, ss, R = args.w, args.h, args.ss, args.size
     fill = fill_ss(loops, W, H, ss)
