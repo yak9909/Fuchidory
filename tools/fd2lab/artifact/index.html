@@ -124,8 +124,7 @@ const SHAPES = [
   ['BLOB', 'ふくらんだ形（180 点、凸と凹）', ['209.43,130 210.06,132.8 210.37,135.62 210.39,138.45 210.14,141.26 209.65,144.04 208.95,146.78 208.08,149.47 207.07,152.1 205.95,154.68 204.76,157.21 203.53,159.71 202.26,162.17 200.99,164.62 199.71,167.07 198.44,169.51 197.16,171.97 195.87,174.43 194.55,176.9 193.19,179.37 191.75,181.82 190.23,184.23 188.6,186.59 186.84,188.86 184.93,191.01 182.86,193 180.62,194.79 178.21,196.36 175.64,197.67 172.92,198.68 170.06,199.38 167.09,199.75 164.03,199.77 160.92,199.46 157.8,198.81 154.69,197.84 151.64,196.6 148.67,195.1 145.81,193.41 143.09,191.57 140.52,189.65 138.11,187.7 135.86,185.79 133.77,183.98 131.83,182.34 130,180.92 128.26,179.76 126.58,178.91 124.91,178.4 123.22,178.24 121.46,178.44 119.59,178.99 117.57,179.87 115.36,181.04 112.95,182.47 110.31,184.1 107.43,185.86 104.31,187.7 100.96,189.54 97.4,191.32 93.66,192.95 89.78,194.37 85.8,195.53 81.79,196.36 77.79,196.83 73.87,196.89 70.1,196.53 66.53,195.73 63.21,194.5 60.21,192.84 57.55,190.79 55.29,188.37 53.43,185.63 52,182.61 51,179.36 50.42,175.95 50.24,172.41 50.43,168.81 50.95,165.19 51.76,161.61 52.81,158.09 54.05,154.68 55.41,151.39 56.85,148.24 58.31,145.24 59.75,142.39 61.13,139.68 62.4,137.1 63.55,134.65 64.57,132.29 65.43,130 66.14,127.77 66.72,125.58 67.18,123.4 67.55,121.22 67.84,119.04 68.1,116.84 68.36,114.63 68.65,112.41 69,110.18 69.45,107.96 70.01,105.76 70.71,103.6 71.56,101.5 72.57,99.46 73.73,97.51 75.04,95.66 76.49,93.91 78.05,92.26 79.71,90.71 81.44,89.26 83.22,87.88 85.02,86.56 86.81,85.27 88.58,83.99 90.3,82.69 91.97,81.32 93.57,79.86 95.12,78.29 96.61,76.56 98.06,74.67 99.48,72.6 100.91,70.35 102.35,67.91 103.86,65.29 105.44,62.53 107.14,59.64 108.98,56.68 110.97,53.69 113.15,50.72 115.51,47.83 118.07,45.1 120.81,42.58 123.73,40.33 126.8,38.43 130,36.92 133.29,35.85 136.62,35.27 139.96,35.19 143.26,35.64 146.46,36.63 149.53,38.13 152.4,40.14 155.06,42.62 157.45,45.52 159.56,48.78 161.37,52.35 162.88,56.15 164.08,60.12 165,64.17 165.66,68.24 166.08,72.25 166.32,76.15 166.43,79.86 166.45,83.35 166.44,86.58 166.45,89.51 166.56,92.14 166.8,94.47 167.22,96.49 167.86,98.23 168.76,99.72 169.93,100.99 171.38,102.09 173.12,103.06 175.13,103.95 177.38,104.81 179.85,105.68 182.5,106.62 185.28,107.67 188.13,108.84 191,110.18 193.83,111.7 196.57,113.4 199.17,115.3 201.56,117.38 203.72,119.64 205.61,122.05 207.2,124.6 208.48,127.26']],
 ];
 const MODES = [   // ターニングポイント2: the flat tip (tag fd2lab-flat-tip) and the round tip (tag fd2lab-round-tip)
-  ['pivot', '先端が平ら', '筆は輪郭から外側（法線の向き）にだけ伸びる（辺に垂直、長さはサイズ）。凸の角では角の点を中心に回り、四角い角の外形まで届く。凹の角では、両方の辺の帯が重なる部分の頂点（外側の縁どうしの交点 X）を中心に筆を回す。長さ＝縁取り部分の中心（面積÷サイズ）。'],
-  ['flatlen', '先端が平ら（角で回さない）', '「先端が平ら」の写しで、角で筆を回さないもの。長さ＝縁取り部分の中心（面積÷サイズ）。凹の角は両方の辺の帯を重ねて描く。曲がりが直角より緩い凹の角では、次の辺に着いたあとも前の辺の筆が接線の向きのまま進み（塗りに入るまで、100% の縁取りの中だけ）、次の辺と同時に進む（2 本の筆の根元を次の辺の線の上でそろえる）。凸の角は、前の辺の筆が角の点を過ぎてもまっすぐ進み、次の辺の外側の線で止まる（延長は角の部分だけ。次の辺の始まりより先は次の辺の筆が描く）。そのあと次の辺の筆。星の先のような鋭い角は、残りを次の辺を角の手前へまっすぐ伸ばして埋める（次の辺の筆は前の辺の外側の線から始まる）。'],
+  ['pivot', '先端が平ら', '筆は輪郭から外側（法線の向き）にだけ伸びる（辺に垂直、長さはサイズ）。凸の角では角の点を中心に回り、四角い角の外形まで届く。凹の角では、両方の辺の帯が重なる部分の頂点（外側の縁どうしの交点 X）を中心に筆を回す。長さ＝筆が通った縁取りの長さ（辺は輪郭の長さ、凸の角は縁取りの中心の線の弧）。全部の輪郭が同じ速さで進み、トリミング 100% でいちばん長い輪郭が一周する（短い輪郭は早く終わる）。'],
   ['round', '先端が丸い', '筆は輪郭が中心（両側にサイズ）。長さ＝元の輪郭の長さ（凸の角を回る分は 0 で、角を過ぎるとまとめて出る）。凸の角は角の点を中心にした丸。両端（始点と先端）にサイズと同じ丸を足す。'],
 ];
 const $ = id => document.getElementById(id);
@@ -437,18 +436,7 @@ function makeBorder(li, R) {
   const T = [], Ln = [], nr = [];
   for (let i = 0; i < n; i++) { const a = P[i], b = P[(i + 1) % n], dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy); Ln.push(l); T.push(l > 1e-12 ? [dx / l, dy / l] : [1, 0]); nr.push(l > 1e-12 ? [dy / l, -dx / l] : [0, 0]); }
   const turn = i => { let j = (i + 1) % n; while (Ln[j] <= 1e-12) j = (j + 1) % n; return [j, Math.atan2(nr[i][0] * nr[j][1] - nr[i][1] * nr[j][0], nr[i][0] * nr[j][0] + nr[i][1] * nr[j][1])]; };
-  // flatlen (12/17, the user; the page id kept for the saved settings): the flat tip, the pen never turns at a corner
-  // (= border_trim.py --mode outward --corner straight; the corner mode 直線 of the spec 2026-12-16 border-trim-corners
-  // 2.1). The length is the border's centre line (area / size) as before. Concave: the bands just overlap. Convex: the
-  // previous edge's pen goes on straight past the corner point and stops at the next edge's outer line (w.n_j <= R),
-  // only in the corner (before the next edge's start, w.t_j <= 0: the user's choice; else on a curve it ran far ahead
-  // along the outer part of the band); then the next edge's pen. A sharp corner (th > 90 deg): the rest of the tip is filled by the next edge run straight
-  // back before the corner point from the previous edge's outer line (w.n_p <= R), its pen starting there.
-  const clen = st.mode === 'flatlen';
-  const extS = new Array(n).fill(0), extE = new Array(n).fill(0), prv = new Array(n).fill(-1);
-  if (clen) for (let i = 0; i < n; i++) { if (Ln[i] <= 1e-12) continue; const [j, th] = turn(i); prv[j] = i;
-    if (th > 1e-9) { const e = R * Math.max(1 / Math.sin(Math.min(th, Math.PI / 2)), Math.tan(th / 2)); extE[i] = e; if (th > Math.PI / 2) extS[j] = e; } }
-  const walls = st.mode === 'walls', pivot = st.mode === 'pivot', outward = st.mode === 'outward' || pivot || clen, round = st.mode === 'round', simple = st.mode === 'simple' || outward || round;
+  const walls = st.mode === 'walls', pivot = st.mode === 'pivot', outward = st.mode === 'outward' || pivot, round = st.mode === 'round', simple = st.mode === 'simple' || outward || round;
   // pivot (= border_trim.py --mode outward --pivot on): at a concave corner the pen turns about X, the crossing of the
   // two edges' outer lines; edge i stops at F1 (X's foot on it), edge j starts at F2; the quadrilateral X F1 v F2 is
   // ordered by the foot of the line X -> point on the contour.
@@ -473,28 +461,10 @@ function makeBorder(li, R) {
   for (let sy = y0; sy < y1; sy++) { const py = (sy + 0.5) / SS;
     for (let sx = x0; sx < x1; sx++) { if (fill[sy * WS + sx]) continue; const px = (sx + 0.5) / SS, ds = dself(px, py);
       if (ds > reach) continue;
-      let tau = Infinity, t0 = 0, tauX = Infinity;   // tauX: the concave extension of flatlen, only inside the border
+      let tau = Infinity, t0 = 0;
       for (let i = 0; i < n; i++) {
         if (Ln[i] <= 1e-12) continue;
         const a = P[i], qx = px - a[0], qy = py - a[1], s = qx * T[i][0] + qy * T[i][1], d = qx * nr[i][0] + qy * nr[i][1];
-        if (clen) {   // the edge's band, run on straight past a convex end to the next edge's outer line, and back before
-          if (d >= 0 && d <= R && s >= -extS[i] && s <= Ln[i] + extE[i]) {   // a sharp start from the previous edge's
-            let ok = true;
-            if (s > Ln[i]) { const j = turn(i)[0], wx = px - P[j][0], wy = py - P[j][1]; ok = wx * nr[j][0] + wy * nr[j][1] <= R && wx * T[j][0] + wy * T[j][1] <= 0; }
-            if (s < 0) { const p = prv[i]; ok = qx * nr[p][0] + qy * nr[p][1] <= R; }
-            if (ok && t0 + extS[i] + s < tau) tau = t0 + extS[i] + s;
-          }
-          t0 += extS[i] + Ln[i] + extE[i];
-          // concave, turning less than a right angle (the user's idea, 12/17; was 1ee955b with the triangle v, Q, P): the
-          // previous edge's pen goes on past the corner along its tangent until it is in the fill (0 <= d_i <= R, outside
-          // the next edge's line), in step with the next edge: the two pens share their foot on the next edge's line, so
-          // a point shows when the next edge's front is at s_j = ((p - v).t_i) / (t_i.t_j). Masked by the 100% border (the
-          // user's choice: on a gentle bend it runs R cot(bend) long and left the border past the next convex corner)
-          const [j, th] = turn(i), ci = T[i][0] * T[j][0] + T[i][1] * T[j][1];
-          if (th < -1e-9 && ci > 1e-9) { const wx = px - P[j][0], wy = py - P[j][1], si = wx * T[i][0] + wy * T[i][1];
-            if (si >= -1e-9 && d <= R && wx * nr[j][0] + wy * nr[j][1] >= -1e-9 && t0 + Math.max(si, 0) / ci < tauX) tauX = t0 + Math.max(si, 0) / ci; }
-          continue;
-        }
         if (s >= cutS[i] && s <= Ln[i] - cutE[i] && Math.abs(d) <= R && (simple ? !outward || d >= 0 : (walls ? d >= 0 && wallFree(a[0] + s * T[i][0], a[1] + s * T[i][1], px, py, i, -1) : Math.abs(d) <= ds + 1e-9) && clear(a[0] + s * T[i][0], a[1] + s * T[i][1], px, py)) && t0 + s < tau) tau = t0 + s;
         t0 += Ln[i];
         const [j, th] = turn(i);
@@ -524,8 +494,14 @@ function makeBorder(li, R) {
           if (wx * wx + wy * wy <= R * R && t0 < tau) tau = t0;
         }
       }
-      if (tau < Infinity) { ks.push(sy * WS + sx); taus.push(Math.min(tau, tauX)); } } }
+      if (tau < Infinity) { ks.push(sy * WS + sx); taus.push(tau); } } }
   const ord = ks.map((k, m) => m).sort((p, q) => taus[p] - taus[q]);
+  if (pivot) {   // the flat tip (12/17, the user): trimmed by the border's length itself, not by its area - an edge counts its
+    // length, a convex corner the arc of the border's centre line (R / 2 x the turn), a concave corner nothing more (the
+    // pivot's quadrilateral is timed along the two edges); every contour at the same speed (see frame). Its whole length
+    // is how far the pen goes, the last time (a concave start corner's quadrilateral comes after the last edge)
+    const len = ord.length ? taus[ord[ord.length - 1]] : 0;
+    return {len, order: Int32Array.from(ord.map(m => ks[m])), taus: Float64Array.from(ord.map(m => taus[m]))}; }
   if (!round) return {order: Int32Array.from(ord.map(m => ks[m]))};
   const segs = []; let perim = 0;   // round tip: the contour's length, for the end points
   for (let i = 0; i < n; i++) if (Ln[i] > 1e-12) { segs.push([perim, P[i], T[i], Ln[i]]); perim += Ln[i]; }
@@ -538,7 +514,13 @@ function tipOf(b, frac) {   // the contour point at length frac * perimeter, fro
 }
 function frame(frac) {
   const cov = new Uint8Array(WS * HS);
+  // the flat tip: the trim end is at length frac x (the longest contour's length) on every contour, so all go at the same
+  // speed and a short one (a small hole) is done early
+  const Lmax = Math.max(0, ...contours.map(b => b.len || 0));
   for (const b of contours) {
+    if (b.len !== undefined) { const Lf = frac * Lmax + 1e-9;
+      for (let m = 0; m < b.order.length && b.taus[m] <= Lf; m++) cov[b.order[m]] = 1;
+      continue; }
     if (b.round) {   // reached by contour length frac * perimeter, plus a disc of radius R at both ends
       if (frac <= 0) continue;
       const Lf = frac * b.perim + 1e-9, c = tipOf(b, frac), c0 = tipOf(b, 0), R2 = b.R * b.R;

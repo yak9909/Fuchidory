@@ -41,15 +41,6 @@ ROUND = False   # --tip round (the round tip, tag fd2lab-round-tip; = --mode sim
                 # trim length is the original contour's length (a convex corner counts 0 and comes out at once when the
                 # end passes it); a corner, convex or concave, is round (radius = the size about the corner point); a disc of radius
                 # = the size is added at both ends (the start point and the contour point at the trim length).
-STRAIGHT = False  # --corner straight (the user's request 12/17, with --mode outward, no pivot): the flat tip, the pen never
-                  # turns at a corner (the corner mode 直線, spec 2026-12-16 border-trim-corners 2.1); the length is the
-                  # border's centre line (area / R). Concave: the bands just overlap. Convex: the previous edge's pen goes
-                  # on straight past the corner point and stops at the next edge's outer line (w.n_j <= R), only in the
-                  # corner (before the next edge's start, w.t_j <= 0: the user's choice, else on a curve it ran far ahead
-                  # along the outer part of the band), then the next edge's. Sharp (th > 90 deg): the rest is filled by the next edge run straight back before the corner
-                  # point from the previous edge's outer line (w.n_p <= R), its pen starting there. (BandBorder, no STOP.)
-                  # Concave turning less than a right angle: the previous edge's pen goes on along its tangent until it
-                  # is in the fill, in step with the next edge (their feet shared on the next edge's line).
 
 
 def parse(argv=None):
@@ -62,7 +53,6 @@ def parse(argv=None):
     a.add_argument('--stop', choices=['on', 'off'], default='on')
     a.add_argument('--pivot', choices=['on', 'off'], default='off')
     a.add_argument('--tip', choices=['flat', 'round'], default='flat')
-    a.add_argument('--corner', choices=['turn', 'straight'], default='turn')
     return a.parse_args(argv)
 
 
@@ -201,6 +191,9 @@ class Border:
                 k = np.where(np.hypot(X - v[0], Y - v[1]) <= R)[0]
                 tau[k] = np.minimum(tau[k], t0)
         reach = np.isfinite(tau)
+        # PIVOT: the border's length, how far the pen goes (edges + the convex corners' centre-line arcs R / 2 x the turn;
+        # the last time, as a concave start corner's quadrilateral comes after the last edge)
+        self.total = float(tau[reach].max()) if reach.any() else 0.0
         self.order = np.where(reach)[0][np.argsort(tau[reach], kind='stable')]
         self.cell = 1.0 / (ss * ss)                             # area of a sub-sample, px^2
         self.length = len(self.order) * self.cell / R           # the border's centre-line length
@@ -216,9 +209,13 @@ class Border:
         a, tt = self.seg[k]
         return a + (Lf - self.cum[k]) * tt
 
-    def shown(self, frac):
+    def shown(self, frac, Lmax=None):
         """the sub-samples shown at trim end `frac`: the first frac of the border's area, i.e. of its centre line;
-        ROUND: those the pen reached by contour length frac * perimeter, plus a disc of radius R at both ends"""
+        ROUND: those the pen reached by contour length frac * perimeter, plus a disc of radius R at both ends;
+        PIVOT (the flat tip, 12/17): those the pen reached by the border's length frac * Lmax (the longest contour's),
+        every contour at the same speed"""
+        if PIVOT:
+            return np.where(self.tau <= frac * Lmax + 1e-9)[0]
         if ROUND:
             if frac <= 0:
                 return np.zeros(0, np.int64)
@@ -273,9 +270,6 @@ class BandBorder:
             ext_end[i] = max(0.0, R * (nrm[i] + nrm[j]) @ t[i] / (1 + nrm[i] @ nrm[j])) if th > 1e-9 else 0.0
             th0 = turn(p, i)
             ext_start[i] = max(0.0, -R * (nrm[p] + nrm[i]) @ t[i] / (1 + nrm[p] @ nrm[i])) if th0 > 1e-9 else 0.0
-            if STRAIGHT:   # how far the straight runs can reach (R / sin th, or the mitre R tan(th / 2) past 90 deg)
-                ext_end[i] = R * max(1 / math.sin(min(th, math.pi / 2)), math.tan(th / 2)) if th > 1e-9 else 0.0
-                ext_start[i] = R * math.tan(th0 / 2) if th0 > math.pi / 2 else 0.0
             if th > 1e-9:
                 tip = max(tip, R / math.cos(th / 2))
         x0 = max(0, int(math.floor(P[:, 0].min() - tip - 1))); x1 = min(W, int(math.ceil(P[:, 0].max() + tip + 1)))
@@ -287,41 +281,23 @@ class BandBorder:
         X, Y = X[out], Y[out]; self.idx = (gy[out], gx[out])
         own = np.array([[a[0], a[1], b[0], b[1]] for a, b in zip(P, np.roll(P, -1, 0))])
         oth = np.array([[a[0], a[1], b[0], b[1]] for Q in others for a, b in zip(Q, np.roll(np.asarray(Q), -1, 0))]).reshape(-1, 4)
-        tau = np.full(X.shape, np.inf); base = 0.0; tauX = np.full(X.shape, np.inf)
+        tau = np.full(X.shape, np.inf); base = 0.0
         for i in valid:
             a = P[i]; e = P[(i + 1) % n]; j, p = nxt[i], prv[i]
             s = (X - a[0]) * t[i, 0] + (Y - a[1]) * t[i, 1]; d = (X - a[0]) * nrm[i, 0] + (Y - a[1]) * nrm[i, 1]
             ok = (d >= 0) & (d <= R) & (s >= -ext_start[i]) & (s <= L[i] + ext_end[i])
-            if ext_end[i] > 0 and STRAIGHT:     # past the end: up to the next edge's outer line, only in the corner
-                ok &= (s <= L[i]) | (((X - e[0]) * nrm[j, 0] + (Y - e[1]) * nrm[j, 1] <= R)   # (before the next edge's
-                                     & ((X - e[0]) * t[j, 0] + (Y - e[1]) * t[j, 1] <= 0))   # start: beyond it, its pen)
-            elif ext_end[i] > 0:   # past the end: this edge's half of the square corner
+            if ext_end[i] > 0:     # past the end: this edge's half of the square corner
                 wx, wy = X - e[0], Y - e[1]
                 ok &= (s <= L[i]) | (wx * nrm[i, 0] + wy * nrm[i, 1] >= wx * nrm[j, 0] + wy * nrm[j, 1])
-            if ext_start[i] > 0 and STRAIGHT:   # before a sharp start: from the previous edge's outer line
-                ok &= (s >= 0) | ((X - a[0]) * nrm[p, 0] + (Y - a[1]) * nrm[p, 1] <= R)
-            elif ext_start[i] > 0:   # before the start: this edge's half of the corner at its start
+            if ext_start[i] > 0:   # before the start: this edge's half of the corner at its start
                 wx, wy = X - a[0], Y - a[1]
                 ok &= (s >= 0) | (wx * nrm[i, 0] + wy * nrm[i, 1] >= wx * nrm[p, 0] + wy * nrm[p, 1])
             k = np.where(ok)[0]
-            if STOP and not STRAIGHT and k.size:
+            if STOP and k.size:
                 wl_ = np.concatenate([np.delete(own, i, 0), oth]) if len(oth) else np.delete(own, i, 0)
                 k = k[~blocked(wl_, a[0] + s[k] * t[i, 0], a[1] + s[k] * t[i, 1], X[k], Y[k])]
             tau[k] = np.minimum(tau[k], base + ext_start[i] + s[k])
             base += ext_start[i] + L[i] + ext_end[i]
-            ci = t[i] @ t[j]
-            if STRAIGHT and turn(i, j) < -1e-9 and ci > 1e-9:
-                # concave, turning less than a right angle (the user's idea, 12/17; was 1ee955b with the triangle v, Q,
-                # P): the previous edge's pen goes on past the corner along its tangent until it is in the fill
-                # (0 <= d_i <= R, outside the next edge's line), in step with the next edge: the two pens share their
-                # foot on the next edge's line, so a point shows when the next edge's front is at s_j = ((p - v).t_i) / ci.
-                # Masked by the 100% border (the user's choice: on a gentle bend it runs R cot(bend) long and left the
-                # border past the next convex corner): tauX is used only where tau is finite
-                wx, wy = X - e[0], Y - e[1]; si = wx * t[i, 0] + wy * t[i, 1]
-                ok = (si >= -1e-9) & (d <= R) & (wx * nrm[j, 0] + wy * nrm[j, 1] >= -1e-9)
-                k = np.where(ok)[0]
-                tauX[k] = np.minimum(tauX[k], base + np.maximum(si[k], 0) / ci)
-        tau = np.where(np.isfinite(tau), np.minimum(tau, tauX), tau)
         r = np.isfinite(tau)
         self.order = np.where(r)[0][np.argsort(tau[r], kind='stable')]
         self.cell = 1.0 / (ss * ss); self.length = len(self.order) * self.cell / R
@@ -332,22 +308,22 @@ class BandBorder:
 
 def borders(loops, R, W, H, ss, fill):
     loops = [np.asarray(l, np.float64) for l in loops if len(l) >= 3]
-    if BAND or STRAIGHT:
+    if BAND:
         return [BandBorder(l, R, [o for j, o in enumerate(loops) if j != i], W, H, ss, fill) for i, l in enumerate(loops)]
     return [Border(l, R, [o for j, o in enumerate(loops) if j != i], W, H, ss, fill) for i, l in enumerate(loops)]
 
 
 def render(bs, W, H, ss, frac):
     A = np.zeros((H * ss, W * ss), np.float32)
+    Lmax = max(getattr(b, 'total', 0.0) for b in bs) if bs else 0.0
     for b in bs:
-        k = b.shown(frac); A[b.idx[0][k], b.idx[1][k]] = 1
+        k = b.shown(frac, Lmax) if PIVOT else b.shown(frac); A[b.idx[0][k], b.idx[1][k]] = 1
     return A
 
 
 def main():
-    global SIMPLE, WALLS, BAND, STOP, OUTWARD, PIVOT, ROUND, STRAIGHT
+    global SIMPLE, WALLS, BAND, STOP, OUTWARD, PIVOT, ROUND
     args = parse()
-    STRAIGHT = args.mode == 'outward' and args.pivot == 'off' and args.corner == 'straight'
     SIMPLE, WALLS, BAND, STOP = args.mode in ('simple', 'outward'), args.mode == 'walls', args.mode == 'band', args.stop == 'on'
     OUTWARD = args.mode == 'outward'
     PIVOT = OUTWARD and args.pivot == 'on'
