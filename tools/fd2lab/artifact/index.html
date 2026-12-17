@@ -125,7 +125,7 @@ const SHAPES = [
 ];
 const MODES = [   // ターニングポイント2: the flat tip (tag fd2lab-flat-tip) and the round tip (tag fd2lab-round-tip)
   ['pivot', '先端が平ら', '筆は輪郭から外側（法線の向き）にだけ伸びる（辺に垂直、長さはサイズ）。凸の角では角の点を中心に回り、四角い角の外形まで届く。凹の角では、両方の辺の帯が重なる部分の頂点（外側の縁どうしの交点 X）を中心に筆を回す。長さ＝縁取り部分の中心（面積÷サイズ）。'],
-  ['flatlen', '先端が平ら（輪郭の長さ）', '「先端が平ら」の写しで、2 か所だけ変えたもの。凹の角で筆を回さない（両方の辺の帯は重ねて描く）。長さ＝元の輪郭の長さ。凸の角も長さに含め、角の二等分線で切る（前の辺の筆は角の点を過ぎても二等分線までまっすぐ進み、次の辺の筆は二等分線から始まる。伸ばした分は外側の縁で測った長さ）。'],
+  ['flatlen', '先端が平ら（角で回さない）', '「先端が平ら」の写しで、角で筆を回さないもの。長さ＝縁取り部分の中心（面積÷サイズ）。凹の角は両方の辺の帯を重ねて描く。凸の角は、前の辺の筆が角の点を過ぎてもまっすぐ進み、次の辺の外側の線で止まる（延長は角の部分だけ。次の辺の始まりより先は次の辺の筆が描く）。そのあと次の辺の筆。星の先のような鋭い角は、残りを次の辺を角の手前へまっすぐ伸ばして埋める（次の辺の筆は前の辺の外側の線から始まる）。'],
   ['round', '先端が丸い', '筆は輪郭が中心（両側にサイズ）。長さ＝元の輪郭の長さ（凸の角を回る分は 0 で、角を過ぎるとまとめて出る）。凸の角は角の点を中心にした丸。両端（始点と先端）にサイズと同じ丸を足す。'],
 ];
 const $ = id => document.getElementById(id);
@@ -437,14 +437,17 @@ function makeBorder(li, R) {
   const T = [], Ln = [], nr = [];
   for (let i = 0; i < n; i++) { const a = P[i], b = P[(i + 1) % n], dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy); Ln.push(l); T.push(l > 1e-12 ? [dx / l, dy / l] : [1, 0]); nr.push(l > 1e-12 ? [dy / l, -dx / l] : [0, 0]); }
   const turn = i => { let j = (i + 1) % n; while (Ln[j] <= 1e-12) j = (j + 1) % n; return [j, Math.atan2(nr[i][0] * nr[j][1] - nr[i][1] * nr[j][0], nr[i][0] * nr[j][0] + nr[i][1] * nr[j][1])]; };
-  // flatlen (12/17, the user): the flat tip without the concave pivot, trimmed by the contour's length (= border_trim.py
-  // --mode outward --measure contour). The convex corner is in the length and cut at its bisector: each edge's pen goes
-  // on straight past the corner point up to the bisector (its half of the square corner, w.n_i >= w.n_j), the next edge's
-  // pen starts from it; the extension, R tan(th / 2) along the outer line, counts in the length on both edges.
+  // flatlen (12/17, the user; the page id kept for the saved settings): the flat tip, the pen never turns at a corner
+  // (= border_trim.py --mode outward --corner straight; the corner mode 直線 of the spec 2026-12-16 border-trim-corners
+  // 2.1). The length is the border's centre line (area / size) as before. Concave: the bands just overlap. Convex: the
+  // previous edge's pen goes on straight past the corner point and stops at the next edge's outer line (w.n_j <= R),
+  // only in the corner (before the next edge's start, w.t_j <= 0: the user's choice; else on a curve it ran far ahead
+  // along the outer part of the band); then the next edge's pen. A sharp corner (th > 90 deg): the rest of the tip is filled by the next edge run straight
+  // back before the corner point from the previous edge's outer line (w.n_p <= R), its pen starting there.
   const clen = st.mode === 'flatlen';
   const extS = new Array(n).fill(0), extE = new Array(n).fill(0), prv = new Array(n).fill(-1);
   if (clen) for (let i = 0; i < n; i++) { if (Ln[i] <= 1e-12) continue; const [j, th] = turn(i); prv[j] = i;
-    if (th > 1e-9) { extE[i] = extS[j] = R * Math.tan(th / 2); } }
+    if (th > 1e-9) { const e = R * Math.max(1 / Math.sin(Math.min(th, Math.PI / 2)), Math.tan(th / 2)); extE[i] = e; if (th > Math.PI / 2) extS[j] = e; } }
   const walls = st.mode === 'walls', pivot = st.mode === 'pivot', outward = st.mode === 'outward' || pivot || clen, round = st.mode === 'round', simple = st.mode === 'simple' || outward || round;
   // pivot (= border_trim.py --mode outward --pivot on): at a concave corner the pen turns about X, the crossing of the
   // two edges' outer lines; edge i stops at F1 (X's foot on it), edge j starts at F2; the quadrilateral X F1 v F2 is
@@ -474,11 +477,11 @@ function makeBorder(li, R) {
       for (let i = 0; i < n; i++) {
         if (Ln[i] <= 1e-12) continue;
         const a = P[i], qx = px - a[0], qy = py - a[1], s = qx * T[i][0] + qy * T[i][1], d = qx * nr[i][0] + qy * nr[i][1];
-        if (clen) {   // the edge's band, run on to the bisectors of its convex corners; concave: stops at the corner point
-          if (d >= 0 && d <= R && s >= -extS[i] && s <= Ln[i] + extE[i]) {
+        if (clen) {   // the edge's band, run on straight past a convex end to the next edge's outer line, and back before
+          if (d >= 0 && d <= R && s >= -extS[i] && s <= Ln[i] + extE[i]) {   // a sharp start from the previous edge's
             let ok = true;
-            if (s > Ln[i]) { const j = turn(i)[0], wx = px - P[j][0], wy = py - P[j][1]; ok = wx * nr[i][0] + wy * nr[i][1] >= wx * nr[j][0] + wy * nr[j][1]; }
-            if (s < 0) { const p = prv[i]; ok = qx * nr[i][0] + qy * nr[i][1] >= qx * nr[p][0] + qy * nr[p][1]; }
+            if (s > Ln[i]) { const j = turn(i)[0], wx = px - P[j][0], wy = py - P[j][1]; ok = wx * nr[j][0] + wy * nr[j][1] <= R && wx * T[j][0] + wy * T[j][1] <= 0; }
+            if (s < 0) { const p = prv[i]; ok = qx * nr[p][0] + qy * nr[p][1] <= R; }
             if (ok && t0 + extS[i] + s < tau) tau = t0 + extS[i] + s;
           }
           t0 += extS[i] + Ln[i] + extE[i]; continue;
@@ -514,10 +517,9 @@ function makeBorder(li, R) {
       }
       if (tau < Infinity) { ks.push(sy * WS + sx); taus.push(tau); } } }
   const ord = ks.map((k, m) => m).sort((p, q) => taus[p] - taus[q]);
-  if (!round && !clen) return {order: Int32Array.from(ord.map(m => ks[m]))};
+  if (!round) return {order: Int32Array.from(ord.map(m => ks[m]))};
   const segs = []; let perim = 0;   // round tip: the contour's length, for the end points
   for (let i = 0; i < n; i++) if (Ln[i] > 1e-12) { segs.push([perim, P[i], T[i], Ln[i]]); perim += Ln[i]; }
-  if (clen) return {clen: true, perim: perim + extS.reduce((p, v) => p + v, 0) + extE.reduce((p, v) => p + v, 0), order: Int32Array.from(ord.map(m => ks[m])), taus: Float64Array.from(ord.map(m => taus[m]))};
   return {round: true, R, perim, segs, order: Int32Array.from(ord.map(m => ks[m])), taus: Float64Array.from(ord.map(m => taus[m]))};
 }
 function tipOf(b, frac) {   // the contour point at length frac * perimeter, from the first vertex
@@ -528,10 +530,6 @@ function tipOf(b, frac) {   // the contour point at length frac * perimeter, fro
 function frame(frac) {
   const cov = new Uint8Array(WS * HS);
   for (const b of contours) {
-    if (b.clen) {   // reached by contour length frac * perimeter, nothing added
-      const Lf = frac * b.perim + 1e-9;
-      for (let m = 0; m < b.order.length && b.taus[m] <= Lf; m++) cov[b.order[m]] = 1;
-      continue; }
     if (b.round) {   // reached by contour length frac * perimeter, plus a disc of radius R at both ends
       if (frac <= 0) continue;
       const Lf = frac * b.perim + 1e-9, c = tipOf(b, frac), c0 = tipOf(b, 0), R2 = b.R * b.R;
