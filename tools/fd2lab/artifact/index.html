@@ -84,6 +84,7 @@ button.ghost{background:transparent;color:var(--ink);border:1px solid var(--line
 <div class="row"><input type="range" id="size" min="6" max="60" step="1" value="30"><output id="sizeo">30</output></div>
 <label for="srca">元画像の不透明度</label>
 <div class="row"><input type="range" id="srca" min="0" max="100" step="1" value="100"><output id="srcao">100%</output></div>
+<label style="display:flex;gap:8px;align-items:flex-start"><input type="checkbox" id="mask" style="width:20px;height:20px;margin:1px 0 0;flex:none;accent-color:var(--acc)"><span>元画像で縁取りをマスクする<span class="note" style="display:block;font-weight:normal;margin:2px 0 0">外すと、塗りの下にも縁取りを描く（縁取りは元画像の下。元画像の不透明度を下げると見える）</span></span></label>
 <label>先端の形</label>
 <div class="modes" id="modes"></div>
 <label for="simp">単純化（ポリゴン化）</label>
@@ -132,7 +133,7 @@ const MODES = [   // ターニングポイント2: the flat tip (tag fd2lab-flat
 const $ = id => document.getElementById(id);
 const cv = $('cv'), ctx = cv.getContext('2d');
 const off = document.createElement('canvas'); off.width = W; off.height = H; const octx = off.getContext('2d');
-let st = {shape: 'L', size: 30, trim: 18, mode: 'area', zoom: 1, cx: 130, cy: 110, srca: 100};
+let st = {shape: 'L', size: 30, trim: 18, mode: 'area', zoom: 1, cx: 130, cy: 110, srca: 100, mask: true};
 try { Object.assign(st, JSON.parse(localStorage.getItem('fd2trim') || '{}')); } catch (e) {}
 if (!['none', 'dp', 'vw'].includes(st.simp)) st.simp = 'none';
 for (const [k, v] of [['pdetail', 0], ['prough', 0], ['pspeed', 1], ['phold', 3], ['pseed', 1], ['frame', 0]]) if (typeof st[k] !== 'number') st[k] = v;
@@ -461,7 +462,7 @@ function makeBorder(li, R) {
     if (o1 * o2 >= 0) continue; const o3 = (b[0] - a[0]) * (fy - a[1]) - (b[1] - a[1]) * (fx - a[0]), o4 = (b[0] - a[0]) * (py - a[1]) - (b[1] - a[1]) * (px - a[0]); if (o3 * o4 < 0) return false; } return true; };
   const ks = [], taus = [];
   for (let sy = y0; sy < y1; sy++) { const py = (sy + 0.5) / SS;
-    for (let sx = x0; sx < x1; sx++) { if (fill[sy * WS + sx]) continue; const px = (sx + 0.5) / SS, ds = dself(px, py);
+    for (let sx = x0; sx < x1; sx++) { if (st.mask && fill[sy * WS + sx]) continue; const px = (sx + 0.5) / SS, ds = dself(px, py);
       if (ds > reach) continue;
       let tau = Infinity, t0 = 0;
       for (let i = 0; i < n; i++) {
@@ -502,7 +503,9 @@ function makeBorder(li, R) {
     // length, a convex corner the arc of the border's centre line (R / 2 x the turn), a concave corner nothing more (the
     // pivot's quadrilateral is timed along the two edges); every contour at the same speed (see frame). Its whole length
     // is how far the pen goes, the last time (a concave start corner's quadrilateral comes after the last edge)
-    const len = ord.length ? taus[ord[ord.length - 1]] : 0;
+    // (not masked by the original: the pixels under the fill are timed too, but the length stays the masked one's -
+    // the last time outside the fill - so the border outside the fill goes on just as before)
+    let len = 0; for (let m = ord.length - 1; m >= 0; m--) if (!fill[ks[ord[m]]]) { len = taus[ord[m]]; break; }
     return {len, order: Int32Array.from(ord.map(m => ks[m])), taus: Float64Array.from(ord.map(m => taus[m]))}; }
   if (!round) return {order: Int32Array.from(ord.map(m => ks[m]))};
   const segs = []; let perim = 0;   // round tip: the contour's length, for the end points
@@ -533,13 +536,13 @@ function frame(frac) {
     const cnt = Math.round(frac * b.order.length); for (let m = 0; m < cnt; m++) cov[b.order[m]] = 1; }
   return cov;
 }
-const area = cov => { let s = 0; for (let i = 0; i < cov.length; i++) s += cov[i]; return s / (SS * SS); };
+const area = cov => { let s = 0; const f = geo.fill; for (let i = 0; i < cov.length; i++) s += cov[i] && !f[i] ? 1 : 0; return s / (SS * SS); };   // outside the fill only
 function colorOf(v) { const el = document.createElement('i'); el.style.color = v; document.body.appendChild(el); const c = getComputedStyle(el).color; el.remove(); const m = c.match(/[\d.]+/g).map(Number); return m.slice(0, 3); }
 function draw() {
   if (!geo) return;
   const cov = frame(st.trim / 100), img = octx.createImageData(W, H), bg = colorOf('var(--bg)'), red = colorOf('var(--red)'), src = colorOf('var(--src)');
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { let a = 0, f = 0;
-    for (let j = 0; j < SS; j++) for (let i = 0; i < SS; i++) { const k = (y * SS + j) * WS + x * SS + i; f += geo.fill[k]; a += cov[k] && !geo.fill[k] ? 1 : 0; }
+    for (let j = 0; j < SS; j++) for (let i = 0; i < SS; i++) { const k = (y * SS + j) * WS + x * SS + i; f += geo.fill[k]; a += cov[k] && (!st.mask || !geo.fill[k]) ? 1 : 0; }   // the border is under the original
     a /= SS * SS; f *= st.srca / 100 / (SS * SS); const o = (y * W + x) * 4;   // the original's opacity (the picture only)
     for (let ch = 0; ch < 3; ch++) img.data[o + ch] = ((bg[ch] * (1 - a) + red[ch] * a) * (1 - f) + src[ch] * f) | 0;
     img.data[o + 3] = 255; }
@@ -571,7 +574,7 @@ const PCTL = [['pdetail', 'pdetail', v => String(v)], ['prough', 'prough', v => 
 // kept by its settings and the noise time, so a boil (the same shape for some frames) and a loop back are quick
 let roughPlaying = false; const roughCache = new Map();
 const noiseT = () => st.pmotion === 'smooth' ? st.pspeed * st.frame / 30 : st.pmotion === 'boil' ? Math.floor(st.frame / Math.max(1, st.phold)) * 1.618 : 0;
-const roughKey = () => JSON.stringify([st.shape, st.size, st.mode, st.simp, st.samt, st.prough, st.pdetail, st.pmotion, st.pseed, noiseT()]);
+const roughKey = () => JSON.stringify([st.shape, st.size, st.mode, st.simp, st.samt, st.prough, st.pdetail, st.pmotion, st.pseed, noiseT(), st.mask]);
 function roughTick() {
   if (!roughPlaying) return;
   const t0 = performance.now();
@@ -619,6 +622,8 @@ $('shape').addEventListener('change', e => { st.shape = e.target.value; save(); 
 $('size').addEventListener('input', e => { $('sizeo').textContent = e.target.value; });
 $('size').addEventListener('change', e => { st.size = +e.target.value; save(); recompute(); });
 $('srca').value = st.srca; $('srcao').textContent = st.srca + '%';
+$('mask').checked = st.mask;
+$('mask').addEventListener('change', e => { st.mask = e.target.checked; save(); recompute(); });
 $('srca').addEventListener('input', e => { st.srca = +e.target.value; $('srcao').textContent = st.srca + '%'; draw(); save(); });
 // seeking: the knob (0.1% steps, works while playing: playback goes on from there), the step buttons, the bars
 const setTrim = v => { st.trim = Math.min(100, Math.max(0, Math.round(v * 10) / 10)); $('trim').value = st.trim; $('trimo').textContent = st.trim.toFixed(1) + '%'; draw(); save(); };
