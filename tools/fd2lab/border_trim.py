@@ -209,13 +209,13 @@ class Border:
         a, tt = self.seg[k]
         return a + (Lf - self.cum[k]) * tt
 
-    def shown(self, frac, Lmax=None):
+    def shown(self, frac):
         """the sub-samples shown at trim end `frac`: the first frac of the border's area, i.e. of its centre line;
         ROUND: those the pen reached by contour length frac * perimeter, plus a disc of radius R at both ends;
-        PIVOT (the flat tip, 12/17): those the pen reached by the border's length frac * Lmax (the longest contour's),
-        every contour at the same speed"""
+        PIVOT (the flat tip, 12/17): those the pen reached by the border's length frac * its own length (inner contours
+        the same as outer)"""
         if PIVOT:
-            return np.where(self.tau <= frac * Lmax + 1e-9)[0]
+            return np.where(self.tau <= frac * self.total + 1e-9)[0]
         if ROUND:
             if frac <= 0:
                 return np.zeros(0, np.int64)
@@ -315,9 +315,8 @@ def borders(loops, R, W, H, ss, fill):
 
 def render(bs, W, H, ss, frac):
     A = np.zeros((H * ss, W * ss), np.float32)
-    Lmax = max(getattr(b, 'total', 0.0) for b in bs) if bs else 0.0
     for b in bs:
-        k = b.shown(frac, Lmax) if PIVOT else b.shown(frac); A[b.idx[0][k], b.idx[1][k]] = 1
+        k = b.shown(frac); A[b.idx[0][k], b.idx[1][k]] = 1
     return A
 
 
