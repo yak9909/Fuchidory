@@ -129,6 +129,7 @@ const SHAPES = [
 const MODES = [   // ターニングポイント2: the flat tip (tag fd2lab-flat-tip) and the round tip (tag fd2lab-round-tip)
   ['pivot', '先端が平ら', '筆は輪郭から外側（法線の向き）にだけ伸びる（辺に垂直、長さはサイズ）。凸の角では角の点を中心に回り、四角い角の外形まで届く。凹の角では、両方の辺の帯が重なる部分の頂点（外側の縁どうしの交点 X）を中心に筆を回す。長さ＝筆が通った縁取りの長さ（辺は輪郭の長さ、凸の角は縁取りの中心の線の弧）。輪郭ごとに、その輪郭の長さの割合で進む（内側の輪郭も外側と同じ。100% でどの輪郭も一周する）。'],
   ['round', '先端が丸い', '筆は輪郭が中心（両側にサイズ）。長さ＝元の輪郭の長さ（凸の角を回る分は 0 で、角を過ぎるとまとめて出る）。凸の角は角の点を中心にした丸。両端（始点と先端）にサイズと同じ丸を足す。'],
+  ['tp1s', 'ターニングポイント1（角で回さない）', 'ターニングポイント1 の写しで、角で筆を回さないもの。筆は輪郭が中心（両側にサイズ、辺に垂直）。長さ＝縁取り部分の中心（面積÷サイズ）。凹の角は両方の辺の帯を重ねて描く。凸の角は、前の辺の筆が角の点を過ぎてもまっすぐ進み、次の辺の外側の線で止まる（延長は角の部分だけ）。そのあと次の辺の筆。星の先のような鋭い角は、残りを次の辺を角の手前へまっすぐ伸ばして埋める（次の辺の筆は前の辺の外側の線から始まる）。'],
 ];
 const $ = id => document.getElementById(id);
 const cv = $('cv'), ctx = cv.getContext('2d');
@@ -439,7 +440,18 @@ function makeBorder(li, R) {
   const T = [], Ln = [], nr = [];
   for (let i = 0; i < n; i++) { const a = P[i], b = P[(i + 1) % n], dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy); Ln.push(l); T.push(l > 1e-12 ? [dx / l, dy / l] : [1, 0]); nr.push(l > 1e-12 ? [dy / l, -dx / l] : [0, 0]); }
   const turn = i => { let j = (i + 1) % n; while (Ln[j] <= 1e-12) j = (j + 1) % n; return [j, Math.atan2(nr[i][0] * nr[j][1] - nr[i][1] * nr[j][0], nr[i][0] * nr[j][0] + nr[i][1] * nr[j][1])]; };
-  const walls = st.mode === 'walls', pivot = st.mode === 'pivot', outward = st.mode === 'outward' || pivot, round = st.mode === 'round', simple = st.mode === 'simple' || outward || round;
+  // tp1s (12/18, the user): ターニングポイント1 (tag fd2lab-turning-square-corner, 'simple': the pen centred on the contour,
+  // length area / size) with the pen never turning at a corner (= border_trim.py --mode simple --corner straight; the
+  // corner mode 直線 of the spec 2026-12-16 border-trim-corners 2.1, as the user chose it on 12/17 at 8ad528c). Concave:
+  // the bands just overlap (as ターニングポイント1). Convex: the previous edge's pen goes on straight past the corner
+  // point and stops at the next edge's outer line (w.n_j <= R), only in the corner (before the next edge's start,
+  // w.t_j <= 0); then the next edge's pen. A sharp corner (th > 90 deg): the rest of the tip is filled by the next edge
+  // run straight back before the corner point from the previous edge's outer line (w.n_p <= R), its pen starting there.
+  const tp1s = st.mode === 'tp1s';
+  const extS = new Array(n).fill(0), extE = new Array(n).fill(0), prv = new Array(n).fill(-1);
+  if (tp1s) for (let i = 0; i < n; i++) { if (Ln[i] <= 1e-12) continue; const [j, th] = turn(i); prv[j] = i;
+    if (th > 1e-9) { const e = R * Math.max(1 / Math.sin(Math.min(th, Math.PI / 2)), Math.tan(th / 2)); extE[i] = e; if (th > Math.PI / 2) extS[j] = e; } }
+  const walls = st.mode === 'walls', pivot = st.mode === 'pivot', outward = st.mode === 'outward' || pivot, round = st.mode === 'round', simple = st.mode === 'simple' || outward || round || tp1s;
   // pivot (= border_trim.py --mode outward --pivot on): at a concave corner the pen turns about X, the crossing of the
   // two edges' outer lines; edge i stops at F1 (X's foot on it), edge j starts at F2; the quadrilateral X F1 v F2 is
   // ordered by the foot of the line X -> point on the contour.
@@ -463,11 +475,20 @@ function makeBorder(li, R) {
   const ks = [], taus = [];
   for (let sy = y0; sy < y1; sy++) { const py = (sy + 0.5) / SS;
     for (let sx = x0; sx < x1; sx++) { if (st.mask && fill[sy * WS + sx]) continue; const px = (sx + 0.5) / SS, ds = dself(px, py);
-      if (ds > reach) continue;
+      if (!tp1s && ds > reach) continue;   // tp1s: no distance cut (its runs are bounded by the conditions; as Python)
       let tau = Infinity, t0 = 0;
       for (let i = 0; i < n; i++) {
         if (Ln[i] <= 1e-12) continue;
         const a = P[i], qx = px - a[0], qy = py - a[1], s = qx * T[i][0] + qy * T[i][1], d = qx * nr[i][0] + qy * nr[i][1];
+        if (tp1s) {   // the edge's pen (both sides), run on straight past a convex end to the next edge's outer line, and
+          if (Math.abs(d) <= R && s >= -extS[i] && s <= Ln[i] + extE[i]) {   // back before a sharp start from the previous
+            let ok = true;                                                     // edge's outer line
+            if (s > Ln[i]) { const j = turn(i)[0], wx = px - P[j][0], wy = py - P[j][1]; ok = wx * nr[j][0] + wy * nr[j][1] <= R && wx * T[j][0] + wy * T[j][1] <= 0; }
+            if (s < 0) { const p = prv[i]; ok = qx * nr[p][0] + qy * nr[p][1] <= R; }
+            if (ok && t0 + extS[i] + s < tau) tau = t0 + extS[i] + s;
+          }
+          t0 += extS[i] + Ln[i] + extE[i]; continue;
+        }
         if (s >= cutS[i] && s <= Ln[i] - cutE[i] && Math.abs(d) <= R && (simple ? !outward || d >= 0 : (walls ? d >= 0 && wallFree(a[0] + s * T[i][0], a[1] + s * T[i][1], px, py, i, -1) : Math.abs(d) <= ds + 1e-9) && clear(a[0] + s * T[i][0], a[1] + s * T[i][1], px, py)) && t0 + s < tau) tau = t0 + s;
         t0 += Ln[i];
         const [j, th] = turn(i);
@@ -507,7 +528,8 @@ function makeBorder(li, R) {
     // the last time outside the fill - so the border outside the fill goes on just as before)
     let len = 0; for (let m = ord.length - 1; m >= 0; m--) if (!fill[ks[ord[m]]]) { len = taus[ord[m]]; break; }
     return {len, order: Int32Array.from(ord.map(m => ks[m])), taus: Float64Array.from(ord.map(m => taus[m]))}; }
-  if (!round) return {order: Int32Array.from(ord.map(m => ks[m]))};
+  if (!round) { const order = Int32Array.from(ord.map(m => ks[m])); let nOut = 0; for (const k of order) if (!fill[k]) nOut++;
+    return {order, nOut}; }   // nOut: the area outside the fill (the length, area / size, is the masked one's)
   const segs = []; let perim = 0;   // round tip: the contour's length, for the end points
   for (let i = 0; i < n; i++) if (Ln[i] > 1e-12) { segs.push([perim, P[i], T[i], Ln[i]]); perim += Ln[i]; }
   return {round: true, R, perim, segs, order: Int32Array.from(ord.map(m => ks[m])), taus: Float64Array.from(ord.map(m => taus[m]))};
@@ -533,7 +555,10 @@ function frame(frac) {
         const px = (k % WS + 0.5) / SS, py = (Math.floor(k / WS) + 0.5) / SS;
         if ((px - c[0]) ** 2 + (py - c[1]) ** 2 <= R2 || (px - c0[0]) ** 2 + (py - c0[1]) ** 2 <= R2) cov[k] = 1; }
       continue; }
-    const cnt = Math.round(frac * b.order.length); for (let m = 0; m < cnt; m++) cov[b.order[m]] = 1; }
+    // the first frac of the border's area outside the fill, in the pen's order (not masked: the pixels under the fill
+    // the pen reached on the way come too; masked there are none, so this is the first frac of the order as before)
+    let need = Math.round(frac * b.nOut);
+    for (let m = 0; m < b.order.length && need > 0; m++) { const k = b.order[m]; cov[k] = 1; if (!geo.fill[k]) need--; } }
   return cov;
 }
 const area = cov => { let s = 0; const f = geo.fill; for (let i = 0; i < cov.length; i++) s += cov[i] && !f[i] ? 1 : 0; return s / (SS * SS); };   // outside the fill only
