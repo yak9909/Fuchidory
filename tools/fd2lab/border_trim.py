@@ -48,6 +48,8 @@ STRAIGHT = False  # --corner straight (the user's request 12/17, with --mode out
                   # corner (before the next edge's start, w.t_j <= 0: the user's choice, else on a curve it ran far ahead
                   # along the outer part of the band), then the next edge's. Sharp (th > 90 deg): the rest is filled by the next edge run straight back before the corner
                   # point from the previous edge's outer line (w.n_p <= R), its pen starting there. (BandBorder, no STOP.)
+                  # Concave turning less than a right angle: the previous edge's pen goes on along its tangent until it
+                  # is in the fill, in step with the next edge (their feet shared on the next edge's line).
 
 
 def parse(argv=None):
@@ -285,7 +287,7 @@ class BandBorder:
         X, Y = X[out], Y[out]; self.idx = (gy[out], gx[out])
         own = np.array([[a[0], a[1], b[0], b[1]] for a, b in zip(P, np.roll(P, -1, 0))])
         oth = np.array([[a[0], a[1], b[0], b[1]] for Q in others for a, b in zip(Q, np.roll(np.asarray(Q), -1, 0))]).reshape(-1, 4)
-        tau = np.full(X.shape, np.inf); base = 0.0
+        tau = np.full(X.shape, np.inf); base = 0.0; tauX = np.full(X.shape, np.inf)
         for i in valid:
             a = P[i]; e = P[(i + 1) % n]; j, p = nxt[i], prv[i]
             s = (X - a[0]) * t[i, 0] + (Y - a[1]) * t[i, 1]; d = (X - a[0]) * nrm[i, 0] + (Y - a[1]) * nrm[i, 1]
@@ -307,6 +309,19 @@ class BandBorder:
                 k = k[~blocked(wl_, a[0] + s[k] * t[i, 0], a[1] + s[k] * t[i, 1], X[k], Y[k])]
             tau[k] = np.minimum(tau[k], base + ext_start[i] + s[k])
             base += ext_start[i] + L[i] + ext_end[i]
+            ci = t[i] @ t[j]
+            if STRAIGHT and turn(i, j) < -1e-9 and ci > 1e-9:
+                # concave, turning less than a right angle (the user's idea, 12/17; was 1ee955b with the triangle v, Q,
+                # P): the previous edge's pen goes on past the corner along its tangent until it is in the fill
+                # (0 <= d_i <= R, outside the next edge's line), in step with the next edge: the two pens share their
+                # foot on the next edge's line, so a point shows when the next edge's front is at s_j = ((p - v).t_i) / ci.
+                # Masked by the 100% border (the user's choice: on a gentle bend it runs R cot(bend) long and left the
+                # border past the next convex corner): tauX is used only where tau is finite
+                wx, wy = X - e[0], Y - e[1]; si = wx * t[i, 0] + wy * t[i, 1]
+                ok = (si >= -1e-9) & (d <= R) & (wx * nrm[j, 0] + wy * nrm[j, 1] >= -1e-9)
+                k = np.where(ok)[0]
+                tauX[k] = np.minimum(tauX[k], base + np.maximum(si[k], 0) / ci)
+        tau = np.where(np.isfinite(tau), np.minimum(tau, tauX), tau)
         r = np.isfinite(tau)
         self.order = np.where(r)[0][np.argsort(tau[r], kind='stable')]
         self.cell = 1.0 / (ss * ss); self.length = len(self.order) * self.cell / R

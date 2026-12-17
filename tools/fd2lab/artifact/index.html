@@ -125,7 +125,7 @@ const SHAPES = [
 ];
 const MODES = [   // ターニングポイント2: the flat tip (tag fd2lab-flat-tip) and the round tip (tag fd2lab-round-tip)
   ['pivot', '先端が平ら', '筆は輪郭から外側（法線の向き）にだけ伸びる（辺に垂直、長さはサイズ）。凸の角では角の点を中心に回り、四角い角の外形まで届く。凹の角では、両方の辺の帯が重なる部分の頂点（外側の縁どうしの交点 X）を中心に筆を回す。長さ＝縁取り部分の中心（面積÷サイズ）。'],
-  ['flatlen', '先端が平ら（角で回さない）', '「先端が平ら」の写しで、角で筆を回さないもの。長さ＝縁取り部分の中心（面積÷サイズ）。凹の角は両方の辺の帯を重ねて描く。凸の角は、前の辺の筆が角の点を過ぎてもまっすぐ進み、次の辺の外側の線で止まる（延長は角の部分だけ。次の辺の始まりより先は次の辺の筆が描く）。そのあと次の辺の筆。星の先のような鋭い角は、残りを次の辺を角の手前へまっすぐ伸ばして埋める（次の辺の筆は前の辺の外側の線から始まる）。'],
+  ['flatlen', '先端が平ら（角で回さない）', '「先端が平ら」の写しで、角で筆を回さないもの。長さ＝縁取り部分の中心（面積÷サイズ）。凹の角は両方の辺の帯を重ねて描く。曲がりが直角より緩い凹の角では、次の辺に着いたあとも前の辺の筆が接線の向きのまま進み（塗りに入るまで、100% の縁取りの中だけ）、次の辺と同時に進む（2 本の筆の根元を次の辺の線の上でそろえる）。凸の角は、前の辺の筆が角の点を過ぎてもまっすぐ進み、次の辺の外側の線で止まる（延長は角の部分だけ。次の辺の始まりより先は次の辺の筆が描く）。そのあと次の辺の筆。星の先のような鋭い角は、残りを次の辺を角の手前へまっすぐ伸ばして埋める（次の辺の筆は前の辺の外側の線から始まる）。'],
   ['round', '先端が丸い', '筆は輪郭が中心（両側にサイズ）。長さ＝元の輪郭の長さ（凸の角を回る分は 0 で、角を過ぎるとまとめて出る）。凸の角は角の点を中心にした丸。両端（始点と先端）にサイズと同じ丸を足す。'],
 ];
 const $ = id => document.getElementById(id);
@@ -473,7 +473,7 @@ function makeBorder(li, R) {
   for (let sy = y0; sy < y1; sy++) { const py = (sy + 0.5) / SS;
     for (let sx = x0; sx < x1; sx++) { if (fill[sy * WS + sx]) continue; const px = (sx + 0.5) / SS, ds = dself(px, py);
       if (ds > reach) continue;
-      let tau = Infinity, t0 = 0;
+      let tau = Infinity, t0 = 0, tauX = Infinity;   // tauX: the concave extension of flatlen, only inside the border
       for (let i = 0; i < n; i++) {
         if (Ln[i] <= 1e-12) continue;
         const a = P[i], qx = px - a[0], qy = py - a[1], s = qx * T[i][0] + qy * T[i][1], d = qx * nr[i][0] + qy * nr[i][1];
@@ -484,7 +484,16 @@ function makeBorder(li, R) {
             if (s < 0) { const p = prv[i]; ok = qx * nr[p][0] + qy * nr[p][1] <= R; }
             if (ok && t0 + extS[i] + s < tau) tau = t0 + extS[i] + s;
           }
-          t0 += extS[i] + Ln[i] + extE[i]; continue;
+          t0 += extS[i] + Ln[i] + extE[i];
+          // concave, turning less than a right angle (the user's idea, 12/17; was 1ee955b with the triangle v, Q, P): the
+          // previous edge's pen goes on past the corner along its tangent until it is in the fill (0 <= d_i <= R, outside
+          // the next edge's line), in step with the next edge: the two pens share their foot on the next edge's line, so
+          // a point shows when the next edge's front is at s_j = ((p - v).t_i) / (t_i.t_j). Masked by the 100% border (the
+          // user's choice: on a gentle bend it runs R cot(bend) long and left the border past the next convex corner)
+          const [j, th] = turn(i), ci = T[i][0] * T[j][0] + T[i][1] * T[j][1];
+          if (th < -1e-9 && ci > 1e-9) { const wx = px - P[j][0], wy = py - P[j][1], si = wx * T[i][0] + wy * T[i][1];
+            if (si >= -1e-9 && d <= R && wx * nr[j][0] + wy * nr[j][1] >= -1e-9 && t0 + Math.max(si, 0) / ci < tauX) tauX = t0 + Math.max(si, 0) / ci; }
+          continue;
         }
         if (s >= cutS[i] && s <= Ln[i] - cutE[i] && Math.abs(d) <= R && (simple ? !outward || d >= 0 : (walls ? d >= 0 && wallFree(a[0] + s * T[i][0], a[1] + s * T[i][1], px, py, i, -1) : Math.abs(d) <= ds + 1e-9) && clear(a[0] + s * T[i][0], a[1] + s * T[i][1], px, py)) && t0 + s < tau) tau = t0 + s;
         t0 += Ln[i];
@@ -515,7 +524,7 @@ function makeBorder(li, R) {
           if (wx * wx + wy * wy <= R * R && t0 < tau) tau = t0;
         }
       }
-      if (tau < Infinity) { ks.push(sy * WS + sx); taus.push(tau); } } }
+      if (tau < Infinity) { ks.push(sy * WS + sx); taus.push(Math.min(tau, tauX)); } } }
   const ord = ks.map((k, m) => m).sort((p, q) => taus[p] - taus[q]);
   if (!round) return {order: Int32Array.from(ord.map(m => ks[m]))};
   const segs = []; let perim = 0;   // round tip: the contour's length, for the end points
