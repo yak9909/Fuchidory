@@ -125,8 +125,8 @@ const SHAPES = [
 ];
 const MODES = [   // ターニングポイント2: the flat tip (tag fd2lab-flat-tip) and the round tip (tag fd2lab-round-tip)
   ['pivot', '先端が平ら', '筆は輪郭から外側（法線の向き）にだけ伸びる（辺に垂直、長さはサイズ）。凸の角では角の点を中心に回り、四角い角の外形まで届く。凹の角では、両方の辺の帯が重なる部分の頂点（外側の縁どうしの交点 X）を中心に筆を回す。長さ＝縁取り部分の中心（面積÷サイズ）。'],
+  ['flatlen', '先端が平ら（輪郭の長さ）', '「先端が平ら」の写しで、2 か所だけ変えたもの。凹の角で筆を回さない（両方の辺の帯は重ねて描く）。長さ＝元の輪郭の長さ（凸の角を回る分は 0 で、角に着くと角の四角がまとめて出る）。'],
   ['round', '先端が丸い', '筆は輪郭が中心（両側にサイズ）。長さ＝元の輪郭の長さ（凸の角を回る分は 0 で、角を過ぎるとまとめて出る）。凸の角は角の点を中心にした丸。両端（始点と先端）にサイズと同じ丸を足す。'],
-  ['rect', '先端が四角', '「先端が丸い」の写しで、先端の丸だけを四角にしたもの。先端の四角は輪郭の上のその長さの点が中心、接線の向きに回す（一辺はサイズの 2 倍）。100% の縁取りの中だけ見せる。ほか（角の丸、始点の丸）は「先端が丸い」と同じ。'],
 ];
 const $ = id => document.getElementById(id);
 const cv = $('cv'), ctx = cv.getContext('2d');
@@ -437,7 +437,10 @@ function makeBorder(li, R) {
   const T = [], Ln = [], nr = [];
   for (let i = 0; i < n; i++) { const a = P[i], b = P[(i + 1) % n], dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy); Ln.push(l); T.push(l > 1e-12 ? [dx / l, dy / l] : [1, 0]); nr.push(l > 1e-12 ? [dy / l, -dx / l] : [0, 0]); }
   const turn = i => { let j = (i + 1) % n; while (Ln[j] <= 1e-12) j = (j + 1) % n; return [j, Math.atan2(nr[i][0] * nr[j][1] - nr[i][1] * nr[j][0], nr[i][0] * nr[j][0] + nr[i][1] * nr[j][1])]; };
-  const walls = st.mode === 'walls', pivot = st.mode === 'pivot', outward = st.mode === 'outward' || pivot, round = st.mode === 'round' || st.mode === 'rect', simple = st.mode === 'simple' || outward || round;
+  // flatlen (12/17, the user): the flat tip without the concave pivot, trimmed by the contour's length (= border_trim.py
+  // --mode outward --measure contour): the convex corner counts 0, its square corner comes out when the end reaches it
+  const clen = st.mode === 'flatlen';
+  const walls = st.mode === 'walls', pivot = st.mode === 'pivot', outward = st.mode === 'outward' || pivot || clen, round = st.mode === 'round', simple = st.mode === 'simple' || outward || round;
   // pivot (= border_trim.py --mode outward --pivot on): at a concave corner the pen turns about X, the crossing of the
   // two edges' outer lines; edge i stops at F1 (X's foot on it), edge j starts at F2; the quadrilateral X F1 v F2 is
   // ordered by the foot of the line X -> point on the contour.
@@ -484,6 +487,7 @@ function makeBorder(li, R) {
           const v = P[j], wx = px - v[0], wy = py - v[1], phi = Math.atan2(nr[i][0] * wy - nr[i][1] * wx, nr[i][0] * wx + nr[i][1] * wy);
           const inC = phi >= 0 && phi <= th && wx * nr[i][0] + wy * nr[i][1] <= R && wx * nr[j][0] + wy * nr[j][1] <= R;
           if (round) { if (inC && wx * wx + wy * wy <= R * R && t0 < tau) tau = t0; }   // round tip: the corner is a disc, length 0
+          else if (clen) { if (inC && t0 < tau) tau = t0; }   // contour length: the square corner has length 0
           else { if (inC && t0 + 0.5 * R * phi < tau) tau = t0 + 0.5 * R * phi; t0 += 0.5 * R * th; }
         } else if (th > 1e-9) {
           const v = P[j], wx = px - v[0], wy = py - v[1], r = Math.hypot(wx, wy), phi = Math.atan2(nr[i][0] * wy - nr[i][1] * wx, nr[i][0] * wx + nr[i][1] * wy);
@@ -497,34 +501,31 @@ function makeBorder(li, R) {
       }
       if (tau < Infinity) { ks.push(sy * WS + sx); taus.push(tau); } } }
   const ord = ks.map((k, m) => m).sort((p, q) => taus[p] - taus[q]);
-  if (!round) return {order: Int32Array.from(ord.map(m => ks[m]))};
+  if (!round && !clen) return {order: Int32Array.from(ord.map(m => ks[m]))};
   const segs = []; let perim = 0;   // round tip: the contour's length, for the end points
   for (let i = 0; i < n; i++) if (Ln[i] > 1e-12) { segs.push([perim, P[i], T[i], Ln[i]]); perim += Ln[i]; }
-  return {round: true, rect: st.mode === 'rect', R, perim, segs, order: Int32Array.from(ord.map(m => ks[m])), taus: Float64Array.from(ord.map(m => taus[m]))};
+  if (clen) return {clen: true, perim, order: Int32Array.from(ord.map(m => ks[m])), taus: Float64Array.from(ord.map(m => taus[m]))};
+  return {round: true, R, perim, segs, order: Int32Array.from(ord.map(m => ks[m])), taus: Float64Array.from(ord.map(m => taus[m]))};
 }
 function tipOf(b, frac) {   // the contour point at length frac * perimeter, from the first vertex
   const Lf = frac * b.perim; let g = b.segs[0];
   for (const sg of b.segs) if (sg[0] <= Lf) g = sg;
   const u = Math.min(Lf - g[0], g[3]); return [g[1][0] + u * g[2][0], g[1][1] + u * g[2][1]];
 }
-function tanOf(b, frac) {   // the tangent there: its edge's direction (at a corner, the next edge; the same slack as the taus)
-  const Lf = frac * b.perim; let g = b.segs[0];
-  for (const sg of b.segs) if (sg[0] <= Lf + 1e-9) g = sg;
-  return g[2];
-}
 function frame(frac) {
   const cov = new Uint8Array(WS * HS);
   for (const b of contours) {
+    if (b.clen) {   // reached by contour length frac * perimeter, nothing added
+      const Lf = frac * b.perim + 1e-9;
+      for (let m = 0; m < b.order.length && b.taus[m] <= Lf; m++) cov[b.order[m]] = 1;
+      continue; }
     if (b.round) {   // reached by contour length frac * perimeter, plus a disc of radius R at both ends
       if (frac <= 0) continue;
-      // rect (the square tip): the tip's disc is a square of half side R turned to the tangent; only inside the 100% border
-      // (the loop runs over b.order alone, as for the discs)
-      const Lf = frac * b.perim + 1e-9, c = tipOf(b, frac), c0 = tipOf(b, 0), R2 = b.R * b.R, T = tanOf(b, frac);
+      const Lf = frac * b.perim + 1e-9, c = tipOf(b, frac), c0 = tipOf(b, 0), R2 = b.R * b.R;
       for (let m = 0; m < b.order.length; m++) { const k = b.order[m];
         if (b.taus[m] <= Lf) { cov[k] = 1; continue; }
-        const px = (k % WS + 0.5) / SS, py = (Math.floor(k / WS) + 0.5) / SS, wx = px - c[0], wy = py - c[1];
-        const atTip = b.rect ? Math.abs(wx * T[0] + wy * T[1]) <= b.R && Math.abs(wx * T[1] - wy * T[0]) <= b.R : wx * wx + wy * wy <= R2;
-        if (atTip || (px - c0[0]) ** 2 + (py - c0[1]) ** 2 <= R2) cov[k] = 1; }
+        const px = (k % WS + 0.5) / SS, py = (Math.floor(k / WS) + 0.5) / SS;
+        if ((px - c[0]) ** 2 + (py - c[1]) ** 2 <= R2 || (px - c0[0]) ** 2 + (py - c0[1]) ** 2 <= R2) cov[k] = 1; }
       continue; }
     const cnt = Math.round(frac * b.order.length); for (let m = 0; m < cnt; m++) cov[b.order[m]] = 1; }
   return cov;

@@ -41,8 +41,9 @@ ROUND = False   # --tip round (the round tip, tag fd2lab-round-tip; = --mode sim
                 # trim length is the original contour's length (a convex corner counts 0 and comes out at once when the
                 # end passes it); a corner, convex or concave, is round (radius = the size about the corner point); a disc of radius
                 # = the size is added at both ends (the start point and the contour point at the trim length).
-RECT = False    # --tip rect (the user's request 12/17): ROUND, but the disc at the tip (the contour point at the trim
-                # length) is a square of half side R turned to the tangent there, shown only inside the 100% border.
+CONTOUR = False  # --measure contour (the user's request 12/17, with --mode outward, no pivot): the flat tip without the
+                 # concave pivot, trimmed by the original contour's length; a convex corner counts 0 (its square corner
+                 # comes out at once when the end reaches it); nothing is added at the ends.
 
 
 def parse(argv=None):
@@ -54,7 +55,8 @@ def parse(argv=None):
     a.add_argument('--mode', choices=['simple', 'outward', 'band', 'pixar', 'walls'], default='simple')
     a.add_argument('--stop', choices=['on', 'off'], default='on')
     a.add_argument('--pivot', choices=['on', 'off'], default='off')
-    a.add_argument('--tip', choices=['flat', 'round', 'rect'], default='flat')
+    a.add_argument('--tip', choices=['flat', 'round'], default='flat')
+    a.add_argument('--measure', choices=['area', 'contour'], default='area')
     return a.parse_args(argv)
 
 
@@ -172,6 +174,8 @@ class Border:
                 if ROUND:   # contour length: the corner has none, it comes out at once; round like the end discs
                     k = k[np.hypot(wx[k], wy[k]) <= R]
                     tau[k] = np.minimum(tau[k], t0)
+                elif CONTOUR:   # contour length: the square corner has none, it comes out at once
+                    tau[k] = np.minimum(tau[k], t0)
                 else:
                     tau[k] = np.minimum(tau[k], t0 + 0.5 * R * phi[k])   # order only; the length is area / R
                     t0 += 0.5 * R * th
@@ -215,16 +219,11 @@ class Border:
             if frac <= 0:
                 return np.zeros(0, np.int64)
             c = self.tip(frac); c0 = self.tip(0.0)
-            if RECT:   # the square at the tip, turned to its edge (at a corner the next edge, the taus' slack)
-                kk = min(int(np.searchsorted(self.cum, frac * self.perim + 1e-9, side='right')) - 1, len(self.seg) - 1)
-                tt = self.seg[kk][1]; wx, wy = self.X - c[0], self.Y - c[1]
-                at_tip = (np.abs(wx * tt[0] + wy * tt[1]) <= self.R) & (np.abs(wx * tt[1] - wy * tt[0]) <= self.R) \
-                    & np.isfinite(self.tau)                     # only inside the 100% border
-            else:
-                at_tip = np.hypot(self.X - c[0], self.Y - c[1]) <= self.R
-            k = (self.tau <= frac * self.perim + 1e-9) | at_tip \
+            k = (self.tau <= frac * self.perim + 1e-9) | (np.hypot(self.X - c[0], self.Y - c[1]) <= self.R) \
                 | (np.hypot(self.X - c0[0], self.Y - c0[1]) <= self.R)
             return np.where(k)[0]
+        if CONTOUR:   # reached by contour length frac * perimeter
+            return np.where(self.tau <= frac * self.perim + 1e-9)[0]
         return self.order[:int(round(frac * len(self.order)))]
 
 
@@ -323,13 +322,13 @@ def render(bs, W, H, ss, frac):
 
 
 def main():
-    global SIMPLE, WALLS, BAND, STOP, OUTWARD, PIVOT, ROUND, RECT
+    global SIMPLE, WALLS, BAND, STOP, OUTWARD, PIVOT, ROUND, CONTOUR
     args = parse()
+    CONTOUR = args.mode == 'outward' and args.pivot == 'off' and args.measure == 'contour'
     SIMPLE, WALLS, BAND, STOP = args.mode in ('simple', 'outward'), args.mode == 'walls', args.mode == 'band', args.stop == 'on'
     OUTWARD = args.mode == 'outward'
     PIVOT = OUTWARD and args.pivot == 'on'
-    ROUND = args.mode == 'simple' and args.tip in ('round', 'rect')
-    RECT = args.mode == 'simple' and args.tip == 'rect'
+    ROUND = args.mode == 'simple' and args.tip == 'round'
     loops = lab.with_holes(lab.loops_of(args))
     W, H, ss, R = args.w, args.h, args.ss, args.size
     fill = fill_ss(loops, W, H, ss)
