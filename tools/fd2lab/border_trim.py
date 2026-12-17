@@ -42,8 +42,10 @@ ROUND = False   # --tip round (the round tip, tag fd2lab-round-tip; = --mode sim
                 # end passes it); a corner, convex or concave, is round (radius = the size about the corner point); a disc of radius
                 # = the size is added at both ends (the start point and the contour point at the trim length).
 CONTOUR = False  # --measure contour (the user's request 12/17, with --mode outward, no pivot): the flat tip without the
-                 # concave pivot, trimmed by the original contour's length; a convex corner counts 0 (its square corner
-                 # comes out at once when the end reaches it); nothing is added at the ends.
+                 # concave pivot, trimmed by the original contour's length; the convex corner is in the length and cut at
+                 # its bisector (BandBorder without STOP: each edge's pen runs on past the corner point to the bisector,
+                 # the next edge's starts from it; the extension, R tan(th / 2) along the outer line, counts on both edges);
+                 # nothing is added at the ends.
 
 
 def parse(argv=None):
@@ -174,8 +176,6 @@ class Border:
                 if ROUND:   # contour length: the corner has none, it comes out at once; round like the end discs
                     k = k[np.hypot(wx[k], wy[k]) <= R]
                     tau[k] = np.minimum(tau[k], t0)
-                elif CONTOUR:   # contour length: the square corner has none, it comes out at once
-                    tau[k] = np.minimum(tau[k], t0)
                 else:
                     tau[k] = np.minimum(tau[k], t0 + 0.5 * R * phi[k])   # order only; the length is area / R
                     t0 += 0.5 * R * th
@@ -222,8 +222,6 @@ class Border:
             k = (self.tau <= frac * self.perim + 1e-9) | (np.hypot(self.X - c[0], self.Y - c[1]) <= self.R) \
                 | (np.hypot(self.X - c0[0], self.Y - c0[1]) <= self.R)
             return np.where(k)[0]
-        if CONTOUR:   # reached by contour length frac * perimeter
-            return np.where(self.tau <= frac * self.perim + 1e-9)[0]
         return self.order[:int(round(frac * len(self.order)))]
 
 
@@ -294,7 +292,7 @@ class BandBorder:
                 wx, wy = X - a[0], Y - a[1]
                 ok &= (s >= 0) | (wx * nrm[i, 0] + wy * nrm[i, 1] >= wx * nrm[p, 0] + wy * nrm[p, 1])
             k = np.where(ok)[0]
-            if STOP and k.size:
+            if STOP and not CONTOUR and k.size:
                 wl_ = np.concatenate([np.delete(own, i, 0), oth]) if len(oth) else np.delete(own, i, 0)
                 k = k[~blocked(wl_, a[0] + s[k] * t[i, 0], a[1] + s[k] * t[i, 1], X[k], Y[k])]
             tau[k] = np.minimum(tau[k], base + ext_start[i] + s[k])
@@ -302,14 +300,17 @@ class BandBorder:
         r = np.isfinite(tau)
         self.order = np.where(r)[0][np.argsort(tau[r], kind='stable')]
         self.cell = 1.0 / (ss * ss); self.length = len(self.order) * self.cell / R
+        self.tau, self.total = tau, base                        # CONTOUR: the contour's length with the extensions
 
     def shown(self, frac):
+        if CONTOUR:   # reached by length frac * total
+            return np.where(self.tau <= frac * self.total + 1e-9)[0]
         return self.order[:int(round(frac * len(self.order)))]
 
 
 def borders(loops, R, W, H, ss, fill):
     loops = [np.asarray(l, np.float64) for l in loops if len(l) >= 3]
-    if BAND:
+    if BAND or CONTOUR:
         return [BandBorder(l, R, [o for j, o in enumerate(loops) if j != i], W, H, ss, fill) for i, l in enumerate(loops)]
     return [Border(l, R, [o for j, o in enumerate(loops) if j != i], W, H, ss, fill) for i, l in enumerate(loops)]
 
