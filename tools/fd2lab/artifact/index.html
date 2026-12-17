@@ -126,6 +126,7 @@ const SHAPES = [
 const MODES = [   // ターニングポイント2: the flat tip (tag fd2lab-flat-tip) and the round tip (tag fd2lab-round-tip)
   ['pivot', '先端が平ら', '筆は輪郭から外側（法線の向き）にだけ伸びる（辺に垂直、長さはサイズ）。凸の角では角の点を中心に回り、四角い角の外形まで届く。凹の角では、両方の辺の帯が重なる部分の頂点（外側の縁どうしの交点 X）を中心に筆を回す。長さ＝縁取り部分の中心（面積÷サイズ）。'],
   ['round', '先端が丸い', '筆は輪郭が中心（両側にサイズ）。長さ＝元の輪郭の長さ（凸の角を回る分は 0 で、角を過ぎるとまとめて出る）。凸の角は角の点を中心にした丸。両端（始点と先端）にサイズと同じ丸を足す。'],
+  ['rect', '先端が四角', '「先端が丸い」の写し。筆は輪郭が中心（両側にサイズ）、長さ＝元の輪郭の長さ。角は丸くせず、ターニングポイント1と同じ四角い角（凸も凹も、辺の帯を角の二等分線まで伸ばす）。角の付近は二等分線で前の辺と次の辺に分け、角を過ぎるとまとめて出る。両端に、接線の向きに回した四角（一辺はサイズの 2 倍）を足す。四角もその辺の二等分線で切り、100% の縁取りの中だけ見せる。始点（最後の辺と最初の辺の角）の四角は二分割し、最初の辺の側は最初の辺の向き、最後の辺の側は最後の辺の向き。'],
 ];
 const $ = id => document.getElementById(id);
 const cv = $('cv'), ctx = cv.getContext('2d');
@@ -501,6 +502,43 @@ function makeBorder(li, R) {
   for (let i = 0; i < n; i++) if (Ln[i] > 1e-12) { segs.push([perim, P[i], T[i], Ln[i]]); perim += Ln[i]; }
   return {round: true, R, perim, segs, order: Int32Array.from(ord.map(m => ks[m])), taus: Float64Array.from(ord.map(m => taus[m]))};
 }
+// The square tip (= border_trim.py --tip rect, 12/17): the round tip copied, the corners square (the mitre, as the turning
+// point 1), convex and concave. Each edge's band |d| <= R lies between the bisectors of its two corners (t_prev + t_i at
+// the start, t_i + t_next at the end), so near a corner a point is the previous or the next edge's; ordered by the contour
+// length of its foot clamped to the edge (the corner has none). At both ends a square of half side R turned to the
+// tangent, cut at the same two bisectors, shown only inside the 100% border; at the start point (the corner between the
+// last edge and the first) the square is split in two, the first edge's half and the last edge's half.
+function makeRect(li, R) {
+  const P = geo.loops[li], n = P.length, fill = geo.fill, sg = [];
+  for (let i = 0; i < n; i++) { const a = P[i], b = P[(i + 1) % n], dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy); if (l > 1e-12) sg.push({a, T: [dx / l, dy / l], N: [dy / l, -dx / l], L: l}); }
+  const m = sg.length; let perim = 0, reach = 2 * R;
+  sg.forEach((g, k) => { const q = sg[(k + 1) % m], p = sg[(k + m - 1) % m]; g.t0 = perim; perim += g.L; g.e = [g.a[0] + g.L * g.T[0], g.a[1] + g.L * g.T[1]];
+    g.bs = [p.T[0] + g.T[0], p.T[1] + g.T[1]]; g.be = [g.T[0] + q.T[0], g.T[1] + q.T[1]];
+    reach = Math.max(reach, R / Math.max(Math.sqrt((1 + g.T[0] * q.T[0] + g.T[1] * q.T[1]) / 2), 1e-6)); });
+  let mnx = 1e9, mny = 1e9, mxx = -1e9, mxy = -1e9; P.forEach(p => { mnx = Math.min(mnx, p[0]); mny = Math.min(mny, p[1]); mxx = Math.max(mxx, p[0]); mxy = Math.max(mxy, p[1]); });
+  const x0 = Math.max(0, Math.floor(mnx - reach - 1)) * SS, y0 = Math.max(0, Math.floor(mny - reach - 1)) * SS;
+  const x1 = Math.min(W, Math.ceil(mxx + reach + 1)) * SS, y1 = Math.min(H, Math.ceil(mxy + reach + 1)) * SS;
+  const ks = [], taus = [];
+  for (let sy = y0; sy < y1; sy++) { const py = (sy + 0.5) / SS;
+    for (let sx = x0; sx < x1; sx++) { if (fill[sy * WS + sx]) continue; const px = (sx + 0.5) / SS; let tau = Infinity;
+      for (const g of sg) { const qx = px - g.a[0], qy = py - g.a[1], s = qx * g.T[0] + qy * g.T[1], d = qx * g.N[0] + qy * g.N[1];
+        if (Math.abs(d) <= R && rectSide(g, px, py, s) && g.t0 + Math.min(Math.max(s, 0), g.L) < tau) tau = g.t0 + Math.min(Math.max(s, 0), g.L); }
+      if (tau < Infinity) { ks.push(sy * WS + sx); taus.push(tau); } } }
+  const ord = ks.map((k, j) => j).sort((p, q) => taus[p] - taus[q]);
+  return {rect: true, R, perim, sg, order: Int32Array.from(ord.map(j => ks[j])), taus: Float64Array.from(ord.map(j => taus[j]))};
+}
+const borderOf = (li, R) => st.mode === 'rect' ? makeRect(li, R) : makeBorder(li, R);
+function rectSide(g, px, py, s) {   // after the start corner's bisector and before the end corner's (a reversal: the perpendicular)
+  const b1 = g.bs[0] * g.bs[0] + g.bs[1] * g.bs[1] > 1e-12 ? (px - g.a[0]) * g.bs[0] + (py - g.a[1]) * g.bs[1] >= 0 : s >= 0;
+  return b1 && (g.be[0] * g.be[0] + g.be[1] * g.be[1] > 1e-12 ? (px - g.e[0]) * g.be[0] + (py - g.e[1]) * g.be[1] <= 0 : s <= g.L);
+}
+function rectTip(b, frac) {   // the edge holding the contour point at length frac * perimeter, and the point
+  const Lf = frac * b.perim; let g = b.sg[0];
+  for (const h of b.sg) if (h.t0 <= Lf + 1e-9) g = h;   // at a corner, the next edge (the same slack as the taus)
+  const u = Math.min(Math.max(Lf - g.t0, 0), g.L); return [g, g.a[0] + u * g.T[0], g.a[1] + u * g.T[1]];
+}
+const inSquare = (t, b, px, py) => { const g = t[0], wx = px - t[1], wy = py - t[2];
+  return Math.abs(wx * g.T[0] + wy * g.T[1]) <= b.R && Math.abs(wx * g.N[0] + wy * g.N[1]) <= b.R && rectSide(g, px, py, (px - g.a[0]) * g.T[0] + (py - g.a[1]) * g.T[1]); };
 function tipOf(b, frac) {   // the contour point at length frac * perimeter, from the first vertex
   const Lf = frac * b.perim; let g = b.segs[0];
   for (const sg of b.segs) if (sg[0] <= Lf) g = sg;
@@ -516,6 +554,16 @@ function frame(frac) {
         if (b.taus[m] <= Lf) { cov[k] = 1; continue; }
         const px = (k % WS + 0.5) / SS, py = (Math.floor(k / WS) + 0.5) / SS;
         if ((px - c[0]) ** 2 + (py - c[1]) ** 2 <= R2 || (px - c0[0]) ** 2 + (py - c0[1]) ** 2 <= R2) cov[k] = 1; }
+      continue; }
+    if (b.rect) {   // reached by contour length frac * perimeter, plus the squares at both ends (inside the 100% border)
+      if (frac <= 0) continue;
+      // the start point is the corner between the last edge and the first: its square is split there in two, the first
+      // edge's half (t0) and the last edge's half (t1, about the same point)
+      const Lf = frac * b.perim + 1e-9, t = rectTip(b, frac), t0 = rectTip(b, 0), t1 = rectTip(b, 1);
+      for (let m = 0; m < b.order.length; m++) { const k = b.order[m];
+        if (b.taus[m] <= Lf) { cov[k] = 1; continue; }
+        const px = (k % WS + 0.5) / SS, py = (Math.floor(k / WS) + 0.5) / SS;
+        if (inSquare(t, b, px, py) || inSquare(t0, b, px, py) || inSquare(t1, b, px, py)) cov[k] = 1; }
       continue; }
     const cnt = Math.round(frac * b.order.length); for (let m = 0; m < cnt; m++) cov[b.order[m]] = 1; }
   return cov;
@@ -550,7 +598,7 @@ function chart() {
 }
 function recompute() {
   $('busy').classList.add('on');
-  setTimeout(() => { geo = build(st.shape); contours = geo.loops.map((l, i) => makeBorder(i, st.size)); simpInfo(); chart(); draw(); $('busy').classList.remove('on'); }, 30);
+  setTimeout(() => { geo = build(st.shape); contours = geo.loops.map((l, i) => borderOf(i, st.size)); simpInfo(); chart(); draw(); $('busy').classList.remove('on'); }, 30);
 }
 const PCTL = [['pdetail', 'pdetail', v => String(v)], ['prough', 'prough', v => v + ' px'],
   ['pspeed', 'pspeed', v => v + ' 回/秒'], ['phold', 'phold', v => v + ' コマ'], ['pseed', 'pseed', v => String(v)], ['pframe', 'frame', v => String(v)]];
@@ -564,7 +612,7 @@ function roughTick() {
   const t0 = performance.now();
   st.frame = (st.frame + 1) % 301; $('pframe').value = st.frame; simpLabel();
   const k = roughKey(); let c = roughCache.get(k);
-  if (!c) { geo = build(st.shape); c = {geo, contours: geo.loops.map((l, i) => makeBorder(i, st.size))}; roughCache.set(k, c);
+  if (!c) { geo = build(st.shape); c = {geo, contours: geo.loops.map((l, i) => borderOf(i, st.size))}; roughCache.set(k, c);
     if (roughCache.size > 90) roughCache.delete(roughCache.keys().next().value); }
   geo = c.geo; contours = c.contours; simpInfo(); draw();
   const dt = performance.now() - t0; $('rfps').textContent = '約 ' + Math.min(30, 1000 / Math.max(dt, 1000 / 30)).toFixed(0) + ' コマ/秒（計算が追いつかないと遅くなります）';

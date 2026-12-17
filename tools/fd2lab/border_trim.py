@@ -41,6 +41,14 @@ ROUND = False   # --tip round (the round tip, tag fd2lab-round-tip; = --mode sim
                 # trim length is the original contour's length (a convex corner counts 0 and comes out at once when the
                 # end passes it); a corner, convex or concave, is round (radius = the size about the corner point); a disc of radius
                 # = the size is added at both ends (the start point and the contour point at the trim length).
+RECT = False    # --tip rect (the square tip, the user's request 12/17: the round tip copied, the tip a square): the pen
+                # is centred on the contour (|d| <= R), the trim length is the contour's length; the corners are not
+                # round but square as at the turning point 1 (the mitre: the bands run on to the corner's bisector),
+                # convex and concave; near a corner a point belongs to the previous or the next edge by the bisector, so a
+                # band's fill-side half does not run past a sharp tip; a corner comes out at once when the end reaches
+                # it. At both ends a square (half side R) turned to the tangent, cut the same way at its edge's two
+                # bisectors, shown only inside the 100% border; at the start point (a corner between the last edge and
+                # the first) the square is split in two: the first edge's half and the last edge's half.
 
 
 def parse(argv=None):
@@ -52,7 +60,7 @@ def parse(argv=None):
     a.add_argument('--mode', choices=['simple', 'outward', 'band', 'pixar', 'walls'], default='simple')
     a.add_argument('--stop', choices=['on', 'off'], default='on')
     a.add_argument('--pivot', choices=['on', 'off'], default='off')
-    a.add_argument('--tip', choices=['flat', 'round'], default='flat')
+    a.add_argument('--tip', choices=['flat', 'round', 'rect'], default='flat')
     return a.parse_args(argv)
 
 
@@ -299,8 +307,74 @@ class BandBorder:
         return self.order[:int(round(frac * len(self.order)))]
 
 
+class RectBorder:
+    """--tip rect (see RECT): each edge's band |d| <= R between the bisectors of its two corners (t_prev + t_i at the
+    start, t_i + t_next at the end; the band runs on to them, the mitre, or stops short of them on the turn's inside),
+    ordered by the contour length of its foot clamped to the edge (past the end it is the corner, length 0)"""
+    def __init__(self, P, R, W, H, ss, fill):
+        P = np.asarray(P, np.float64); n = len(P); self.R = R
+        T = np.roll(P, -1, 0) - P; L = np.hypot(*T.T); t = T / np.maximum(L, 1e-12)[:, None]
+        nrm = np.stack([t[:, 1], -t[:, 0]], 1)                  # away from the fill
+        valid = [i for i in range(n) if L[i] > 1e-12]
+        nxt = {valid[k]: valid[(k + 1) % len(valid)] for k in range(len(valid))}
+        prv = {valid[k]: valid[k - 1] for k in range(len(valid))}
+        reach = 2 * R                                           # the mitre reaches R / cos(th / 2) from the corner point
+        for i in valid:
+            reach = max(reach, R / max(math.sqrt((1 + float(t[i] @ t[nxt[i]])) / 2), 1e-6))
+        x0 = max(0, int(math.floor(P[:, 0].min() - reach - 1))); x1 = min(W, int(math.ceil(P[:, 0].max() + reach + 1)))
+        y0 = max(0, int(math.floor(P[:, 1].min() - reach - 1))); y1 = min(H, int(math.ceil(P[:, 1].max() + reach + 1)))
+        self.box = (x0, y0, x1, y1)
+        gy, gx = np.mgrid[y0 * ss:y1 * ss, x0 * ss:x1 * ss]
+        out = ~fill[y0 * ss:y1 * ss, x0 * ss:x1 * ss]
+        X = (gx + 0.5) / ss; Y = (gy + 0.5) / ss
+        X, Y = X[out], Y[out]; self.idx = (gy[out], gx[out]); self.X, self.Y = X, Y
+        tau = np.full(X.shape, np.inf); t0 = 0.0; self.seg = []
+        for i in valid:
+            a = P[i]; e = a + L[i] * t[i]; bs = t[prv[i]] + t[i]; be = t[i] + t[nxt[i]]
+            s = (X - a[0]) * t[i, 0] + (Y - a[1]) * t[i, 1]; d = (X - a[0]) * nrm[i, 0] + (Y - a[1]) * nrm[i, 1]
+            ok = (np.abs(d) <= R) & self.side(a, bs, e, be, s, L[i])
+            k = np.where(ok)[0]
+            tau[k] = np.minimum(tau[k], t0 + np.clip(s[k], 0, L[i]))
+            self.seg.append((t0, a, t[i], L[i], bs, be, e)); t0 += L[i]
+        self.perim = t0; self.tau = tau; self.reach = np.isfinite(tau)
+        r = self.reach; self.order = np.where(r)[0][np.argsort(tau[r], kind='stable')]
+        self.cell = 1.0 / (ss * ss); self.length = len(self.order) * self.cell / R
+
+    def side(self, a, bs, e, be, s, Li):
+        """after the start corner's bisector and before the end corner's (a reversal: the perpendicular)"""
+        X, Y = self.X, self.Y
+        ok = ((X - a[0]) * bs[0] + (Y - a[1]) * bs[1] >= 0) if bs @ bs > 1e-12 else (s >= 0)
+        return ok & (((X - e[0]) * be[0] + (Y - e[1]) * be[1] <= 0) if be @ be > 1e-12 else (s <= Li))
+
+    def tip(self, frac):
+        """the contour point at length frac * perimeter and its edge"""
+        Lf = frac * self.perim; g = self.seg[0]
+        for sg in self.seg:
+            if sg[0] <= Lf + 1e-9:   # at a corner, the next edge (the same slack as the taus)
+                g = sg
+        return g[1] + min(max(Lf - g[0], 0.0), g[3]) * g[2], g
+
+    def square(self, frac):
+        """the square of half side R about the tip, turned to its edge, cut at the edge's two bisectors"""
+        c, (_, a, tt, Li, bs, be, e) = self.tip(frac)
+        wx, wy = self.X - c[0], self.Y - c[1]
+        s = (self.X - a[0]) * tt[0] + (self.Y - a[1]) * tt[1]
+        return (np.abs(wx * tt[0] + wy * tt[1]) <= self.R) & (np.abs(wx * tt[1] - wy * tt[0]) <= self.R) \
+            & self.side(a, bs, e, be, s, Li)
+
+    def shown(self, frac):
+        if frac <= 0:
+            return np.zeros(0, np.int64)
+        # the start point is the corner between the last edge and the first: its square is split there in two, the
+        # first edge's half (square(0)) and the last edge's half (square(1), about the same point)
+        return np.where(self.reach & ((self.tau <= frac * self.perim + 1e-9) | self.square(frac) | self.square(0.0)
+                                      | self.square(1.0)))[0]
+
+
 def borders(loops, R, W, H, ss, fill):
     loops = [np.asarray(l, np.float64) for l in loops if len(l) >= 3]
+    if RECT:
+        return [RectBorder(l, R, W, H, ss, fill) for l in loops]
     if BAND:
         return [BandBorder(l, R, [o for j, o in enumerate(loops) if j != i], W, H, ss, fill) for i, l in enumerate(loops)]
     return [Border(l, R, [o for j, o in enumerate(loops) if j != i], W, H, ss, fill) for i, l in enumerate(loops)]
@@ -314,12 +388,13 @@ def render(bs, W, H, ss, frac):
 
 
 def main():
-    global SIMPLE, WALLS, BAND, STOP, OUTWARD, PIVOT, ROUND
+    global SIMPLE, WALLS, BAND, STOP, OUTWARD, PIVOT, ROUND, RECT
     args = parse()
     SIMPLE, WALLS, BAND, STOP = args.mode in ('simple', 'outward'), args.mode == 'walls', args.mode == 'band', args.stop == 'on'
     OUTWARD = args.mode == 'outward'
     PIVOT = OUTWARD and args.pivot == 'on'
     ROUND = args.mode == 'simple' and args.tip == 'round'
+    RECT = args.mode == 'simple' and args.tip == 'rect'
     loops = lab.with_holes(lab.loops_of(args))
     W, H, ss, R = args.w, args.h, args.ss, args.size
     fill = fill_ss(loops, W, H, ss)
