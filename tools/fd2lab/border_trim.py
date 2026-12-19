@@ -360,11 +360,42 @@ class StraightBorder:
                 j = nxt[i]; sg = kite[i][0]; e = P[(i + 1) % n]; wx, wy = X - e[0], Y - e[1]
                 final |= (wx * t[i, 0] + wy * t[i, 1] >= 0) & (wx * t[j, 0] + wy * t[j, 1] <= 0) \
                     & (sg * (wx * nrm[i, 0] + wy * nrm[i, 1]) <= h) & (sg * (wx * nrm[j, 0] + wy * nrm[j, 1]) <= h)
+        # 12/20 (the user): no stall at a corner, by calculation, not by comparing pixels. The pen (the segment |u| <= h
+        # across the edge) at s is wholly inside what the pen of edge i swept - the rectangle |d_i| <= h,
+        # -ext_start_i <= s_i <= L_i + ext_end_i - when both its ends are (the rectangle is convex), and the s where an
+        # end is inside is a line's interval in it. Before the corner point the next edge's pen only crosses the mitre
+        # and edge i's band, both inside that rectangle, so it is cut whole; past it, up to where an end leaves. The last
+        # edge's end the same way against the first edge's (drawn first). Each edge runs from beg to end.
+        def inside(o, dirv, i):     # the s interval where o + s dirv is inside edge i's swept rectangle
+            lo, hi = -np.inf, np.inf
+            for c0, c1, a_, b_ in (((o - P[i]) @ nrm[i], dirv @ nrm[i], -h, h),
+                                   ((o - P[i]) @ t[i], dirv @ t[i], -ext_start[i], L[i] + ext_end[i])):
+                if abs(c1) < 1e-12:
+                    if not (a_ - 1e-9 <= c0 <= b_ + 1e-9):
+                        return 1.0, -1.0
+                    continue
+                s1, s2 = (a_ - c0) / c1, (b_ - c0) / c1
+                lo, hi = max(lo, min(s1, s2)), min(hi, max(s1, s2))
+            return lo, hi
+        beg = {i: -ext_start[i] for i in valid}; end = {i: L[i] + ext_end[i] for i in valid}
+        for j in valid[1:]:         # the start of each edge after the first, against the edge before it
+            i = prv[j]; v = P[j]
+            iv = [inside(v + u * nrm[j], t[j], i) for u in (-h, h)]
+            lo, hi = max(iv[0][0], iv[1][0]), min(iv[0][1], iv[1][1])
+            if lo <= 1e-9 and hi >= 0:
+                beg[j] = min(hi, L[j])
+            else:
+                beg[j] = 0.0
+        if len(valid) > 1:          # the last edge's end, against the first edge
+            i, j = valid[0], valid[-1]; v = P[j]
+            iv = [inside(v + u * nrm[j], t[j], i) for u in (-h, h)]
+            lo, hi = max(iv[0][0], iv[1][0]), min(iv[0][1], iv[1][1])
+            end[j] = max(lo, beg[j]) if lo <= L[j] + 1e-9 and hi >= L[j] - 1e-9 else L[j]
         tau = np.full(X.shape, np.inf); base = 0.0
         for i in valid:                                         # the pen along the lengthened edge, in the mask
-            k = np.where(final & (np.abs(D[i]) <= h) & (S[i] >= -ext_start[i]) & (S[i] <= L[i] + ext_end[i]))[0]
-            tau[k] = np.minimum(tau[k], base + ext_start[i] + S[i][k])
-            base += ext_start[i] + L[i] + ext_end[i]
+            k = np.where(final & (np.abs(D[i]) <= h) & (S[i] >= beg[i]) & (S[i] <= end[i]))[0]
+            tau[k] = np.minimum(tau[k], base - beg[i] + S[i][k])
+            base += end[i] - beg[i]
         self.tau, self.total = tau, base
 
     def shown(self, frac):
