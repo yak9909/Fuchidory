@@ -129,7 +129,7 @@ const SHAPES = [
 const MODES = [   // ターニングポイント2: the flat tip (tag fd2lab-flat-tip) and the round tip (tag fd2lab-round-tip)
   ['pivot', '先端が平ら', '筆は輪郭から外側（法線の向き）にだけ伸びる（辺に垂直、長さはサイズ）。凸の角では角の点を中心に回り、四角い角の外形まで届く。凹の角では、両方の辺の帯が重なる部分の頂点（外側の縁どうしの交点 X）を中心に筆を回す。長さ＝筆が通った縁取りの長さ（辺は輪郭の長さ、凸の角は縁取りの中心の線の弧）。輪郭ごとに、その輪郭の長さの割合で進む（内側の輪郭も外側と同じ。100% でどの輪郭も一周する）。'],
   ['round', '先端が丸い', '筆は輪郭が中心（両側にサイズ）。長さ＝元の輪郭の長さ（凸の角を回る分は 0 で、角を過ぎるとまとめて出る）。凸の角は角の点を中心にした丸。両端（始点と先端）にサイズと同じ丸を足す。'],
-  ['tp1s', 'ターニングポイント1（角で回さない）', 'ターニングポイント1 の写しで、角で筆を回さないもの。長さ＝元の輪郭の長さ。進捗（先端からサイズ/2 手前）までの輪郭の線を中心に、幅がサイズの線を描く（輪郭の両側にサイズ/2）。ふつうの太い線と同じで、前の端はサイズ/2 の四角（＝先端まで）が線の幅全体でそろってまっすぐ出る（進捗が角の手前の間は角を過ぎても）。角では回らず、進捗が角を過ぎると、とがった継ぎ目（マイター）が出る。元画像でマスクしない（縁取りは元画像の下。元画像の不透明度を下げると塗りの側の半分が見える）。'],
+  ['tp1s', 'ターニングポイント1（角で回さない）', 'ターニングポイント1 の写しで、角で筆を回さないもの。100% の縁取り（輪郭を中心に幅サイズの線、角はとがった継ぎ目）を先に決め、それでマスクして順に見せる。筆（幅サイズ、辺に垂直）は角の点を過ぎてもまっすぐ進み、角の先端まで埋めてから、次の辺の筆が先端から内側へ進む（埋めた所はそのまま）。そのぶん各辺を両端で伸ばし、伸ばした長さでトリミングする。元画像でマスクしない（縁取りは元画像の下。元画像の不透明度を下げると塗りの側の半分が見える）。'],
 ];
 const $ = id => document.getElementById(id);
 const cv = $('cv'), ctx = cv.getContext('2d');
@@ -447,16 +447,18 @@ function makeBorder(li, R) {
   // point and stops at the next edge's outer line (w.n_j <= R), only in the corner (before the next edge's start,
   // w.t_j <= 0); then the next edge's pen. A sharp corner (th > 90 deg): the rest of the tip is filled by the next edge
   // run straight back before the corner point from the previous edge's outer line (w.n_p <= R), its pen starting there.
-  // 12/20 (the user), = border_trim.py StraightBorder: the progress line (the contour from the start to the progress p)
-  // as the centre, made thick by the size - a plain stroke of width R centred on the contour (h = R / 2 each side); the
-  // trim length is the contour's length, T = trim x length, p = T - h. Per edge the rectangle |d| <= h over what it
-  // covers; at a corner p has passed, the mitre join (the kite on the outside of the turn); at p the square end h long,
-  // straight on, the whole width alike (past the corner point too while p is before it; once p passes the corner it is
-  // gone, what the join and the next edge do not cover goes away again). No end before the start (on the first edge
-  // T >= s); the loop closes at 100%. Not masked (under the original).
+  // 12/20 (the user), = border_trim.py StraightBorder: the 100% border is fixed first - a plain stroke of width R
+  // centred on the contour (h = R / 2 each side) with mitre joins - and is the mask; the trim shows it in the order a
+  // pen (width R, across the edge) sweeps it: along an edge the pen runs on straight past the corner point until the
+  // corner's mitre tip is filled, then the next edge's pen starts back at the tip and goes on inward (what is filled
+  // stays). Each edge is lengthened at both ends by the reach of the mitre along it; the trim length is the lengthened
+  // path. Not masked by the original (drawn under it).
   const tp1s = st.mode === 'tp1s', mask = st.mask && !tp1s, h = R / 2;
-  let Ltot = 0, first = -1, last = -1; for (let i = 0; i < n; i++) if (Ln[i] > 1e-12) { Ltot += Ln[i]; if (first < 0) first = i; last = i; }
-  const trK = [], trA = [], trB = [];   // tp1s: the square ends' transient pixels, shown for trA <= T < trB
+  const kSg = new Array(n).fill(0), kJ = new Array(n).fill(-1), extE = new Array(n).fill(0), extS = new Array(n).fill(0);
+  if (tp1s) for (let i = 0; i < n; i++) { if (Ln[i] <= 1e-12) continue; const [j, th] = turn(i); kJ[i] = j; if (Math.abs(th) <= 1e-9) continue;
+    const sg = th > 0 ? 1 : -1, c = 1 + nr[i][0] * nr[j][0] + nr[i][1] * nr[j][1]; kSg[i] = sg;   // the mitre's vertices A, M, B
+    const vs = [[sg * h * nr[i][0], sg * h * nr[i][1]], [sg * h * (nr[i][0] + nr[j][0]) / c, sg * h * (nr[i][1] + nr[j][1]) / c], [sg * h * nr[j][0], sg * h * nr[j][1]]];
+    for (const w of vs) { extE[i] = Math.max(extE[i], w[0] * T[i][0] + w[1] * T[i][1]); extS[j] = Math.max(extS[j], -(w[0] * T[j][0] + w[1] * T[j][1])); } }
   const walls = st.mode === 'walls', pivot = st.mode === 'pivot', outward = st.mode === 'outward' || pivot, round = st.mode === 'round', simple = st.mode === 'simple' || outward || round || tp1s;
   // pivot (= border_trim.py --mode outward --pivot on): at a concave corner the pen turns about X, the crossing of the
   // two edges' outer lines; edge i stops at F1 (X's foot on it), edge j starts at F2; the quadrilateral X F1 v F2 is
@@ -483,21 +485,18 @@ function makeBorder(li, R) {
   for (let sy = y0; sy < y1; sy++) { const py = (sy + 0.5) / SS;
     for (let sx = x0; sx < x1; sx++) { if (mask && fill[sy * WS + sx]) continue; const px = (sx + 0.5) / SS, ds = dself(px, py);
       if (!tp1s && ds > reach) continue;   // tp1s: no distance cut (its runs are bounded by the conditions; as Python)
-      let tau = Infinity, t0 = 0;
+      let tau = Infinity, t0 = 0, inF = false;
       for (let i = 0; i < n; i++) {
         if (Ln[i] <= 1e-12) continue;
         const a = P[i], qx = px - a[0], qy = py - a[1], s = qx * T[i][0] + qy * T[i][1], d = qx * nr[i][0] + qy * nr[i][1];
-        if (tp1s) {   // the stroke: the edge's rectangle (stays), its square end past the corner point (while p is before
-          if (Math.abs(d) <= h) {   // the corner), the mitre join at its end (once p has passed the corner)
-            const tk = i === first ? s : t0 + Math.max(s, h);
-            if (s >= 0 && s <= Ln[i]) { const v = Math.min(tk, Ltot); if (v < tau) tau = v; }
-            else if (i !== last && s > Ln[i] && s <= Ln[i] + h && tk < t0 + Ln[i] + h) { trK.push(sy * WS + sx); trA.push(tk); trB.push(t0 + Ln[i] + h); }
+        if (tp1s) {   // the mask (the 100% border): the edge's rectangle and the mitre at its end; the pen along the
+          if (Math.abs(d) <= h) {   // lengthened edge
+            if (s >= 0 && s <= Ln[i]) inF = true;
+            if (s >= -extS[i] && s <= Ln[i] + extE[i] && t0 + extS[i] + s < tau) tau = t0 + extS[i] + s;
           }
-          const [j, th] = turn(i);
-          if (Math.abs(th) > 1e-9) { const sg = th > 0 ? 1 : -1, e = P[j], wx = px - e[0], wy = py - e[1];
-            if (wx * T[i][0] + wy * T[i][1] >= 0 && wx * T[j][0] + wy * T[j][1] <= 0 && sg * (wx * nr[i][0] + wy * nr[i][1]) <= h && sg * (wx * nr[j][0] + wy * nr[j][1]) <= h) {
-              const v = i === last ? Ltot : Math.min(t0 + Ln[i] + h, Ltot); if (v < tau) tau = v; } }
-          t0 += Ln[i]; continue;
+          if (kSg[i] && !inF) { const j = kJ[i], sg = kSg[i], e = P[j], wx = px - e[0], wy = py - e[1];
+            if (wx * T[i][0] + wy * T[i][1] >= 0 && wx * T[j][0] + wy * T[j][1] <= 0 && sg * (wx * nr[i][0] + wy * nr[i][1]) <= h && sg * (wx * nr[j][0] + wy * nr[j][1]) <= h) inF = true; }
+          t0 += extS[i] + Ln[i] + extE[i]; continue;
         }
         if (s >= cutS[i] && s <= Ln[i] - cutE[i] && Math.abs(d) <= R && (simple ? !outward || d >= 0 : (walls ? d >= 0 && wallFree(a[0] + s * T[i][0], a[1] + s * T[i][1], px, py, i, -1) : Math.abs(d) <= ds + 1e-9) && clear(a[0] + s * T[i][0], a[1] + s * T[i][1], px, py)) && t0 + s < tau) tau = t0 + s;
         t0 += Ln[i];
@@ -528,10 +527,10 @@ function makeBorder(li, R) {
           if (wx * wx + wy * wy <= R * R && t0 < tau) tau = t0;
         }
       }
-      if (tau < Infinity) { ks.push(sy * WS + sx); taus.push(tau); } } }
+      if (tau < Infinity && (!tp1s || inF)) { ks.push(sy * WS + sx); taus.push(tau); } } }
   const ord = ks.map((k, m) => m).sort((p, q) => taus[p] - taus[q]);
-  if (tp1s) return {len: Ltot, order: Int32Array.from(ord.map(m => ks[m])), taus: Float64Array.from(ord.map(m => taus[m])),
-    trK: Int32Array.from(trK), trA: Float64Array.from(trA), trB: Float64Array.from(trB)};
+  if (tp1s) { let len = 0; for (let i = 0; i < n; i++) if (Ln[i] > 1e-12) len += extS[i] + Ln[i] + extE[i];   // the lengthened path
+    return {tp: true, len, order: Int32Array.from(ord.map(m => ks[m])), taus: Float64Array.from(ord.map(m => taus[m]))}; }
   if (pivot) {   // the flat tip (12/17, the user): trimmed by the border's length itself, not by its area - an edge counts its
     // length, a convex corner the arc of the border's centre line (R / 2 x the turn), a concave corner nothing more (the
     // pivot's quadrilateral is timed along the two edges); every contour at the same speed (see frame). Its whole length
@@ -557,9 +556,8 @@ function frame(frac) {
   // 12/17: a small hole is not made faster)
   for (const b of contours) {
     if (b.len !== undefined) { const Lf = frac * b.len + 1e-9;
-      if (b.trK && frac <= 0) continue;   // tp1s: nothing at 0%
+      if (b.tp && frac <= 0) continue;   // tp1s: nothing at 0%
       for (let m = 0; m < b.order.length && b.taus[m] <= Lf; m++) cov[b.order[m]] = 1;
-      if (b.trK) for (let m = 0; m < b.trK.length; m++) if (b.trA[m] <= Lf && Lf < b.trB[m]) cov[b.trK[m]] = 1;   // the square end
       continue; }
     if (b.round) {   // reached by contour length frac * perimeter, plus a disc of radius R at both ends
       if (frac <= 0) continue;

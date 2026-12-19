@@ -318,69 +318,59 @@ class BandBorder:
 
 
 class StraightBorder:
-    """--mode simple --corner straight (ターニングポイント1（角で回さない）, the user 12/19-20): the progress line (the
-    contour from the start to the progress p) as the centre, made thick by the size - a plain stroke of width R centred
-    on the contour (h = R / 2 each side), never masked by the original (drawn under it). The trim length is the
-    contour's length: T = frac x length, p = T - h. The stroke of the line start -> p is, per edge, the rectangle
-    |d| <= h over the part of the edge it covers; at a corner p has passed, the mitre join (the kite between the corner
-    point and the crossing of the two edges' lines on the outside of the turn); at p, the square end h long, straight on
-    in the edge's direction, the whole width alike (past the corner point too while p is before it). No end before the
-    start (the front grows from the start point: on the first edge T >= s). At 100% the loop closes (the join at the
-    start vertex). Times: an edge's pixel at 0 <= s <= L shows once T >= cum + max(s, h) and stays; a square end's
-    pixel past the end (L < s <= L + h) shows for cum + max(s, h) <= T < cum + L + h only (once p passes the corner the
-    end is gone: what the join and the next edge do not cover goes away again, as with any trimmed stroke); a join's
-    pixel once T >= cum_next + h."""
+    """--mode simple --corner straight (ターニングポイント1（角で回さない）, the user 12/20): the 100% border is fixed
+    first - a plain stroke of width R centred on the contour (h = R / 2 each side) with mitre joins - and is the mask;
+    the trim shows it in the order a pen (width R, across the edge) sweeps it. Along an edge the pen runs on straight
+    past the corner point until the corner's mitre tip is filled, then the next edge's pen starts back at the tip and
+    goes on inward (what is filled stays). So each edge is lengthened at both ends by the reach of the mitre along it
+    (the kite's farthest vertex, A = s.h n_i, M = s.h (n_i + n_j) / (1 + n_i.n_j), B = s.h n_j, s = the turn's sign:
+    the tip is on the outer side at a convex corner, on the fill side at a concave one), and the trim length is the
+    lengthened path; trim f shows the mask's pixels the pen has reached by f x that length. Not masked by the original
+    (drawn under it)."""
     def __init__(self, P, R, others, W, H, ss, fill):
         P = np.asarray(P, np.float64); n = len(P); self.R = R; h = 0.5 * R
         T = np.roll(P, -1, 0) - P; L = np.hypot(*T.T); t = T / np.maximum(L, 1e-12)[:, None]
         nrm = np.stack([t[:, 1], -t[:, 0]], 1)                  # away from the fill
         valid = [i for i in range(n) if L[i] > 1e-12]
         nxt = {valid[k]: valid[(k + 1) % len(valid)] for k in range(len(valid))}
+        prv = {valid[k]: valid[k - 1] for k in range(len(valid))}
         turn = lambda i, j: math.atan2(nrm[i, 0] * nrm[j, 1] - nrm[i, 1] * nrm[j, 0], nrm[i] @ nrm[j])
+        kite = {}                                               # the mitre's vertices (from the corner point) per corner i -> j
         tip = h * math.sqrt(2)
         for i in valid:
-            a1 = abs(turn(i, nxt[i]))
-            if a1 > 1e-9:
-                tip = max(tip, h / math.cos(a1 / 2))
+            j = nxt[i]; th = turn(i, j)
+            if abs(th) > 1e-9:
+                sg = 1.0 if th > 0 else -1.0
+                kite[i] = (sg, [sg * h * nrm[i], sg * h * (nrm[i] + nrm[j]) / (1 + nrm[i] @ nrm[j]), sg * h * nrm[j]])
+                tip = max(tip, h / math.cos(abs(th) / 2))
+        ext_end = {i: max([0.0] + [float(w @ t[i]) for w in kite[i][1]]) if i in kite else 0.0 for i in valid}
+        ext_start = {i: max([0.0] + [float(-(w @ t[i])) for w in kite[prv[i]][1]]) if prv[i] in kite else 0.0 for i in valid}
         x0 = max(0, int(math.floor(P[:, 0].min() - tip - 1))); x1 = min(W, int(math.ceil(P[:, 0].max() + tip + 1)))
         y0 = max(0, int(math.floor(P[:, 1].min() - tip - 1))); y1 = min(H, int(math.ceil(P[:, 1].max() + tip + 1)))
         self.box = (x0, y0, x1, y1)
         gy, gx = np.mgrid[y0 * ss:y1 * ss, x0 * ss:x1 * ss]
         X = (gx + 0.5) / ss; Y = (gy + 0.5) / ss
-        X, Y = X.ravel(), Y.ravel(); self.idx = (gy.ravel(), gx.ravel())   # not masked: inside the fill too
-        perm = np.full(X.shape, np.inf); trans = []                 # shown from perm on; transient [a, b) intervals
-        Ltot = float(sum(L[i] for i in valid)); first, last = valid[0], valid[-1]; cum = 0.0
+        X, Y = X.ravel(), Y.ravel(); self.idx = (gy.ravel(), gx.ravel())   # not masked by the original: inside too
+        S, D = {}, {}
+        final = np.zeros(X.shape, bool)                         # the 100% border: the edges' rectangles and the mitres
         for i in valid:
-            a = P[i]; e = P[(i + 1) % n]; j = nxt[i]
-            s = (X - a[0]) * t[i, 0] + (Y - a[1]) * t[i, 1]; d = (X - a[0]) * nrm[i, 0] + (Y - a[1]) * nrm[i, 1]
-            band = np.abs(d) <= h
-            k = np.where(band & (s >= 0) & (s <= L[i]))[0]          # the edge's rectangle
-            tk = s[k] if i == first else cum + np.maximum(s[k], h)
-            perm[k] = np.minimum(perm[k], np.minimum(tk, Ltot))
-            if i != last:                                           # the square end past the corner point, while p is
-                k = np.where(band & (s > L[i]) & (s <= L[i] + h))[0]   # before the corner
-                ta = s[k] if i == first else cum + np.maximum(s[k], h); tb = cum + L[i] + h
-                m = ta < tb
-                if m.any():
-                    trans.append((k[m], ta[m], np.full(m.sum(), tb)))
-            th = turn(i, j)
-            if abs(th) > 1e-9:                                      # the mitre join, once p has passed the corner
-                sg = 1.0 if th > 0 else -1.0; wx, wy = X - e[0], Y - e[1]
-                kite = (wx * t[i, 0] + wy * t[i, 1] >= 0) & (wx * t[j, 0] + wy * t[j, 1] <= 0) \
+            a = P[i]; S[i] = (X - a[0]) * t[i, 0] + (Y - a[1]) * t[i, 1]; D[i] = (X - a[0]) * nrm[i, 0] + (Y - a[1]) * nrm[i, 1]
+            final |= (np.abs(D[i]) <= h) & (S[i] >= 0) & (S[i] <= L[i])
+            if i in kite:
+                j = nxt[i]; sg = kite[i][0]; e = P[(i + 1) % n]; wx, wy = X - e[0], Y - e[1]
+                final |= (wx * t[i, 0] + wy * t[i, 1] >= 0) & (wx * t[j, 0] + wy * t[j, 1] <= 0) \
                     & (sg * (wx * nrm[i, 0] + wy * nrm[i, 1]) <= h) & (sg * (wx * nrm[j, 0] + wy * nrm[j, 1]) <= h)
-                k = np.where(kite)[0]
-                perm[k] = np.minimum(perm[k], Ltot if i == last else min(cum + L[i] + h, Ltot))
-            cum += L[i]
-        self.perm, self.trans, self.total = perm, trans, Ltot
+        tau = np.full(X.shape, np.inf); base = 0.0
+        for i in valid:                                         # the pen along the lengthened edge, in the mask
+            k = np.where(final & (np.abs(D[i]) <= h) & (S[i] >= -ext_start[i]) & (S[i] <= L[i] + ext_end[i]))[0]
+            tau[k] = np.minimum(tau[k], base + ext_start[i] + S[i][k])
+            base += ext_start[i] + L[i] + ext_end[i]
+        self.tau, self.total = tau, base
 
     def shown(self, frac):
         if frac <= 0:
             return np.zeros(0, np.int64)
-        T = frac * self.total + 1e-9
-        v = self.perm <= T
-        for k, ta, tb in self.trans:
-            v[k[(ta <= T) & (T < tb)]] = True
-        return np.where(v)[0]
+        return np.where(self.tau <= frac * self.total + 1e-9)[0]
 
 
 def borders(loops, R, W, H, ss, fill):
