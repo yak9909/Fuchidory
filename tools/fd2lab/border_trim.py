@@ -48,14 +48,9 @@ STRAIGHT = False  # --corner straight (the user's request 12/18, with --mode sim
                   # straight past the corner point and stops at the next edge's outer line (w.n_j <= R), only in the corner
                   # (before the next edge's start, w.t_j <= 0), then the next edge's. Sharp (th > 90 deg): the rest is
                   # filled by the next edge run straight back before the corner point from the previous edge's outer line
-                  # (w.n_p <= R), its pen starting there. (BandBorder, no STOP.)
-                  # 12/19 (the user): the pen outward only (the fill-side half removed); the trim length is the
-                  # original contour's length; the progress line (the contour from the start to the progress p) made
-                  # thick by the size, its front R / 2 ahead of p (p = T - R / 2, T = frac x the contour's length), going
-                  # straight on past a corner while p is before it. So an edge's pixel at s shows once T >= cum + max(s,
-                  # R / 2) (the first edge: T >= s), a run past a convex end also once p passes the corner (the join, at
-                  # cum_next + R / 2; the last corner and a sharp start's rest at the start vertex close at 100%), and a
-                  # sharp start's rest once p reaches that edge. Not masked by the original on the page.
+                  # (w.n_p <= R), its pen starting there.
+                  # 12/20 (the user): rebuilt as StraightBorder - the progress line as the centre, made thick by the
+                  # size (width R centred on the contour), the trim length the contour's length, not masked.
 
 
 def parse(argv=None):
@@ -286,9 +281,6 @@ class BandBorder:
             ext_end[i] = max(0.0, R * (nrm[i] + nrm[j]) @ t[i] / (1 + nrm[i] @ nrm[j])) if th > 1e-9 else 0.0
             th0 = turn(p, i)
             ext_start[i] = max(0.0, -R * (nrm[p] + nrm[i]) @ t[i] / (1 + nrm[p] @ nrm[i])) if th0 > 1e-9 else 0.0
-            if STRAIGHT:   # how far the straight runs can reach (R / sin th, or the mitre R tan(th / 2) past 90 deg)
-                ext_end[i] = R * max(1 / math.sin(min(th, math.pi / 2)), math.tan(th / 2)) if th > 1e-9 else 0.0
-                ext_start[i] = R * math.tan(th0 / 2) if th0 > math.pi / 2 else 0.0
             if th > 1e-9:
                 tip = max(tip, R / math.cos(th / 2))
         x0 = max(0, int(math.floor(P[:, 0].min() - tip - 1))); x1 = min(W, int(math.ceil(P[:, 0].max() + tip + 1)))
@@ -301,50 +293,95 @@ class BandBorder:
         own = np.array([[a[0], a[1], b[0], b[1]] for a, b in zip(P, np.roll(P, -1, 0))])
         oth = np.array([[a[0], a[1], b[0], b[1]] for Q in others for a, b in zip(Q, np.roll(np.asarray(Q), -1, 0))]).reshape(-1, 4)
         tau = np.full(X.shape, np.inf); base = 0.0
-        Ltot = float(sum(L[i] for i in valid)); first, last = valid[0], valid[-1]; cum = 0.0
         for i in valid:
             a = P[i]; e = P[(i + 1) % n]; j, p = nxt[i], prv[i]
             s = (X - a[0]) * t[i, 0] + (Y - a[1]) * t[i, 1]; d = (X - a[0]) * nrm[i, 0] + (Y - a[1]) * nrm[i, 1]
             ok = (d >= 0) & (d <= R) & (s >= -ext_start[i]) & (s <= L[i] + ext_end[i])
-            if ext_end[i] > 0 and STRAIGHT:     # past the end: up to the next edge's outer line, only in the corner
-                ok &= (s <= L[i]) | (((X - e[0]) * nrm[j, 0] + (Y - e[1]) * nrm[j, 1] <= R)   # (before the next edge's
-                                     & ((X - e[0]) * t[j, 0] + (Y - e[1]) * t[j, 1] <= 0))   # start: beyond it, its pen)
-            elif ext_end[i] > 0:   # past the end: this edge's half of the square corner
+            if ext_end[i] > 0:   # past the end: this edge's half of the square corner
                 wx, wy = X - e[0], Y - e[1]
                 ok &= (s <= L[i]) | (wx * nrm[i, 0] + wy * nrm[i, 1] >= wx * nrm[j, 0] + wy * nrm[j, 1])
-            if ext_start[i] > 0 and STRAIGHT:   # before a sharp start: from the previous edge's outer line
-                ok &= (s >= 0) | ((X - a[0]) * nrm[p, 0] + (Y - a[1]) * nrm[p, 1] <= R)
-            elif ext_start[i] > 0:   # before the start: this edge's half of the corner at its start
+            if ext_start[i] > 0:   # before the start: this edge's half of the corner at its start
                 wx, wy = X - a[0], Y - a[1]
                 ok &= (s >= 0) | (wx * nrm[i, 0] + wy * nrm[i, 1] >= wx * nrm[p, 0] + wy * nrm[p, 1])
             k = np.where(ok)[0]
-            if STOP and not STRAIGHT and k.size:
+            if STOP and k.size:
                 wl_ = np.concatenate([np.delete(own, i, 0), oth]) if len(oth) else np.delete(own, i, 0)
                 k = k[~blocked(wl_, a[0] + s[k] * t[i, 0], a[1] + s[k] * t[i, 1], X[k], Y[k])]
-            if STRAIGHT:   # the trim end T = frac x the contour's length; the progress p = T - R / 2 (see the flag)
-                sk = s[k]
-                cap = sk if i == first else cum + np.maximum(sk, 0.5 * R)    # p on this edge, its cap up to p + R / 2
-                join = Ltot if i == last else min(cum + L[i] + 0.5 * R, Ltot)  # p past the corner at the end
-                tk = np.where(sk < 0, Ltot if i == first else cum + 0.5 * R,  # a sharp start's rest: the join before it
-                              np.where(sk <= L[i], cap, np.minimum(cap, join)))
-                tau[k] = np.minimum(tau[k], np.minimum(tk, Ltot))
-                cum += L[i]
-                continue
             tau[k] = np.minimum(tau[k], base + ext_start[i] + s[k])
             base += ext_start[i] + L[i] + ext_end[i]
-        r = np.isfinite(tau); self.tau = tau; self.total = Ltot
+        r = np.isfinite(tau)
         self.order = np.where(r)[0][np.argsort(tau[r], kind='stable')]
         self.cell = 1.0 / (ss * ss); self.length = len(self.order) * self.cell / R
 
     def shown(self, frac):
-        if STRAIGHT:
-            return np.where(self.tau <= frac * self.total + 1e-9)[0]
         return self.order[:int(round(frac * len(self.order)))]
+
+
+class StraightBorder:
+    """--mode simple --corner straight (ターニングポイント1（角で回さない）, the user 12/19-20): the progress line (the
+    contour from the start to the progress p) as the centre, made thick by the size: a line of width R centred on the
+    contour (h = R / 2 on each side), its front h past p, never masked by the original (drawn under it). The
+    trim length is the contour's length: T = frac x length, p = T - h, so the front is at T. A corner is not turned: on
+    the outside of the turn (the outer side at a convex corner, the fill side at a concave one) the previous edge's line
+    runs on straight past the corner point up to the next edge's line on that side (s.w.n_j <= h, before the next
+    edge's start w.t_j <= 0); a sharp corner (|turn| > 90 deg) has the rest filled by the next edge's line run straight
+    back before the corner point from the previous edge's line (s.w.n_p <= h). Times: a pixel at s on an edge shows once
+    p is on that edge and s <= p + h, i.e. T >= cum + max(s, h) (the first edge: T >= s, from the start point, no end
+    before it - a square end there stuck out of the closed loop at a sharp start); a run past a corner also once p
+    passes the corner (the join, T >= cum_next + h); the last corner and a sharp start's rest close at 100%."""
+    def __init__(self, P, R, others, W, H, ss, fill):
+        P = np.asarray(P, np.float64); n = len(P); self.R = R; h = 0.5 * R
+        T = np.roll(P, -1, 0) - P; L = np.hypot(*T.T); t = T / np.maximum(L, 1e-12)[:, None]
+        nrm = np.stack([t[:, 1], -t[:, 0]], 1)                  # away from the fill
+        valid = [i for i in range(n) if L[i] > 1e-12]
+        nxt = {valid[k]: valid[(k + 1) % len(valid)] for k in range(len(valid))}
+        prv = {valid[k]: valid[k - 1] for k in range(len(valid))}
+        turn = lambda i, j: math.atan2(nrm[i, 0] * nrm[j, 1] - nrm[i, 1] * nrm[j, 0], nrm[i] @ nrm[j])
+        ext_end, ext_start, sg_end, sg_start, tip = {}, {}, {}, {}, h
+        for i in valid:
+            th = turn(i, nxt[i]); th0 = turn(prv[i], i); a1, a0 = abs(th), abs(th0)
+            ext_end[i] = h * max(1 / math.sin(min(a1, math.pi / 2)), math.tan(a1 / 2)) if a1 > 1e-9 else 0.0
+            ext_start[i] = h * math.tan(a0 / 2) if a0 > math.pi / 2 else 0.0
+            sg_end[i] = 1.0 if th > 0 else -1.0; sg_start[i] = 1.0 if th0 > 0 else -1.0
+            if a1 > 1e-9:
+                tip = max(tip, h / math.cos(a1 / 2))
+        x0 = max(0, int(math.floor(P[:, 0].min() - tip - 1))); x1 = min(W, int(math.ceil(P[:, 0].max() + tip + 1)))
+        y0 = max(0, int(math.floor(P[:, 1].min() - tip - 1))); y1 = min(H, int(math.ceil(P[:, 1].max() + tip + 1)))
+        self.box = (x0, y0, x1, y1)
+        gy, gx = np.mgrid[y0 * ss:y1 * ss, x0 * ss:x1 * ss]
+        X = (gx + 0.5) / ss; Y = (gy + 0.5) / ss
+        X, Y = X.ravel(), Y.ravel(); self.idx = (gy.ravel(), gx.ravel())   # not masked: inside the fill too
+        tau = np.full(X.shape, np.inf)
+        Ltot = float(sum(L[i] for i in valid)); first, last = valid[0], valid[-1]; cum = 0.0
+        for i in valid:
+            a = P[i]; e = P[(i + 1) % n]; j, p = nxt[i], prv[i]
+            s = (X - a[0]) * t[i, 0] + (Y - a[1]) * t[i, 1]; d = (X - a[0]) * nrm[i, 0] + (Y - a[1]) * nrm[i, 1]
+            band = np.abs(d) <= h
+            ok = band & (s >= -ext_start[i]) & (s <= L[i] + ext_end[i])
+            if ext_end[i] > 0:     # past the end: up to the next edge's line on the outside of the turn, in the corner
+                ok &= (s <= L[i]) | ((sg_end[i] * ((X - e[0]) * nrm[j, 0] + (Y - e[1]) * nrm[j, 1]) <= h)
+                                     & ((X - e[0]) * t[j, 0] + (Y - e[1]) * t[j, 1] <= 0))
+            if ext_start[i] > 0:   # before a sharp start: from the previous edge's line on the outside of the turn
+                ok &= (s >= 0) | (sg_start[i] * ((X - a[0]) * nrm[p, 0] + (Y - a[1]) * nrm[p, 1]) <= h)
+            k = np.where(ok)[0]; sk = s[k]
+            cap = sk if i == first else cum + np.maximum(sk, h)           # p on this edge, its front up to p + h
+            join = Ltot if i == last else min(cum + L[i] + h, Ltot)       # p past the corner at the end
+            tk = np.where(sk < 0, Ltot if i == first else cum + h, np.where(sk <= L[i], cap, np.minimum(cap, join)))
+            tau[k] = np.minimum(tau[k], np.minimum(tk, Ltot))
+            cum += L[i]
+        self.tau, self.total = tau, Ltot
+
+    def shown(self, frac):
+        if frac <= 0:
+            return np.zeros(0, np.int64)
+        return np.where(self.tau <= frac * self.total + 1e-9)[0]
 
 
 def borders(loops, R, W, H, ss, fill):
     loops = [np.asarray(l, np.float64) for l in loops if len(l) >= 3]
-    if BAND or STRAIGHT:
+    if STRAIGHT:
+        return [StraightBorder(l, R, None, W, H, ss, fill) for l in loops]
+    if BAND:
         return [BandBorder(l, R, [o for j, o in enumerate(loops) if j != i], W, H, ss, fill) for i, l in enumerate(loops)]
     return [Border(l, R, [o for j, o in enumerate(loops) if j != i], W, H, ss, fill) for i, l in enumerate(loops)]
 
