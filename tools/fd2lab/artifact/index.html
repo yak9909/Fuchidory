@@ -129,7 +129,7 @@ const SHAPES = [
 const MODES = [   // ターニングポイント2: the flat tip (tag fd2lab-flat-tip) and the round tip (tag fd2lab-round-tip)
   ['pivot', '先端が平ら', '筆は輪郭から外側（法線の向き）にだけ伸びる（辺に垂直、長さはサイズ）。凸の角では角の点を中心に回り、四角い角の外形まで届く。凹の角では、両方の辺の帯が重なる部分の頂点（外側の縁どうしの交点 X）を中心に筆を回す。長さ＝筆が通った縁取りの長さ（辺は輪郭の長さ、凸の角は縁取りの中心の線の弧）。輪郭ごとに、その輪郭の長さの割合で進む（内側の輪郭も外側と同じ。100% でどの輪郭も一周する）。'],
   ['round', '先端が丸い', '筆は輪郭が中心（両側にサイズ）。長さ＝元の輪郭の長さ（凸の角を回る分は 0 で、角を過ぎるとまとめて出る）。凸の角は角の点を中心にした丸。両端（始点と先端）にサイズと同じ丸を足す。'],
-  ['tp1s', 'ターニングポイント1（角で回さない）', 'ターニングポイント1 の写しで、角で筆を回さないもの。筆は輪郭が中心（両側にサイズ、辺に垂直）。長さ＝縁取り部分の中心（面積÷サイズ）。凹の角は両方の辺の帯を重ねて描く。凸の角は、前の辺の筆が角の点を過ぎてもまっすぐ進み、次の辺の外側の線で止まる（延長は角の部分だけ）。そのあと次の辺の筆。星の先のような鋭い角は、残りを次の辺を角の手前へまっすぐ伸ばして埋める（次の辺の筆は前の辺の外側の線から始まる）。'],
+  ['tp1s', 'ターニングポイント1（角で回さない）', 'ターニングポイント1 の写しで、角で筆を回さないもの。筆は外向きだけ（輪郭から外へサイズ、辺に垂直）。長さ＝元の輪郭の長さ。進捗（先端からサイズ/2 手前）までの輪郭の線をサイズ分太くした形を描き、先端は進捗のサイズ/2 先（進捗が角の手前の間は、角を過ぎてもまっすぐ出る）。凹の角は両方の辺の帯を重ねて描く。凸の角は、前の辺の帯が角の点を過ぎてまっすぐ伸び、次の辺の外側の線で止まる（延長は角の部分だけ。進捗が角を過ぎると残りが出る）。星の先のような鋭い角は、残りを次の辺を角の手前へまっすぐ伸ばして埋める。元画像でマスクしない（縁取りは元画像の下）。'],
 ];
 const $ = id => document.getElementById(id);
 const cv = $('cv'), ctx = cv.getContext('2d');
@@ -447,7 +447,12 @@ function makeBorder(li, R) {
   // point and stops at the next edge's outer line (w.n_j <= R), only in the corner (before the next edge's start,
   // w.t_j <= 0); then the next edge's pen. A sharp corner (th > 90 deg): the rest of the tip is filled by the next edge
   // run straight back before the corner point from the previous edge's outer line (w.n_p <= R), its pen starting there.
-  const tp1s = st.mode === 'tp1s';
+  // 12/19 (the user): the pen outward only (the fill-side half removed); the trim length is the original contour's
+  // length; the progress line (the contour from the start to the progress p) made thick by the size, its front R / 2
+  // ahead of p (p = T - R / 2, T = trim x the contour's length), going straight on past a corner while p is before it
+  // (= border_trim.py STRAIGHT). Never masked by the original (drawn under it).
+  const tp1s = st.mode === 'tp1s', mask = st.mask && !tp1s;
+  let Ltot = 0, first = -1, last = -1; for (let i = 0; i < n; i++) if (Ln[i] > 1e-12) { Ltot += Ln[i]; if (first < 0) first = i; last = i; }
   const extS = new Array(n).fill(0), extE = new Array(n).fill(0), prv = new Array(n).fill(-1);
   if (tp1s) for (let i = 0; i < n; i++) { if (Ln[i] <= 1e-12) continue; const [j, th] = turn(i); prv[j] = i;
     if (th > 1e-9) { const e = R * Math.max(1 / Math.sin(Math.min(th, Math.PI / 2)), Math.tan(th / 2)); extE[i] = e; if (th > Math.PI / 2) extS[j] = e; } }
@@ -474,20 +479,25 @@ function makeBorder(li, R) {
     if (o1 * o2 >= 0) continue; const o3 = (b[0] - a[0]) * (fy - a[1]) - (b[1] - a[1]) * (fx - a[0]), o4 = (b[0] - a[0]) * (py - a[1]) - (b[1] - a[1]) * (px - a[0]); if (o3 * o4 < 0) return false; } return true; };
   const ks = [], taus = [];
   for (let sy = y0; sy < y1; sy++) { const py = (sy + 0.5) / SS;
-    for (let sx = x0; sx < x1; sx++) { if (st.mask && fill[sy * WS + sx]) continue; const px = (sx + 0.5) / SS, ds = dself(px, py);
+    for (let sx = x0; sx < x1; sx++) { if (mask && fill[sy * WS + sx]) continue; const px = (sx + 0.5) / SS, ds = dself(px, py);
       if (!tp1s && ds > reach) continue;   // tp1s: no distance cut (its runs are bounded by the conditions; as Python)
       let tau = Infinity, t0 = 0;
       for (let i = 0; i < n; i++) {
         if (Ln[i] <= 1e-12) continue;
         const a = P[i], qx = px - a[0], qy = py - a[1], s = qx * T[i][0] + qy * T[i][1], d = qx * nr[i][0] + qy * nr[i][1];
-        if (tp1s) {   // the edge's pen (both sides), run on straight past a convex end to the next edge's outer line, and
-          if (Math.abs(d) <= R && s >= -extS[i] && s <= Ln[i] + extE[i]) {   // back before a sharp start from the previous
+        if (tp1s) {   // the edge's pen (outward), run on straight past a convex end to the next edge's outer line, and
+          if (d >= 0 && d <= R && s >= -extS[i] && s <= Ln[i] + extE[i]) {   // back before a sharp start from the previous
             let ok = true;                                                     // edge's outer line
             if (s > Ln[i]) { const j = turn(i)[0], wx = px - P[j][0], wy = py - P[j][1]; ok = wx * nr[j][0] + wy * nr[j][1] <= R && wx * T[j][0] + wy * T[j][1] <= 0; }
             if (s < 0) { const p = prv[i]; ok = qx * nr[p][0] + qy * nr[p][1] <= R; }
-            if (ok && t0 + extS[i] + s < tau) tau = t0 + extS[i] + s;
+            if (ok) {   // the trim end T this pixel needs: p on this edge and s <= p + R / 2 (the first edge: s <= T), a run
+              const cap = i === first ? s : t0 + Math.max(s, R / 2);   // past the end also once p passes the corner (the
+              const join = i === last ? Ltot : Math.min(t0 + Ln[i] + R / 2, Ltot);   // join; the last closes at 100%), a
+              let tk = s < 0 ? (i === first ? Ltot : t0 + R / 2) : s <= Ln[i] ? cap : Math.min(cap, join);   // sharp start's
+              tk = Math.min(tk, Ltot); if (tk < tau) tau = tk;   // rest once p reaches this edge (the first: at 100%)
+            }
           }
-          t0 += extS[i] + Ln[i] + extE[i]; continue;
+          t0 += Ln[i]; continue;
         }
         if (s >= cutS[i] && s <= Ln[i] - cutE[i] && Math.abs(d) <= R && (simple ? !outward || d >= 0 : (walls ? d >= 0 && wallFree(a[0] + s * T[i][0], a[1] + s * T[i][1], px, py, i, -1) : Math.abs(d) <= ds + 1e-9) && clear(a[0] + s * T[i][0], a[1] + s * T[i][1], px, py)) && t0 + s < tau) tau = t0 + s;
         t0 += Ln[i];
@@ -520,6 +530,7 @@ function makeBorder(li, R) {
       }
       if (tau < Infinity) { ks.push(sy * WS + sx); taus.push(tau); } } }
   const ord = ks.map((k, m) => m).sort((p, q) => taus[p] - taus[q]);
+  if (tp1s) return {len: Ltot, order: Int32Array.from(ord.map(m => ks[m])), taus: Float64Array.from(ord.map(m => taus[m]))};
   if (pivot) {   // the flat tip (12/17, the user): trimmed by the border's length itself, not by its area - an edge counts its
     // length, a convex corner the arc of the border's centre line (R / 2 x the turn), a concave corner nothing more (the
     // pivot's quadrilateral is timed along the two edges); every contour at the same speed (see frame). Its whole length
@@ -567,7 +578,7 @@ function draw() {
   if (!geo) return;
   const cov = frame(st.trim / 100), img = octx.createImageData(W, H), bg = colorOf('var(--bg)'), red = colorOf('var(--red)'), src = colorOf('var(--src)');
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { let a = 0, f = 0;
-    for (let j = 0; j < SS; j++) for (let i = 0; i < SS; i++) { const k = (y * SS + j) * WS + x * SS + i; f += geo.fill[k]; a += cov[k] && (!st.mask || !geo.fill[k]) ? 1 : 0; }   // the border is under the original
+    for (let j = 0; j < SS; j++) for (let i = 0; i < SS; i++) { const k = (y * SS + j) * WS + x * SS + i; f += geo.fill[k]; a += cov[k] && (!st.mask || st.mode === 'tp1s' || !geo.fill[k]) ? 1 : 0; }   // the border is under the original
     a /= SS * SS; f *= st.srca / 100 / (SS * SS); const o = (y * W + x) * 4;   // the original's opacity (the picture only)
     for (let ch = 0; ch < 3; ch++) img.data[o + ch] = ((bg[ch] * (1 - a) + red[ch] * a) * (1 - f) + src[ch] * f) | 0;
     img.data[o + 3] = 255; }
@@ -648,6 +659,8 @@ $('size').addEventListener('input', e => { $('sizeo').textContent = e.target.val
 $('size').addEventListener('change', e => { st.size = +e.target.value; save(); recompute(); });
 $('srca').value = st.srca; $('srcao').textContent = st.srca + '%';
 $('mask').checked = st.mask;
+const maskUi = () => { $('mask').disabled = st.mode === 'tp1s'; };   // tp1s is never masked
+maskUi();
 $('mask').addEventListener('change', e => { st.mask = e.target.checked; save(); recompute(); });
 $('srca').addEventListener('input', e => { st.srca = +e.target.value; $('srcao').textContent = st.srca + '%'; draw(); save(); });
 // seeking: the knob (0.1% steps, works while playing: playback goes on from there), the step buttons, the bars
@@ -657,7 +670,7 @@ $('trim').addEventListener('pointerdown', () => { dragging = true; });
 addEventListener('pointerup', () => { dragging = false; }); addEventListener('pointercancel', () => { dragging = false; });
 document.querySelectorAll('.step').forEach(b => b.addEventListener('click', () => setTrim(st.trim + +b.dataset.d)));
 $('bars').addEventListener('click', e => { const i = [...$('bars').children].indexOf(e.target); if (i >= 0) setTrim(i + 1); });
-$('modes').addEventListener('change', e => { st.mode = e.target.value; save(); recompute(); });$('zoom').addEventListener('click', () => { st.zoom = st.zoom === 1 ? 2 : st.zoom === 2 ? 4 : 1; $('zoom').textContent = '拡大 ' + st.zoom + '×'; save(); draw(); });
+$('modes').addEventListener('change', e => { st.mode = e.target.value; maskUi(); save(); recompute(); });$('zoom').addEventListener('click', () => { st.zoom = st.zoom === 1 ? 2 : st.zoom === 2 ? 4 : 1; $('zoom').textContent = '拡大 ' + st.zoom + '×'; save(); draw(); });
 cv.addEventListener('click', e => { const r = cv.getBoundingClientRect(), z = st.zoom, vw = W / z, vh = H / z;
   const sx = Math.min(Math.max(st.cx - vw / 2, 0), W - vw), sy = Math.min(Math.max(st.cy - vh / 2, 0), H - vh);
   st.cx = sx + (e.clientX - r.left) / r.width * vw; st.cy = sy + (e.clientY - r.top) / r.height * vh;

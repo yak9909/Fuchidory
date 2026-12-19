@@ -48,7 +48,14 @@ STRAIGHT = False  # --corner straight (the user's request 12/18, with --mode sim
                   # straight past the corner point and stops at the next edge's outer line (w.n_j <= R), only in the corner
                   # (before the next edge's start, w.t_j <= 0), then the next edge's. Sharp (th > 90 deg): the rest is
                   # filled by the next edge run straight back before the corner point from the previous edge's outer line
-                  # (w.n_p <= R), its pen starting there. (BandBorder with both sides, no STOP.)
+                  # (w.n_p <= R), its pen starting there. (BandBorder, no STOP.)
+                  # 12/19 (the user): the pen outward only (the fill-side half removed); the trim length is the
+                  # original contour's length; the progress line (the contour from the start to the progress p) made
+                  # thick by the size, its front R / 2 ahead of p (p = T - R / 2, T = frac x the contour's length), going
+                  # straight on past a corner while p is before it. So an edge's pixel at s shows once T >= cum + max(s,
+                  # R / 2) (the first edge: T >= s), a run past a convex end also once p passes the corner (the join, at
+                  # cum_next + R / 2; the last corner and a sharp start's rest at the start vertex close at 100%), and a
+                  # sharp start's rest once p reaches that edge. Not masked by the original on the page.
 
 
 def parse(argv=None):
@@ -294,10 +301,11 @@ class BandBorder:
         own = np.array([[a[0], a[1], b[0], b[1]] for a, b in zip(P, np.roll(P, -1, 0))])
         oth = np.array([[a[0], a[1], b[0], b[1]] for Q in others for a, b in zip(Q, np.roll(np.asarray(Q), -1, 0))]).reshape(-1, 4)
         tau = np.full(X.shape, np.inf); base = 0.0
+        Ltot = float(sum(L[i] for i in valid)); first, last = valid[0], valid[-1]; cum = 0.0
         for i in valid:
             a = P[i]; e = P[(i + 1) % n]; j, p = nxt[i], prv[i]
             s = (X - a[0]) * t[i, 0] + (Y - a[1]) * t[i, 1]; d = (X - a[0]) * nrm[i, 0] + (Y - a[1]) * nrm[i, 1]
-            ok = (d >= (-R if STRAIGHT else 0)) & (d <= R) & (s >= -ext_start[i]) & (s <= L[i] + ext_end[i])
+            ok = (d >= 0) & (d <= R) & (s >= -ext_start[i]) & (s <= L[i] + ext_end[i])
             if ext_end[i] > 0 and STRAIGHT:     # past the end: up to the next edge's outer line, only in the corner
                 ok &= (s <= L[i]) | (((X - e[0]) * nrm[j, 0] + (Y - e[1]) * nrm[j, 1] <= R)   # (before the next edge's
                                      & ((X - e[0]) * t[j, 0] + (Y - e[1]) * t[j, 1] <= 0))   # start: beyond it, its pen)
@@ -313,13 +321,24 @@ class BandBorder:
             if STOP and not STRAIGHT and k.size:
                 wl_ = np.concatenate([np.delete(own, i, 0), oth]) if len(oth) else np.delete(own, i, 0)
                 k = k[~blocked(wl_, a[0] + s[k] * t[i, 0], a[1] + s[k] * t[i, 1], X[k], Y[k])]
+            if STRAIGHT:   # the trim end T = frac x the contour's length; the progress p = T - R / 2 (see the flag)
+                sk = s[k]
+                cap = sk if i == first else cum + np.maximum(sk, 0.5 * R)    # p on this edge, its cap up to p + R / 2
+                join = Ltot if i == last else min(cum + L[i] + 0.5 * R, Ltot)  # p past the corner at the end
+                tk = np.where(sk < 0, Ltot if i == first else cum + 0.5 * R,  # a sharp start's rest: the join before it
+                              np.where(sk <= L[i], cap, np.minimum(cap, join)))
+                tau[k] = np.minimum(tau[k], np.minimum(tk, Ltot))
+                cum += L[i]
+                continue
             tau[k] = np.minimum(tau[k], base + ext_start[i] + s[k])
             base += ext_start[i] + L[i] + ext_end[i]
-        r = np.isfinite(tau)
+        r = np.isfinite(tau); self.tau = tau; self.total = Ltot
         self.order = np.where(r)[0][np.argsort(tau[r], kind='stable')]
         self.cell = 1.0 / (ss * ss); self.length = len(self.order) * self.cell / R
 
     def shown(self, frac):
+        if STRAIGHT:
+            return np.where(self.tau <= frac * self.total + 1e-9)[0]
         return self.order[:int(round(frac * len(self.order)))]
 
 
