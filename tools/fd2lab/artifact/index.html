@@ -84,6 +84,8 @@ button.ghost{background:transparent;color:var(--ink);border:1px solid var(--line
 <div class="row"><input type="range" id="size" min="6" max="60" step="1" value="30"><output id="sizeo">30</output></div>
 <label for="srca">元画像の不透明度</label>
 <div class="row"><input type="range" id="srca" min="0" max="100" step="1" value="100"><output id="srcao">100%</output></div>
+<label for="rot">元画像の回転（時計回り、画面の中心のまわり）</label>
+<div class="row"><input type="range" id="rot" min="-180" max="180" step="1" value="0"><output id="roto">0°</output></div>
 <label style="display:flex;gap:8px;align-items:flex-start"><input type="checkbox" id="mask" style="width:20px;height:20px;margin:1px 0 0;flex:none;accent-color:var(--acc)"><span>元画像で縁取りをマスクする<span class="note" style="display:block;font-weight:normal;margin:2px 0 0">外すと、塗りの下にも縁取りを描く（縁取りは元画像の下。元画像の不透明度を下げると見える）</span></span></label>
 <label>先端の形</label>
 <div class="modes" id="modes"></div>
@@ -139,6 +141,7 @@ try { Object.assign(st, JSON.parse(localStorage.getItem('fd2trim') || '{}')); } 
 if (!['none', 'dp', 'vw'].includes(st.simp)) st.simp = 'none';
 for (const [k, v] of [['pdetail', 0], ['prough', 0], ['pspeed', 1], ['phold', 3], ['pseed', 1], ['frame', 0]]) if (typeof st[k] !== 'number') st[k] = v;
 if (!['fixed', 'smooth', 'boil'].includes(st.pmotion)) st.pmotion = 'fixed'; if (typeof st.samt !== 'number') st.samt = 10;
+if (typeof st.rot !== 'number') st.rot = 0;
 if (!MODES.some(m => m[0] === st.mode)) st.mode = 'pivot'; if (!SHAPES.some(s => s[0] === st.shape)) st.shape = 'L';let geo = null, contours = null, tipCache = null, steps = null, playing = false, dragging = false;
 
 const area2 = l => { let a = 0; for (let i = 0; i < l.length; i++) { const p = l[i], q = l[(i + 1) % l.length]; a += p[0] * q[1] - q[0] * p[1]; } return a; };
@@ -178,7 +181,11 @@ const windFill = (E, ss) => { const w_ = W * ss, h_ = H * ss, f = new Uint8Array
   return f; };
 const edgesOf = loops => { const E = [], base = []; loops.forEach(l => { base.push(E.length); l.forEach((a, i) => { const b = l[(i + 1) % l.length]; E.push([a[0], a[1], b[0], b[1]]); }); }); return {E, base}; };
 function build(name) {
-  const raw = SHAPES.find(s => s[0] === name)[2].map(p => p.split(' ').map(q => q.split(',').map(Number)));
+  // the original is rotated first (about the canvas centre, clockwise on the screen); everything after - the fill,
+  // the simplification, the border - is worked out from the rotated shape only (12/20, the user)
+  const rc = Math.cos(st.rot * Math.PI / 180), rs = Math.sin(st.rot * Math.PI / 180), cx0 = W / 2, cy0 = H / 2;
+  const rot = q => st.rot ? [cx0 + (q[0] - cx0) * rc - (q[1] - cy0) * rs, cy0 + (q[0] - cx0) * rs + (q[1] - cy0) * rc] : q;
+  const raw = SHAPES.find(s => s[0] === name)[2].map(p => p.split(' ').map(q => rot(q.split(',').map(Number))));
   const orig = withHoles(raw), Eo = edgesOf(orig).E;
   const fill = windFill(Eo, SS);
   let poly = raw, err = '';
@@ -626,7 +633,7 @@ const PCTL = [['pdetail', 'pdetail', v => String(v)], ['prough', 'prough', v => 
 // kept by its settings and the noise time, so a boil (the same shape for some frames) and a loop back are quick
 let roughPlaying = false; const roughCache = new Map();
 const noiseT = () => st.pmotion === 'smooth' ? st.pspeed * st.frame / 30 : st.pmotion === 'boil' ? Math.floor(st.frame / Math.max(1, st.phold)) * 1.618 : 0;
-const roughKey = () => JSON.stringify([st.shape, st.size, st.mode, st.simp, st.samt, st.prough, st.pdetail, st.pmotion, st.pseed, noiseT(), st.mask]);
+const roughKey = () => JSON.stringify([st.shape, st.size, st.mode, st.simp, st.samt, st.prough, st.pdetail, st.pmotion, st.pseed, noiseT(), st.mask, st.rot]);
 function roughTick() {
   if (!roughPlaying) return;
   const t0 = performance.now();
@@ -678,6 +685,9 @@ $('mask').checked = st.mask;
 const maskUi = () => { $('mask').disabled = st.mode === 'tp1s'; };   // tp1s is never masked
 maskUi();
 $('mask').addEventListener('change', e => { st.mask = e.target.checked; save(); recompute(); });
+$('rot').value = st.rot; $('roto').textContent = st.rot + '°';
+$('rot').addEventListener('input', e => { st.rot = +e.target.value; $('roto').textContent = st.rot + '°'; });
+$('rot').addEventListener('change', () => { save(); recompute(); });   // worked out again from the rotated shape
 $('srca').addEventListener('input', e => { st.srca = +e.target.value; $('srcao').textContent = st.srca + '%'; draw(); save(); });
 // seeking: the knob (0.1% steps, works while playing: playback goes on from there), the step buttons, the bars
 const setTrim = v => { st.trim = Math.min(100, Math.max(0, Math.round(v * 10) / 10)); $('trim').value = st.trim; $('trimo').textContent = st.trim.toFixed(1) + '%'; draw(); save(); };
