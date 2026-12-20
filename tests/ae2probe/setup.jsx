@@ -14,7 +14,9 @@
     var logFile = new File(outDir + "/jsx.log"); logFile.encoding = "UTF-8";
     function log(s) { logFile.open("a"); logFile.writeln(s); logFile.close(); }
     log("start stage=" + stage);
-    var TRY = { basic: 1, npv0: 1, upstream: 2, item: 3, param: 4, override: 5 }[stage];  // npv0: as basic, "Non-param vary" off
+    // fxmask: as override, and the 2D shape / text / pdf_on layers get a mask (the upper 60 % of their bounds) and, before
+    // the probe, Simple Choker at -5 (the matte grows by 5 px): does the layer-space image include them?
+    var TRY = { basic: 1, npv0: 1, upstream: 2, item: 3, param: 4, override: 5, fxmask: 5 }[stage];  // npv0: as basic, "Non-param vary" off
     var F = [[50, 20], [150, 20], [150, 50], [80, 50], [80, 85], [130, 85], [130, 115], [80, 115], [80, 180], [50, 180]];
     var NF = 7, W = 640, H = 480, FPS = 24, dt = 1 / FPS, HOLD = KeyframeInterpolationType.HOLD;
     function holdKeys(prop, vals) { // vals[f] for f = 0..NF-1
@@ -94,6 +96,16 @@
                 var cp = cam.property("ADBE Transform Group").property("ADBE Position"), c0 = cp.value;
                 holdKeys(cp, [c0, c0, c0, c0, c0, add(c0, [80, 0, 0]), c0]);
                 holdKeys(cam.property("ADBE Transform Group").property("ADBE Rotate Y"), [0, 0, 0, 0, 0, 0, 20]);
+            }
+            if (stage === "fxmask" && (kinds[ki][0] === "shape" || kinds[ki][0] === "text" || kinds[ki][0] === "pdf_on")) {
+                var r0 = L.sourceRectAtTime(0, false);
+                var mk = L.property("ADBE Mask Parade").addProperty("ADBE Mask Atom");
+                var ms = new Shape(), mb = r0.top + r0.height * 0.6;
+                ms.vertices = [[r0.left - 20, r0.top - 20], [r0.left + r0.width + 20, r0.top - 20], [r0.left + r0.width + 20, mb], [r0.left - 20, mb]];
+                ms.closed = true; mk.property("ADBE Mask Shape").setValue(ms);
+                var ch = L.property("ADBE Effect Parade").addProperty("ADBE Simple Choker");
+                ch.property(2).setValue(-5);
+                log(name + ": mask y < " + mb + " (layer), Simple Choker -5 before the probe");
             }
             var fx = L.property("ADBE Effect Parade").addProperty(probes[pi][1]);
             fx.property(probes[pi][1] + "-0002").setValue(TRY);

@@ -45,6 +45,10 @@ namespace {
 enum { P_INPUT = 0, P_LAYER, P_TRY, P_CALL_SETUP, P_CALL_RENDER, P_NPV, P_SALT, P_NUM };
 enum { TRY_NONE = 1, TRY_UPSTREAM, TRY_ITEM, TRY_PARAM, TRY_OVERRIDE };
 void Log(const char* fmt, ...);
+// render nesting on this thread: >1 = our render entered again from inside our own AEGP render (seen with a 3D footage
+// layer and the EffectInput mark cleared: AE re-rendered the layer with this effect, 412 levels deep)
+thread_local int t_renderDepth = 0;
+struct DepthGuard { DepthGuard() { if (++t_renderDepth > 1) Log("[depth] render entered at depth %d (recursion)", t_renderDepth); } ~DepthGuard() { --t_renderDepth; } };
 
 // AE internals (BEE.dll, AE 25.6; docs/results/fd2-transform-probe.md): AEGP_LayerRenderOptionsH is a BEE_LayerRenderOptions*
 // (DupliX spike log 7.3). Every layer kind's Rasterize2DGraph uses, when IsGeometryOverridden, a scale-only matrix
@@ -58,6 +62,8 @@ struct BeeFns {
   // the "EffectInput" root-node parameter (AEGP_NewFromUpstreamOfEffect sets it) sends the checkout down the effect-input
   // path (sub_180451910), where the options are rebuilt and the override is lost; without it: BEE_ConformLayerRO (a copy)
   void (*ClearRootNodeParameters)(void* self) = nullptr;
+  short (*GetEffectsToRender)(const void* self) = nullptr;
+  short (*GetLayerStage)(const void* self) = nullptr;
   bool (*ExistRootNodeParameter)(const void* self, const void* wstr) = nullptr;
   bool ok() const { return SetOverrideScaling && IsGeometryOverridden && SetROI && GetROI; }
 };
@@ -132,6 +138,8 @@ const BeeFns& Bee() {
       b.SetROI = (decltype(b.SetROI))GetProcAddress(m, "?SetROI@BEE_RenderOptions@@QEAAXAEBUM_Rect@@@Z");
       b.GetROI = (decltype(b.GetROI))GetProcAddress(m, "?GetROI@BEE_RenderOptions@@QEBAAEBUM_Rect@@XZ");
       b.ClearRootNodeParameters = (decltype(b.ClearRootNodeParameters))GetProcAddress(m, "?ClearRootNodeParameters@BEE_LayerRenderOptions@@QEAAXXZ");
+      b.GetEffectsToRender = (decltype(b.GetEffectsToRender))GetProcAddress(m, "?GetEffectsToRender@BEE_LayerRenderOptions@@QEBAFXZ");
+      b.GetLayerStage = (decltype(b.GetLayerStage))GetProcAddress(m, "?GetLayerStage@BEE_LayerRenderOptions@@QEBAFXZ");
     }
     return b;
   }();
@@ -306,6 +314,20 @@ void TryRender(PF_InData* in_data, const Ctx& C, int how) {
   try {
     AEFX_SuiteScoper<AEGP_PFInterfaceSuite1> pfi(in_data, kAEGPPFInterfaceSuite, kAEGPPFInterfaceSuiteVersion1);
     AEFX_SuiteScoper<AEGP_RenderSuite5> rs(in_data, kAEGPRenderSuite, kAEGPRenderSuiteVersion5);
+    if (how == TRY_OVERRIDE) {
+      // only for 2D continuously rasterized layers (shape, text, collapsed): their input is transformed; and never from
+      // inside our own render (a 3D footage layer recursed: see t_renderDepth)
+      AEFX_SuiteScoper<AEGP_LayerSuite9> ls(in_data, kAEGPLayerSuite, kAEGPLayerSuiteVersion9);
+      AEGP_LayerH layer = nullptr; pfi->AEGP_GetEffectLayer(in_data->effect_ref, &layer);
+      AEGP_LayerFlags lf = 0; AEGP_ObjectType ot = AEGP_ObjectType_NONE;
+      if (layer) { ls->AEGP_GetLayerFlags(layer, &lf); ls->AEGP_GetLayerObjectType(layer, &ot); }
+      const bool flat = (lf & AEGP_LayerFlag_COLLAPSE) || ot == AEGP_ObjectType_VECTOR || ot == AEGP_ObjectType_TEXT;
+      const bool is3d = (lf & AEGP_LayerFlag_LAYER_IS_3D) != 0;
+      if (!flat || is3d || t_renderDepth > 1) {
+        Log("[%s %s] override: skipped (flat=%d 3d=%d depth=%d)", PROBE_TAG, C.where.c_str(), flat ? 1 : 0, is3d ? 1 : 0, t_renderDepth);
+        return;
+      }
+    }
     if (how == TRY_UPSTREAM || how == TRY_OVERRIDE) {
       AEFX_SuiteScoper<AEGP_EffectSuite4> es(in_data, kAEGPEffectSuite, kAEGPEffectSuiteVersion4);
       AEFX_SuiteScoper<AEGP_LayerRenderOptionsSuite2> lro(in_data, kAEGPLayerRenderOptionsSuite, kAEGPLayerRenderOptionsSuiteVersion2);
@@ -349,7 +371,11 @@ void TryRender(PF_InData* in_data, const Ctx& C, int how) {
           const short* r1 = B.GetROI(opt);
           Log("[%s %s] override: after overridden=%d roi(t,l,b,r)=(%d,%d,%d,%d) mode=%s", PROBE_TAG, C.where.c_str(), B.IsGeometryOverridden(opt, false) ? 1 : 0, r1[0], r1[1], r1[2], r1[3], roi ? roi : "keep");
           if (const char* pl = std::getenv("FDPROBE_PLAIN")) if (*pl == '1') {
-            if (B.ClearRootNodeParameters) { B.ClearRootNodeParameters(opt); Log("[%s %s] override: root-node parameters cleared (no EffectInput)", PROBE_TAG, C.where.c_str()); }
+            if (B.ClearRootNodeParameters) {
+              B.ClearRootNodeParameters(opt);
+              Log("[%s %s] override: root-node parameters cleared (no EffectInput); effects_to_render=%d layer_stage=%d", PROBE_TAG, C.where.c_str(),
+                  B.GetEffectsToRender ? (int)B.GetEffectsToRender(opt) : -99, B.GetLayerStage ? (int)B.GetLayerStage(opt) : -99);
+            }
             else Log("[%s %s] override: ClearRootNodeParameters not found", PROBE_TAG, C.where.c_str());
           }
           if (const char* hk = std::getenv("FDPROBE_HOOK")) if (*hk == '1') {
@@ -481,6 +507,7 @@ PF_Err PreRender(PF_InData* in_data, PF_OutData* out_data, PF_PreRenderExtra* ex
 }
 
 PF_Err SmartRender(PF_InData* in_data, PF_OutData* out_data, PF_SmartRenderExtra* extra) {
+  DepthGuard dg;
   PF_Err err = PF_Err_NONE;
   const PreData* P = reinterpret_cast<const PreData*>(extra->input->pre_render_data);
   Ctx C; C.where = "render";
@@ -515,6 +542,7 @@ PF_Err FrameSetup(PF_InData* in_data, PF_OutData* out_data, PF_ParamDef* params[
 }
 
 PF_Err Render(PF_InData* in_data, PF_OutData* out_data, PF_ParamDef* params[], PF_LayerDef* output) {
+  DepthGuard dg;
   Ctx C; C.where = "render";
   ProbeContext(in_data, C, params[P_CALL_RENDER]->u.bd.value != 0);
   PF_EffectWorld* in = &params[P_INPUT]->u.ld;
