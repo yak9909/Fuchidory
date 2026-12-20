@@ -5,7 +5,7 @@
 # (%LOCALAPPDATA%\fd2probe\<stage>\img, ...\frames\<stage>).
 param([string]$Stage = "basic", [switch]$SkipSetup, [int]$RenderTimeoutSec = 600,
       [string]$Roi = "",   # FDPROBE_ROI for the override stage: keep | margin:N | box:t,l,b,r
-      [string]$Ovs = "", [string]$Toff = "", [string]$Ds = "", [string]$Hook = "", [string]$Force = "")   # FDPROBE_HOOK=1 logs Rasterize2DGraph calls, FDPROBE_FORCE=1 forces the override; FDPROBE_OVS (override scale), FDPROBE_TOFF (render time shift, time units), FDPROBE_DS (downsample)
+      [string]$Ovs = "", [string]$Toff = "", [string]$Ds = "", [string]$Hook = "", [string]$Force = "", [string]$Plain = "")   # FDPROBE_PLAIN=1 clears the EffectInput root-node parameter; FDPROBE_HOOK=1 logs Rasterize2DGraph calls, FDPROBE_FORCE=1 forces the override; FDPROBE_OVS (override scale), FDPROBE_TOFF (render time shift, time units), FDPROBE_DS (downsample)
 $ErrorActionPreference = "Stop"
 $root = Resolve-Path (Join-Path $PSScriptRoot "..\..")
 $name = "ae2probe_$Stage"
@@ -31,7 +31,7 @@ Get-ChildItem $img, (Join-Path $frames $Stage) -File -ErrorAction SilentlyContin
 $sf = "C:\Program Files\Adobe\Adobe After Effects 2025\Support Files"
 $log = Join-Path $out "aerender.log"
 $env:FDPROBE_LOG = Join-Path $out "probe.log"; $env:FDPROBE_DIR = $img -replace '\\', '/'
-foreach ($kv in @(@("FDPROBE_ROI", $Roi), @("FDPROBE_OVS", $Ovs), @("FDPROBE_TOFF", $Toff), @("FDPROBE_DS", $Ds), @("FDPROBE_HOOK", $Hook), @("FDPROBE_FORCE", $Force))) {
+foreach ($kv in @(@("FDPROBE_ROI", $Roi), @("FDPROBE_OVS", $Ovs), @("FDPROBE_TOFF", $Toff), @("FDPROBE_DS", $Ds), @("FDPROBE_HOOK", $Hook), @("FDPROBE_FORCE", $Force), @("FDPROBE_PLAIN", $Plain))) {
     if ($kv[1]) { Set-Item "env:$($kv[0])" $kv[1] } else { Remove-Item "env:$($kv[0])" -ErrorAction SilentlyContinue } }
 if (Test-Path $env:FDPROBE_LOG) { Remove-Item $env:FDPROBE_LOG }
 $p = Start-Process -FilePath (Join-Path $sf "aerender.exe") -PassThru -NoNewWindow -RedirectStandardOutput $log `
@@ -42,7 +42,7 @@ if (-not $p.WaitForExit($RenderTimeoutSec * 1000)) {
     Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
     $null = Repair-AeCrashState
 }
-Remove-Item env:FDPROBE_LOG, env:FDPROBE_DIR, env:FDPROBE_ROI, env:FDPROBE_OVS, env:FDPROBE_TOFF, env:FDPROBE_DS, env:FDPROBE_HOOK, env:FDPROBE_FORCE -ErrorAction SilentlyContinue
+Remove-Item env:FDPROBE_LOG, env:FDPROBE_DIR, env:FDPROBE_ROI, env:FDPROBE_OVS, env:FDPROBE_TOFF, env:FDPROBE_DS, env:FDPROBE_HOOK, env:FDPROBE_FORCE, env:FDPROBE_PLAIN -ErrorAction SilentlyContinue
 Start-Sleep -Milliseconds 500
 $fs = [IO.File]::Open($log, 'Open', 'Read', 'ReadWrite'); $t = (New-Object IO.StreamReader($fs, [Text.Encoding]::GetEncoding(932))).ReadToEnd(); $fs.Close()
 if ($t -match "aerender ERROR|Unable to receive") { Write-Host "WARNING: aerender reported an error" }

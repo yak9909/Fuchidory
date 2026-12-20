@@ -55,6 +55,10 @@ struct BeeFns {
   bool (*IsGeometryOverridden)(const void* self, bool) = nullptr;
   void (*SetROI)(void* self, const short* rect) = nullptr;           // M_Rect {top, left, bottom, right}, 16-bit
   const short* (*GetROI)(const void* self) = nullptr;
+  // the "EffectInput" root-node parameter (AEGP_NewFromUpstreamOfEffect sets it) sends the checkout down the effect-input
+  // path (sub_180451910), where the options are rebuilt and the override is lost; without it: BEE_ConformLayerRO (a copy)
+  void (*ClearRootNodeParameters)(void* self) = nullptr;
+  bool (*ExistRootNodeParameter)(const void* self, const void* wstr) = nullptr;
   bool ok() const { return SetOverrideScaling && IsGeometryOverridden && SetROI && GetROI; }
 };
 const BeeFns& Bee();
@@ -78,6 +82,19 @@ void* RasterHook(RasterFn orig, const char* kind, void* self, void* ret, void* r
     const bool over = Bee().IsGeometryOverridden(ro, false);
     Log("[hook] %s Rasterize2DGraph ro=%p ours=%d overridden=%d trace=%p b=%d caller=%ls+0x%llx", kind, ro, ro == t_ourOpts ? 1 : 0, over ? 1 : 0, trace, (int)b,
         std::wcsrchr(mod, L'\\') ? std::wcsrchr(mod, L'\\') + 1 : mod, (unsigned long long)(ra - (uintptr_t)from));
+    {  // the call stack as module+offset (map to functions offline: tools/ida/stack.py)
+      void* frames[48]; const USHORT n = RtlCaptureStackBackTrace(1, 48, frames, nullptr);
+      std::string s;
+      for (USHORT i = 0; i < n; i++) {
+        HMODULE fm = nullptr; char b[96];
+        if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCWSTR)frames[i], &fm) && fm) {
+          wchar_t mn[MAX_PATH] = L"?"; GetModuleFileNameW(fm, mn, MAX_PATH); const wchar_t* base = std::wcsrchr(mn, L'\\');
+          std::snprintf(b, sizeof(b), " %ls+%llx", base ? base + 1 : mn, (unsigned long long)((uintptr_t)frames[i] - (uintptr_t)fm));
+        } else std::snprintf(b, sizeof(b), " ?%p", frames[i]);
+        s += b;
+      }
+      Log("[hook] stack%s", s.c_str());
+    }
     const char* force = std::getenv("FDPROBE_FORCE");
     if (force && *force == '1' && !over) { const double s[2] = { t_scale, t_scale }; Bee().SetOverrideScaling(ro, s); Log("[hook] forced the override into ro=%p", ro); }
     (void)bee;
@@ -114,6 +131,7 @@ const BeeFns& Bee() {
       b.IsGeometryOverridden = (decltype(b.IsGeometryOverridden))GetProcAddress(m, "?IsGeometryOverridden@BEE_LayerRenderOptions@@QEBA_N_N@Z");
       b.SetROI = (decltype(b.SetROI))GetProcAddress(m, "?SetROI@BEE_RenderOptions@@QEAAXAEBUM_Rect@@@Z");
       b.GetROI = (decltype(b.GetROI))GetProcAddress(m, "?GetROI@BEE_RenderOptions@@QEBAAEBUM_Rect@@XZ");
+      b.ClearRootNodeParameters = (decltype(b.ClearRootNodeParameters))GetProcAddress(m, "?ClearRootNodeParameters@BEE_LayerRenderOptions@@QEAAXXZ");
     }
     return b;
   }();
@@ -330,6 +348,10 @@ void TryRender(PF_InData* in_data, const Ctx& C, int how) {
           B.SetROI(opt, nr);
           const short* r1 = B.GetROI(opt);
           Log("[%s %s] override: after overridden=%d roi(t,l,b,r)=(%d,%d,%d,%d) mode=%s", PROBE_TAG, C.where.c_str(), B.IsGeometryOverridden(opt, false) ? 1 : 0, r1[0], r1[1], r1[2], r1[3], roi ? roi : "keep");
+          if (const char* pl = std::getenv("FDPROBE_PLAIN")) if (*pl == '1') {
+            if (B.ClearRootNodeParameters) { B.ClearRootNodeParameters(opt); Log("[%s %s] override: root-node parameters cleared (no EffectInput)", PROBE_TAG, C.where.c_str()); }
+            else Log("[%s %s] override: ClearRootNodeParameters not found", PROBE_TAG, C.where.c_str());
+          }
           if (const char* hk = std::getenv("FDPROBE_HOOK")) if (*hk == '1') {
             const bool hooked = InstallRasterHooks();
             if (!hooked) Log("[%s %s] override: hooks not installed", PROBE_TAG, C.where.c_str());
@@ -341,7 +363,15 @@ void TryRender(PF_InData* in_data, const Ctx& C, int how) {
         Log("[%s %s] upstream RenderAndCheckoutLayerFrame err=%d receipt=%p", PROBE_TAG, C.where.c_str(), (int)e, (void*)rec);
         if (!e && rec) {
           AEGP_WorldH wh = nullptr; A_LRect reg{ 0, 0, 0, 0 };
-          rs->AEGP_GetReceiptWorld(rec, &wh); rs->AEGP_GetRenderedRegion(rec, &reg);
+          const A_Err e1 = rs->AEGP_GetReceiptWorld(rec, &wh);
+          Log("[%s %s] receipt world err=%d world=%p", PROBE_TAG, C.where.c_str(), (int)e1, (void*)wh);
+          const A_Err e2 = wh ? rs->AEGP_GetRenderedRegion(rec, &reg) : A_Err(-1);  // crashes on a receipt without a world
+          Log("[%s %s] rendered region err=%d (%ld,%ld,%ld,%ld)", PROBE_TAG, C.where.c_str(), (int)e2, (long)reg.left, (long)reg.top, (long)reg.right, (long)reg.bottom);
+          if (wh) {
+            AEFX_SuiteScoper<AEGP_WorldSuite3> wsu(in_data, kAEGPWorldSuite, kAEGPWorldSuiteVersion3);
+            A_long ww = 0, hh = 0; AEGP_WorldType ty = AEGP_WorldType_NONE; wsu->AEGP_GetSize(wh, &ww, &hh); wsu->AEGP_GetType(wh, &ty);
+            Log("[%s %s] world %ldx%ld type %d", PROBE_TAG, C.where.c_str(), (long)ww, (long)hh, (int)ty);
+          }
           if (wh) WriteAegpWorld(in_data, C, how == TRY_OVERRIDE ? "override" : "upstream", wh, &reg);
           rs->AEGP_CheckinFrame(rec);
         }
