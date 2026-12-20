@@ -144,7 +144,8 @@ void LogTexture(void* world, const double* m3, const double* scale, const float*
 int TexHook(void* refcon, void* trace, unsigned flags, double* scale, float* rect, void** world, double* m3) {
   // FDPROBE_TEXFULL=1: inside our request, ask for scale (1,1) and no suggested source rect (the whole layer, full size)
   double one[2] = { 1.0, 1.0 };
-  if (t_inProbe) if (const char* f = std::getenv("FDPROBE_TEXFULL")) if (*f == '1') { scale = one; rect = nullptr; }
+  // FDPROBE_TEXFULL=2: keep the 3D renderer's scale (its on-screen size), drop only the suggested rect
+  if (t_inProbe) if (const char* f = std::getenv("FDPROBE_TEXFULL")) { if (*f == '1') { scale = one; rect = nullptr; } else if (*f == '2') rect = nullptr; }
   const int r = g_origTex(refcon, trace, flags, scale, rect, world, m3);
   if (t_inProbe && !r && world && *world) LogTexture(*world, m3, scale, rect, flags);
   return r;
@@ -423,7 +424,16 @@ void TryRender(PF_InData* in_data, const Ctx& C, int how) {
           Log("[%s %s] override: before overridden=%d roi(t,l,b,r)=(%d,%d,%d,%d)", PROBE_TAG, C.where.c_str(), B.IsGeometryOverridden(opt, false) ? 1 : 0, r0[0], r0[1], r0[2], r0[3]);
           // FDPROBE_OVS: the override scale (default 1); FDPROBE_TOFF: shift the render time by this many time units
           // (the keys are held, so the picture is the same, but no cached frame can match)
-          const char* ovs = std::getenv("FDPROBE_OVS"); const double sc = ovs ? std::atof(ovs) : 1.0;
+          // "auto": the layer's on-screen scale this frame, sqrt|det| of LayerToWorld's 2D part
+          const char* ovs = std::getenv("FDPROBE_OVS"); double sc = ovs ? std::atof(ovs) : 1.0;
+          if (ovs && !std::strcmp(ovs, "auto")) {
+            AEFX_SuiteScoper<AEGP_LayerSuite9> ls2(in_data, kAEGPLayerSuite, kAEGPLayerSuiteVersion9);
+            AEGP_LayerH lay = nullptr; pfi->AEGP_GetEffectLayer(in_data->effect_ref, &lay);
+            A_Matrix4 m; std::memset(&m, 0, sizeof(m));
+            if (lay && !ls2->AEGP_GetLayerToWorldXform(lay, &C.compT, &m)) sc = std::sqrt(std::fabs(m.mat[0][0] * m.mat[1][1] - m.mat[0][1] * m.mat[1][0]));
+            if (!(sc > 0.01)) sc = 1.0;
+            Log("[%s %s] override: auto scale %g", PROBE_TAG, C.where.c_str(), sc);
+          }
           const double s[2] = { sc, sc };
           B.SetOverrideScaling(opt, s);
           if (const char* ds = std::getenv("FDPROBE_DS")) {  // a downsample the effect's own input never has: no cache hit possible
