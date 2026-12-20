@@ -116,6 +116,30 @@ set_target_properties(Fuchidory2 PROPERTIES SUFFIX ".aex"
 if(MSVC)
   target_compile_options(Fuchidory2 PRIVATE /W3 /O2 /utf-8)
 endif()
+# test-only effects (tests/ae2probe): not built by default; .\build.ps1 -Target FD2ProbeSmart / FD2ProbeLegacy puts them in dist/
+foreach(PROBE_KIND Smart Legacy)
+  if(PROBE_KIND STREQUAL "Smart")
+    set(PROBE_DEF 1)
+  else()
+    set(PROBE_DEF 0)
+  endif()
+  set(PROBE_RC ${CMAKE_BINARY_DIR}/Probe${PROBE_KIND}PiPL.rc)
+  add_custom_command(OUTPUT ${PROBE_RC}
+    COMMAND cl /nologo /DFDPROBE_SMART=${PROBE_DEF} /I "${AESDK_ROOT}/Headers" /EP "${CMAKE_SOURCE_DIR}/tests/ae2probe/ProbePiPL.r" > "${CMAKE_BINARY_DIR}/Probe${PROBE_KIND}PiPL.rr"
+    COMMAND "${AESDK_ROOT}/Resources/PiPLtool.exe" Probe${PROBE_KIND}PiPL.rr Probe${PROBE_KIND}PiPL.rrc
+    COMMAND cl /nologo /D "MSWindows" /EP Probe${PROBE_KIND}PiPL.rrc > Probe${PROBE_KIND}PiPL.rc
+    WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
+    DEPENDS ${CMAKE_SOURCE_DIR}/tests/ae2probe/ProbePiPL.r
+    COMMENT "Compiling the FD2Probe ${PROBE_KIND} PiPL")
+  add_library(FD2Probe${PROBE_KIND} MODULE EXCLUDE_FROM_ALL tests/ae2probe/probe.cpp ${PROBE_RC})
+  target_include_directories(FD2Probe${PROBE_KIND} PRIVATE "${AESDK_ROOT}/Headers" "${AESDK_ROOT}/Headers/SP" "${AESDK_ROOT}/Util" "${AESDK_ROOT}/Resources")
+  target_compile_definitions(FD2Probe${PROBE_KIND} PRIVATE MSWindows WIN32 _WINDOWS _CRT_SECURE_NO_WARNINGS FDPROBE_SMART=${PROBE_DEF})
+  set_target_properties(FD2Probe${PROBE_KIND} PROPERTIES SUFFIX ".aex"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE ${CMAKE_SOURCE_DIR}/dist LIBRARY_OUTPUT_DIRECTORY_RELEASE ${CMAKE_SOURCE_DIR}/dist)
+  if(MSVC)
+    target_compile_options(FD2Probe${PROBE_KIND} PRIVATE /W3 /O2 /utf-8)
+  endif()
+endforeach()
 if(MSVC)
   target_compile_options(fd2_core PRIVATE /W3 /O2 /fp:precise /utf-8)
   target_compile_options(fd2_tests PRIVATE /W3 /O2 /fp:precise /utf-8)

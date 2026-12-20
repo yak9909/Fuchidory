@@ -37,7 +37,7 @@ function Get-AeStaleSessions {
 # reads it, deletes it and shows the dialog (found by diffing AE's files right after a crash).
 # Remove-AeEffectCrashRecord deletes the file only if it names one of OUR effects, so a crash
 # record about some other plug-in (the user's) is left for AE to show.
-$script:AeOwnEffectMatchNames = @("YK Fuchidory", "Fuchidory.aex", "Fuchidory")
+$script:AeOwnEffectMatchNames = @("YK Fuchidory", "Fuchidory.aex", "Fuchidory", "YK FD2Probe", "FD2Probe")  # FD2Probe: tests/ae2probe
 
 function Remove-AeEffectCrashRecord {
     $n = 0
