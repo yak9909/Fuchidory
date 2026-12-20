@@ -239,7 +239,7 @@ def seam_stats(ain, ox, oy, loops_comp, size):
     tot = a + (1 - a) * bc
     edge = (cv2.dilate((a > 0.02).astype(np.uint8), np.ones((5, 5), np.uint8)) > 0) & (cv2.erode((a > 0.98).astype(np.uint8), np.ones((5, 5), np.uint8)) == 0)
     holes = edge & (tot < 0.95)
-    return float(tot[edge].min()) if edge.any() else 1.0, int(holes.sum()), (a, bc, tot, x0, y0)
+    return float(tot[edge].min()) if edge.any() else 1.0, int(holes.sum()), (a, bc, tot, x0, y0, edge)
 
 
 # ---- per comp -------------------------------------------------------------------------------------------------------
@@ -313,7 +313,8 @@ for comp in sorted(by_comp):
                 row[k + "_seam_min"], row[k + "_seam_px"] = mn, nh
             # B against A on the same canvas: where B lets more background through than A (the fill's own anti-aliased
             # fringe is partly uncovered in both, by design: the border is tucked only 0.5 px under the fill)
-            dB = pics["B"][2] - pics["A"][2]
+            # only next to the fill's edge (the border's own outer edge also differs a little, but that is not a seam)
+            dB = np.where(pics["A"][5], pics["B"][2] - pics["A"][2], 0.0)
             row["B_worse_px"] = int((dB < -0.1).sum())
             row["B_worse_max"] = float(-dB.min())
             key = (row["B_worse_max"], row["B_worse_px"])
@@ -347,7 +348,7 @@ for comp in sorted(by_comp):
         os.makedirs(args.viz, exist_ok=True)
         _, fr, pics, Ac_w, Bc_w = worst_pics
         for k in ("A", "B"):
-            a, bc, tot, x0, y0 = pics[k]
+            a, bc, tot, x0, y0, _ = pics[k]
             Z = 6
             rgb = np.ones(a.shape + (3,), np.float32) * np.array([0.25, 0.25, 0.25])   # background
             rgb = rgb * (1 - bc[..., None]) + np.array([1.0, 1.0, 1.0]) * bc[..., None]   # border white
@@ -358,6 +359,27 @@ for comp in sorted(by_comp):
                     pts = np.round((loop - [x0, y0]) * Z).astype(np.int32).reshape(-1, 1, 2)
                     cv2.polylines(img, [pts], True, col, 1)
             cv2.imwrite(os.path.join(args.viz, f"{comp}_f{fr:03d}_{k}.png"), img[..., ::-1])
+        # close-up around the pixel where B lets the most background through compared with A (24 px each way, x24)
+        dB = np.where(pics["A"][5], pics["B"][2] - pics["A"][2], 0.0)
+        cy, cx = np.unravel_index(int(np.argmin(dB)), dB.shape)
+        x0w, y0w = pics["A"][3], pics["A"][4]
+        print(f"  worst frame {fr}: at comp ({x0w + cx}, {y0w + cy}): fill {pics['A'][0][cy, cx]:.3f}  "
+              f"A total {pics['A'][2][cy, cx]:.3f}  B total {pics['B'][2][cy, cx]:.3f}")
+        R, Z = 24, 24
+        ya, yb, xa, xb = max(cy - R, 0), cy + R, max(cx - R, 0), cx + R
+        for k in ("A", "B"):
+            a, bc, tot, _, _, _ = pics[k]
+            a, bc = a[ya:yb, xa:xb], bc[ya:yb, xa:xb]
+            rgb = np.ones(a.shape + (3,), np.float32) * np.array([0.0, 0.0, 0.0])   # background black
+            rgb = rgb * (1 - bc[..., None]) + np.array([1.0, 1.0, 1.0]) * bc[..., None]
+            rgb = rgb * (1 - a[..., None]) + np.array([0.9, 0.3, 0.5]) * a[..., None]
+            img = cv2.resize((rgb * 255).astype(np.uint8), None, fx=Z, fy=Z, interpolation=cv2.INTER_NEAREST)
+            for l, col in ((Ac_w, (255, 160, 0)), (Bc_w, (0, 220, 255))):
+                for loop in l:
+                    pts = np.round((loop - [x0w + xa, y0w + ya]) * Z).astype(np.int32).reshape(-1, 1, 2)
+                    cv2.polylines(img, [pts], True, col, 1)
+            cv2.rectangle(img, ((cx - xa) * Z, (cy - ya) * Z), ((cx - xa + 1) * Z, (cy - ya + 1) * Z), (0, 255, 0), 1)
+            cv2.imwrite(os.path.join(args.viz, f"{comp}_f{fr:03d}_{k}_zoom.png"), img[..., ::-1])
     g, go = stat("gap"), stat("gap_out")
     worst = max(rows, key=lambda r: r.get("gap_out", 0))
     print(f"  B gap to AE's edge: mean {g[0]:.3f} max {g[1]:.3f} px; outside AE's fill: max {go[1]:.3f} px (frame {worst['frame']})")
