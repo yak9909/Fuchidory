@@ -129,6 +129,58 @@ bool InstallRasterHooks() {
   return ok;
 }
 
+// 3D layers: inside our request AE renders the layer through the 3D renderer, which takes the layer's picture from
+// AEGPDriver -> BEE_RenderTextureForArtisan (layer space, AE puts the override in itself: sub_1804923B0) and then
+// projects it with the camera. With FDPROBE_TEX=1 the AEGPDriver import of that function is redirected while this thread
+// is inside our request (t_inProbe): each texture AE returns is copied to a file with its M3 (texture px -> layer px).
+// (DupliX hooks the same import: docs/experiments/2026-11-25-dev-log.md.)
+typedef int (*RenderTexFn)(void* refcon, void* trace, unsigned flags, double* scale, float* rect, void** world, double* m3);
+RenderTexFn g_origTex = nullptr;
+thread_local int t_texIndex = 0;
+thread_local std::string t_texBase;            // file name base for this request
+thread_local const AEGP_WorldSuite3* t_ws = nullptr;
+void WriteImage(const struct Ctx& C, const char* what, const void* base, A_long w, A_long h, A_long rowbytes, int bits, const char* note);
+void LogTexture(void* world, const double* m3, const double* scale, const float* rect, unsigned flags);
+int TexHook(void* refcon, void* trace, unsigned flags, double* scale, float* rect, void** world, double* m3) {
+  // FDPROBE_TEXFULL=1: inside our request, ask for scale (1,1) and no suggested source rect (the whole layer, full size)
+  double one[2] = { 1.0, 1.0 };
+  if (t_inProbe) if (const char* f = std::getenv("FDPROBE_TEXFULL")) if (*f == '1') { scale = one; rect = nullptr; }
+  const int r = g_origTex(refcon, trace, flags, scale, rect, world, m3);
+  if (t_inProbe && !r && world && *world) LogTexture(*world, m3, scale, rect, flags);
+  return r;
+}
+void** FindImportSlot(HMODULE mod, const char* dll, const char* name) {
+  auto* base = (unsigned char*)mod; auto* dos = (IMAGE_DOS_HEADER*)base; auto* nt = (IMAGE_NT_HEADERS*)(base + dos->e_lfanew);
+  const IMAGE_DATA_DIRECTORY& dir = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
+  if (!dir.VirtualAddress) return nullptr;
+  for (auto* imp = (IMAGE_IMPORT_DESCRIPTOR*)(base + dir.VirtualAddress); imp->Name; imp++) {
+    if (_stricmp((const char*)(base + imp->Name), dll)) continue;
+    auto* names = (IMAGE_THUNK_DATA*)(base + (imp->OriginalFirstThunk ? imp->OriginalFirstThunk : imp->FirstThunk));
+    auto* slots = (IMAGE_THUNK_DATA*)(base + imp->FirstThunk);
+    for (; names->u1.AddressOfData; names++, slots++) {
+      if (IMAGE_SNAP_BY_ORDINAL(names->u1.Ordinal)) continue;
+      auto* ibn = (IMAGE_IMPORT_BY_NAME*)(base + names->u1.AddressOfData);
+      if (!std::strcmp((const char*)ibn->Name, name)) return (void**)&slots->u1.Function;
+    }
+  }
+  return nullptr;
+}
+bool InstallTexHook() {
+#if !FDPROBE_SMART
+  return false;
+#endif
+  static std::once_flag once; static bool ok = false;
+  std::call_once(once, [] {
+    HMODULE drv = GetModuleHandleW(L"AEGPDriver.aex"); if (!drv) { Log("[tex] AEGPDriver.aex not loaded"); return; }
+    void** s = FindImportSlot(drv, "BEE.dll", "?BEE_RenderTextureForArtisan@@YAHPEAXPEAVBEE_RenderTrace@@IPEAV?$M_Vector2T@N@@PEAUM_FloatRect@@PEAPEAVPF_World@@PEAVM_Matrix3@@@Z");
+    if (!s) { Log("[tex] import slot not found"); return; }
+    DWORD old = 0; if (!VirtualProtect(s, sizeof(void*), PAGE_READWRITE, &old)) { Log("[tex] VirtualProtect failed"); return; }
+    g_origTex = (RenderTexFn)*s; *s = (void*)&TexHook; VirtualProtect(s, sizeof(void*), old, &old);
+    ok = true; Log("[tex] import hooked (orig %p)", (void*)g_origTex);
+  });
+  return ok;
+}
+
 const BeeFns& Bee() {
   static BeeFns f = [] {
     BeeFns b; HMODULE m = GetModuleHandleW(L"BEE.dll");
@@ -283,6 +335,25 @@ void WriteImage(const Ctx& C, const char* what, const void* base, A_long w, A_lo
   Log("[%s %s] image %s %ldx%ld bits=%d alpha_sum=%.1f alpha_px=%ld %s file=%s", PROBE_TAG, C.where.c_str(), what, (long)w, (long)h, bits, sa, (long)nz, note, path.c_str());
 }
 
+thread_local const Ctx* t_ctx = nullptr;
+void LogTexture(void* world, const double* m3, const double* scale, const float* rect, unsigned flags) {
+  if (!t_ws || !t_ctx) return;
+  AEGP_WorldH wh = (AEGP_WorldH)world;
+  A_long w = 0, h = 0; A_u_long rb = 0; AEGP_WorldType t = AEGP_WorldType_NONE;
+  t_ws->AEGP_GetSize(wh, &w, &h); t_ws->AEGP_GetRowBytes(wh, &rb); t_ws->AEGP_GetType(wh, &t);
+  const void* base = nullptr; int bits = 8;
+  if (t == AEGP_WorldType_8) { PF_Pixel8* p = nullptr; t_ws->AEGP_GetBaseAddr8(wh, &p); base = p; bits = 8; }
+  else if (t == AEGP_WorldType_16) { PF_Pixel16* p = nullptr; t_ws->AEGP_GetBaseAddr16(wh, &p); base = p; bits = 16; }
+  else if (t == AEGP_WorldType_32) { PF_PixelFloat* p = nullptr; t_ws->AEGP_GetBaseAddr32(wh, &p); base = p; bits = 32; }
+  char what[32]; std::snprintf(what, sizeof(what), "tex%d", t_texIndex++);
+  char note[400];
+  std::snprintf(note, sizeof(note), "flags=%u scale=(%g,%g) rect=(%g,%g,%g,%g) M3=[%g %g %g | %g %g %g | %g %g %g]", flags, scale ? scale[0] : -1, scale ? scale[1] : -1,
+                rect ? rect[0] : -1, rect ? rect[1] : -1, rect ? rect[2] : -1, rect ? rect[3] : -1,
+                m3 ? m3[0] : 0, m3 ? m3[1] : 0, m3 ? m3[2] : 0, m3 ? m3[3] : 0, m3 ? m3[4] : 0, m3 ? m3[5] : 0, m3 ? m3[6] : 0, m3 ? m3[7] : 0, m3 ? m3[8] : 0);
+  if (base) WriteImage(*t_ctx, what, base, w, h, (A_long)rb, bits, note);
+  else Log("[tex] %dx%d type %d: no base address %s", (int)w, (int)h, (int)t, note);
+}
+
 int BitsOf(PF_InData* in_data, PF_EffectWorld* w) {
   PF_PixelFormat fmt = PF_PixelFormat_INVALID;
   AEFX_SuiteScoper<PF_WorldSuite2> ws(in_data, kPFWorldSuite, kPFWorldSuiteVersion2);
@@ -323,7 +394,9 @@ void TryRender(PF_InData* in_data, const Ctx& C, int how) {
       if (layer) { ls->AEGP_GetLayerFlags(layer, &lf); ls->AEGP_GetLayerObjectType(layer, &ot); }
       const bool flat = (lf & AEGP_LayerFlag_COLLAPSE) || ot == AEGP_ObjectType_VECTOR || ot == AEGP_ObjectType_TEXT;
       const bool is3d = (lf & AEGP_LayerFlag_LAYER_IS_3D) != 0;
-      if (!flat || is3d || t_renderDepth > 1) {
+      const char* a3 = std::getenv("FDPROBE_ALLOW3D");  // "1": also try 3D continuously rasterized layers (never 3D footage)
+      const bool allow3d = a3 && *a3 == '1';
+      if (!flat || (is3d && !allow3d) || t_renderDepth > 1) {
         Log("[%s %s] override: skipped (flat=%d 3d=%d depth=%d)", PROBE_TAG, C.where.c_str(), flat ? 1 : 0, is3d ? 1 : 0, t_renderDepth);
         return;
       }
@@ -383,9 +456,15 @@ void TryRender(PF_InData* in_data, const Ctx& C, int how) {
             if (!hooked) Log("[%s %s] override: hooks not installed", PROBE_TAG, C.where.c_str());
             t_inProbe = 1; t_ourOpts = opt; t_scale = sc;
           }
+          if (const char* tx = std::getenv("FDPROBE_TEX")) if (*tx == '1') {
+            if (!InstallTexHook()) Log("[%s %s] override: texture hook not installed", PROBE_TAG, C.where.c_str());
+            t_inProbe = 1; t_ourOpts = opt; t_scale = sc;
+          }
         }
+        AEFX_SuiteScoper<AEGP_WorldSuite3> wsTex(in_data, kAEGPWorldSuite, kAEGPWorldSuiteVersion3);
+        t_ws = wsTex.get(); t_ctx = &C; t_texIndex = 0;
         e = rs->AEGP_RenderAndCheckoutLayerFrame(opt, nullptr, nullptr, &rec);
-        t_inProbe = 0; t_ourOpts = nullptr;
+        t_inProbe = 0; t_ourOpts = nullptr; t_ws = nullptr; t_ctx = nullptr;
         Log("[%s %s] upstream RenderAndCheckoutLayerFrame err=%d receipt=%p", PROBE_TAG, C.where.c_str(), (int)e, (void*)rec);
         if (!e && rec) {
           AEGP_WorldH wh = nullptr; A_LRect reg{ 0, 0, 0, 0 };
