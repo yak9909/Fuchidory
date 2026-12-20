@@ -11,7 +11,7 @@
 - 分かったこと・試したことは `docs/results/fd2-transform-probe.md` の 5 節。要点: AE の「描画の行列の上書き」（`SetOverrideScaling`）で、シェイプは
   レイヤーの座標で描かれる（フックで上書きを入れ直すと確認）。公開の描画の経路では設定が作り直されて上書きが落ちる。範囲と落ちる問題が残る。
 - 試験: `pwsh tests/ae2probe/run.ps1 -Stage override [-Ovs s] [-Ds n] [-Hook 1] [-Force 1]`（`-Force 1` は AE の物に書くので落ちる）。
-  試験用の .aex は `dist/` に入ったまま（使い終わったら外す）。
+  試験用の .aex は `dist/` から外してある（回す前に `.\build.ps1 -Target FD2ProbeSmart`・`FD2ProbeLegacy`）。
 - 次の一手: 利用者に途中の報告をし、続けるか決めてもらう（下の「次に調べること」）。
 
 ### 12/20 夕: AE でトランスフォームとカメラの試験をした
