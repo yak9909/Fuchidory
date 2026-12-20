@@ -319,7 +319,7 @@ for comp in sorted(by_comp):
             row["B_worse_max"] = float(-dB.min())
             key = (row["B_worse_max"], row["B_worse_px"])
             if args.viz and (worst_pics is None or key > worst_pics[0]):
-                worst_pics = (key, b["frame"], pics, Ac, Bc)
+                worst_pics = (key, b["frame"], pics, Ac, Bc, b, Hinv)
         rows.append(row)
     report[comp] = rows
 
@@ -346,7 +346,7 @@ for comp in sorted(by_comp):
         print(f"  B lets more background through than A (by > 0.1): {sum(1 for p in wp if p)} frames, {max(wp)} px at most, by {max(wm):.3f} at most")
     if worst_pics is not None:
         os.makedirs(args.viz, exist_ok=True)
-        _, fr, pics, Ac_w, Bc_w = worst_pics
+        _, fr, pics, Ac_w, Bc_w, b_w, Hinv_w = worst_pics
         for k in ("A", "B"):
             a, bc, tot, x0, y0, _ = pics[k]
             Z = 6
@@ -365,6 +365,30 @@ for comp in sorted(by_comp):
         x0w, y0w = pics["A"][3], pics["A"][4]
         print(f"  worst frame {fr}: at comp ({x0w + cx}, {y0w + cy}): fill {pics['A'][0][cy, cx]:.3f}  "
               f"A total {pics['A'][2][cy, cx]:.3f}  B total {pics['B'][2][cy, cx]:.3f}")
+        # the same comp pixel in the layer-space image: its footprint (8x8 points) mapped back, bilinear, averaged;
+        # and how far inside each traced outline that pixel's centre lies (signed, comp px, + = outside the outline)
+        g = (np.arange(8) + 0.5) / 8
+        pts = np.stack(np.meshgrid(x0w + cx + g, y0w + cy + g), -1).reshape(-1, 2)
+        lay = apply_h(Hinv_w, pts)
+        if "tex" in b_w:
+            tw_, th_, m3_, tp_ = b_w["tex"]
+            img_l, uv = alpha(tp_, tw_, th_), apply_h(np.linalg.inv(np.array(m3_).reshape(3, 3)), lay)
+        else:
+            vw_, vh_, rl_, rt_, vp_ = b_w["ov"]
+            s_ = b_w.get("s") or ovs_fixed or 1.0
+            img_l, uv = alpha(vp_, vw_, vh_), lay * s_ - [rl_, rt_]
+        u = uv - 0.5
+        xi = np.clip(np.floor(u[:, 0]).astype(int), 0, img_l.shape[1] - 2)
+        yi = np.clip(np.floor(u[:, 1]).astype(int), 0, img_l.shape[0] - 2)
+        fx, fy = np.clip(u[:, 0] - xi, 0, 1), np.clip(u[:, 1] - yi, 0, 1)
+        lv = (img_l[yi, xi] * (1 - fx) * (1 - fy) + img_l[yi, xi + 1] * fx * (1 - fy) + img_l[yi + 1, xi] * (1 - fx) * fy
+              + img_l[yi + 1, xi + 1] * fx * fy)
+        cen = np.array([[x0w + cx + 0.5, y0w + cy + 0.5]])
+        def sdist(loops):
+            l = min(loops, key=lambda q: seg_dist(cen, q)[0])
+            inside = cv2.pointPolygonTest(l.astype(np.float32).reshape(-1, 1, 2), tuple(map(float, cen[0])), False) > 0
+            return -seg_dist(cen, l)[0] if inside else seg_dist(cen, l)[0]
+        print(f"    layer image over that pixel: {lv.mean():.3f}   pixel centre to the outline: A {sdist(Ac_w):+.3f}  B {sdist(Bc_w):+.3f}")
         R, Z = 24, 24
         ya, yb, xa, xb = max(cy - R, 0), cy + R, max(cx - R, 0), cx + R
         for k in ("A", "B"):
