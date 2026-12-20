@@ -177,6 +177,21 @@ def seg_dist(pts, poly):
     return best
 
 
+def nearest_on(pts, poly):
+    """nearest point of the closed polyline to each point"""
+    a, b = poly, np.roll(poly, -1, axis=0)
+    ab = b - a
+    L2 = np.maximum((ab ** 2).sum(1), 1e-12)
+    out = np.zeros_like(pts)
+    for i in range(0, len(pts), 2048):
+        p = pts[i:i + 2048, None, :]
+        t = np.clip(((p - a[None]) * ab[None]).sum(2) / L2[None], 0, 1)
+        q = a[None] + t[..., None] * ab[None]
+        k = (((q - p) ** 2).sum(2)).argmin(1)
+        out[i:i + 2048] = q[np.arange(len(k)), k]
+    return out
+
+
 def densify(poly, step=0.5):
     out = []
     for i in range(len(poly)):
@@ -304,6 +319,14 @@ for comp in sorted(by_comp):
             fy = np.clip(u[:, 1] - y0, 0, 1)
             av = (ain[y0, x0] * (1 - fx) * (1 - fy) + ain[y0, x0 + 1] * fx * (1 - fy) + ain[y0 + 1, x0] * (1 - fx) * fy + ain[y0 + 1, x0 + 1] * fx * fy)
             outs.append(float(d[av < 0.5].max()) if (av < 0.5).any() else 0.0)
+        # mean displacement from B's outline to A's (comp px): a constant vector over frames = an offset in the mapping
+        sh = []
+        for l in Bc:
+            near = min(Ac, key=lambda a: np.linalg.norm(a.mean(0) - l.mean(0)))
+            pts = densify(l)
+            sh.append(nearest_on(pts, near) - pts)
+        sh = np.vstack(sh)
+        row["shift_x"], row["shift_y"] = float(sh[:, 0].mean()), float(sh[:, 1].mean())
         row["gap"] = float(max(gaps)) if gaps else float("nan")
         row["gap_out"] = float(max(outs)) if outs else float("nan")
         if args.seam > 0:
@@ -404,6 +427,9 @@ for comp in sorted(by_comp):
                     cv2.polylines(img, [pts], True, col, 1)
             cv2.rectangle(img, ((cx - xa) * Z, (cy - ya) * Z), ((cx - xa + 1) * Z, (cy - ya + 1) * Z), (0, 255, 0), 1)
             cv2.imwrite(os.path.join(args.viz, f"{comp}_f{fr:03d}_{k}_zoom.png"), img[..., ::-1])
+    sx, sy = np.array([r["shift_x"] for r in rows]), np.array([r["shift_y"] for r in rows])
+    print(f"  mean shift B -> A (comp px): x {sx.mean():+.3f} (frames {sx.min():+.3f}..{sx.max():+.3f})  "
+          f"y {sy.mean():+.3f} ({sy.min():+.3f}..{sy.max():+.3f})")
     g, go = stat("gap"), stat("gap_out")
     worst = max(rows, key=lambda r: r.get("gap_out", 0))
     print(f"  B gap to AE's edge: mean {g[0]:.3f} max {g[1]:.3f} px; outside AE's fill: max {go[1]:.3f} px (frame {worst['frame']})")

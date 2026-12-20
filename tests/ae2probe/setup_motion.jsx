@@ -29,6 +29,11 @@
         g.property("ADBE Vectors Group").addProperty("ADBE Vector Graphic - Fill").property("ADBE Vector Fill Color").setValue([0.3, 0.8, 0.3]);
         return S;
     }
+    function textLayerInt(c) {   // anchor on whole pixels, so whole-pixel positions give whole-pixel moves
+        var T = textLayer(c), ap = T.property("ADBE Transform Group").property("ADBE Anchor Point"), v = ap.value;
+        ap.setValue([Math.round(v[0]), Math.round(v[1])]);
+        return T;
+    }
     function textLayer(c) {
         var T = c.layers.addText("S8g"); var tp = T.property("ADBE Text Properties").property("ADBE Text Document"); var td = tp.value;
         td.font = "ArialMT"; td.fontSize = 150; td.fillColor = [0.9, 0.2, 0.6]; td.applyFill = true; tp.setValue(td);
@@ -39,8 +44,17 @@
     var cases = [
         ["shape_move", shapeLayer, "move"], ["shape_rot", shapeLayer, "rot"], ["shape_scale", shapeLayer, "scale"],
         ["text_move", textLayer, "move"], ["text_rot", textLayer, "rot"], ["text_scale", textLayer, "scale"],
-        ["shape3d_orbit", shapeLayer, "orbit"]
+        ["shape3d_orbit", shapeLayer, "orbit"],
+        ["text_int", textLayerInt, "quarter"]   // +0.25 px a frame in x and y: frames 0, 4, 8, ... are whole-pixel moves
     ];
+    var only = $.getenv("FDPROBE_CASES");   // optional: comma-separated case names to build
+    if (only) {
+        var keep = [], names = "," + only + ",";
+        for (var q = 0; q < cases.length; q++) if (names.indexOf("," + cases[q][0] + ",") >= 0) keep.push(cases[q]);
+        cases = keep;
+    } else {
+        cases.pop();   // the default set stays as it was
+    }
     try {
         app.beginSuppressDialogs();
         app.newProject();
@@ -52,6 +66,7 @@
             var L = cases[ci][1](c), tg = L.property("ADBE Transform Group"), m = cases[ci][2];
             tg.property("ADBE Position").setValue([W / 2, H / 2]);
             if (m === "move") lin(tg.property("ADBE Position"), [W / 2 - 7, H / 2 - 4], [W / 2 - 7 + 0.37 * (NF - 1), H / 2 - 4 + 0.21 * (NF - 1)]);
+            if (m === "quarter") lin(tg.property("ADBE Position"), [W / 2 - 7, H / 2 - 4], [W / 2 - 7 + 0.25 * (NF - 1), H / 2 - 4 + 0.25 * (NF - 1)]);
             if (m === "rot") lin(tg.property("ADBE Rotate Z"), 0, 0.5 * (NF - 1));
             if (m === "scale") lin(tg.property("ADBE Scale"), [100, 100], [150, 150]);
             if (m === "orbit") {
