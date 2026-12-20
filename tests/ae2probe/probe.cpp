@@ -25,6 +25,7 @@
 #include <vector>
 #define NOMINMAX
 #include <windows.h>
+#include <intrin.h>
 
 #ifndef FDPROBE_SMART
 #error FDPROBE_SMART must be 0 or 1
@@ -42,7 +43,82 @@
 namespace {
 
 enum { P_INPUT = 0, P_LAYER, P_TRY, P_CALL_SETUP, P_CALL_RENDER, P_NPV, P_SALT, P_NUM };
-enum { TRY_NONE = 1, TRY_UPSTREAM, TRY_ITEM, TRY_PARAM };
+enum { TRY_NONE = 1, TRY_UPSTREAM, TRY_ITEM, TRY_PARAM, TRY_OVERRIDE };
+void Log(const char* fmt, ...);
+
+// AE internals (BEE.dll, AE 25.6; docs/results/fd2-transform-probe.md): AEGP_LayerRenderOptionsH is a BEE_LayerRenderOptions*
+// (DupliX spike log 7.3). Every layer kind's Rasterize2DGraph uses, when IsGeometryOverridden, a scale-only matrix
+// (GetOverrideMatrix = diag of the two floats SetOverrideScaling stores) instead of the layer-to-comp matrix: the layer is
+// drawn in its own space. AE itself does this for the 3D renderer's layer textures (BEE_GetLayerTextureROForArtisan).
+struct BeeFns {
+  void (*SetOverrideScaling)(void* self, const double* xy) = nullptr;
+  bool (*IsGeometryOverridden)(const void* self, bool) = nullptr;
+  void (*SetROI)(void* self, const short* rect) = nullptr;           // M_Rect {top, left, bottom, right}, 16-bit
+  const short* (*GetROI)(const void* self) = nullptr;
+  bool ok() const { return SetOverrideScaling && IsGeometryOverridden && SetROI && GetROI; }
+};
+const BeeFns& Bee();
+
+// Diagnostics: vtable slot 235 (+1880) = Rasterize2DGraph(this, IntrusivePtr* ret, const BEE_LayerRenderOptions&,
+// const BEE_RenderTrace*, bool, RG_RenderNode*) of BEE_VectorLayer and BEE_TextLayer (tools/ida export, AE 25.6).
+// While this thread is inside our own AEGP render (t_inProbe), each call is logged: who called, which options object
+// arrived (ours or a rebuilt one), whether it carries the override. FDPROBE_FORCE=1 puts the override scale into the
+// options that arrive before calling AE's function (test only: it writes into AE's object).
+typedef void* (*RasterFn)(void* self, void* ret, void* ro, void* trace, char b, void* node);
+RasterFn g_origVector = nullptr, g_origText = nullptr;
+thread_local int t_inProbe = 0;
+thread_local void* t_ourOpts = nullptr;
+thread_local double t_scale = 1.0;
+void* RasterHook(RasterFn orig, const char* kind, void* self, void* ret, void* ro, void* trace, char b, void* node) {
+  if (t_inProbe) {
+    HMODULE bee = GetModuleHandleW(L"BEE.dll");
+    const uintptr_t ra = (uintptr_t)_ReturnAddress();
+    HMODULE from = nullptr; GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCWSTR)ra, &from);
+    wchar_t mod[MAX_PATH] = L"?"; if (from) GetModuleFileNameW(from, mod, MAX_PATH);
+    const bool over = Bee().IsGeometryOverridden(ro, false);
+    Log("[hook] %s Rasterize2DGraph ro=%p ours=%d overridden=%d trace=%p b=%d caller=%ls+0x%llx", kind, ro, ro == t_ourOpts ? 1 : 0, over ? 1 : 0, trace, (int)b,
+        std::wcsrchr(mod, L'\\') ? std::wcsrchr(mod, L'\\') + 1 : mod, (unsigned long long)(ra - (uintptr_t)from));
+    const char* force = std::getenv("FDPROBE_FORCE");
+    if (force && *force == '1' && !over) { const double s[2] = { t_scale, t_scale }; Bee().SetOverrideScaling(ro, s); Log("[hook] forced the override into ro=%p", ro); }
+    (void)bee;
+  }
+  return orig(self, ret, ro, trace, b, node);
+}
+void* VectorHook(void* self, void* ret, void* ro, void* trace, char b, void* node) { return RasterHook(g_origVector, "vector", self, ret, ro, trace, b, node); }
+void* TextHook(void* self, void* ret, void* ro, void* trace, char b, void* node) { return RasterHook(g_origText, "text", self, ret, ro, trace, b, node); }
+bool InstallRasterHooks() {
+#if !FDPROBE_SMART
+  return false;  // only one of the two probes may write the slots (else the hooks chain into each other)
+#endif
+  static std::once_flag once; static bool ok = false;
+  std::call_once(once, [] {
+    HMODULE m = GetModuleHandleW(L"BEE.dll"); if (!m) return;
+    struct { const char* vt; RasterFn hook; RasterFn* orig; } w[] = { { "??_7BEE_VectorLayer@@6B@", &VectorHook, &g_origVector }, { "??_7BEE_TextLayer@@6B@", &TextHook, &g_origText } };
+    ok = true;
+    for (auto& x : w) {
+      void** vt = (void**)GetProcAddress(m, x.vt); if (!vt) { ok = false; continue; }
+      void** slot = vt + 235; DWORD old = 0;
+      if (!VirtualProtect(slot, sizeof(void*), PAGE_READWRITE, &old)) { ok = false; continue; }
+      *x.orig = (RasterFn)*slot; *slot = (void*)x.hook; VirtualProtect(slot, sizeof(void*), old, &old);
+      Log("[hook] %s slot 235: %p -> ours (BEE+0x%llx)", x.vt, (void*)*x.orig, (unsigned long long)((uintptr_t)*x.orig - (uintptr_t)m));
+    }
+  });
+  return ok;
+}
+
+const BeeFns& Bee() {
+  static BeeFns f = [] {
+    BeeFns b; HMODULE m = GetModuleHandleW(L"BEE.dll");
+    if (m) {
+      b.SetOverrideScaling = (decltype(b.SetOverrideScaling))GetProcAddress(m, "?SetOverrideScaling@BEE_LayerRenderOptions@@QEAAXAEBV?$M_Vector2T@N@@@Z");
+      b.IsGeometryOverridden = (decltype(b.IsGeometryOverridden))GetProcAddress(m, "?IsGeometryOverridden@BEE_LayerRenderOptions@@QEBA_N_N@Z");
+      b.SetROI = (decltype(b.SetROI))GetProcAddress(m, "?SetROI@BEE_RenderOptions@@QEAAXAEBUM_Rect@@@Z");
+      b.GetROI = (decltype(b.GetROI))GetProcAddress(m, "?GetROI@BEE_RenderOptions@@QEBAAEBUM_Rect@@XZ");
+    }
+    return b;
+  }();
+  return f;
+}
 
 AEGP_PluginID g_id = 0;
 
@@ -212,7 +288,7 @@ void TryRender(PF_InData* in_data, const Ctx& C, int how) {
   try {
     AEFX_SuiteScoper<AEGP_PFInterfaceSuite1> pfi(in_data, kAEGPPFInterfaceSuite, kAEGPPFInterfaceSuiteVersion1);
     AEFX_SuiteScoper<AEGP_RenderSuite5> rs(in_data, kAEGPRenderSuite, kAEGPRenderSuiteVersion5);
-    if (how == TRY_UPSTREAM) {
+    if (how == TRY_UPSTREAM || how == TRY_OVERRIDE) {
       AEFX_SuiteScoper<AEGP_EffectSuite4> es(in_data, kAEGPEffectSuite, kAEGPEffectSuiteVersion4);
       AEFX_SuiteScoper<AEGP_LayerRenderOptionsSuite2> lro(in_data, kAEGPLayerRenderOptionsSuite, kAEGPLayerRenderOptionsSuiteVersion2);
       AEGP_EffectRefH eff = nullptr; AEGP_LayerRenderOptionsH opt = nullptr; AEGP_FrameReceiptH rec = nullptr;
@@ -227,12 +303,46 @@ void TryRender(PF_InData* in_data, const Ctx& C, int how) {
         Log("[%s %s] upstream options time=%ld/%lu step=%ld/%lu ds=%d,%d -> set %ld/%lu", PROBE_TAG, C.where.c_str(), (long)t.value, (unsigned long)t.scale,
             (long)st.value, (unsigned long)st.scale, (int)dx, (int)dy, (long)C.compT.value, (unsigned long)C.compT.scale);
         lro->AEGP_SetWorldType(opt, AEGP_WorldType_32);
+        if (how == TRY_OVERRIDE) {
+          const BeeFns& B = Bee();
+          if (!B.ok()) { Log("[%s %s] override: BEE exports not found", PROBE_TAG, C.where.c_str()); lro->AEGP_Dispose(opt); if (eff) es->AEGP_DisposeEffect(eff); return; }
+          const short* r0 = B.GetROI(opt);
+          Log("[%s %s] override: before overridden=%d roi(t,l,b,r)=(%d,%d,%d,%d)", PROBE_TAG, C.where.c_str(), B.IsGeometryOverridden(opt, false) ? 1 : 0, r0[0], r0[1], r0[2], r0[3]);
+          // FDPROBE_OVS: the override scale (default 1); FDPROBE_TOFF: shift the render time by this many time units
+          // (the keys are held, so the picture is the same, but no cached frame can match)
+          const char* ovs = std::getenv("FDPROBE_OVS"); const double sc = ovs ? std::atof(ovs) : 1.0;
+          const double s[2] = { sc, sc };
+          B.SetOverrideScaling(opt, s);
+          if (const char* ds = std::getenv("FDPROBE_DS")) {  // a downsample the effect's own input never has: no cache hit possible
+            const short f = (short)std::max(1, std::atoi(ds)); lro->AEGP_SetDownsampleFactor(opt, f, f);
+            Log("[%s %s] override: downsample %d", PROBE_TAG, C.where.c_str(), (int)f);
+          }
+          if (const char* toff = std::getenv("FDPROBE_TOFF")) {
+            A_Time t2 = C.compT; t2.value += std::atoi(toff); lro->AEGP_SetTime(opt, t2);
+            Log("[%s %s] override: time shifted to %ld/%lu", PROBE_TAG, C.where.c_str(), (long)t2.value, (unsigned long)t2.scale);
+          }
+          // FDPROBE_ROI: "keep" (default) | "margin:N" (grow the ROI by N on every side) | "box:t,l,b,r"
+          const char* roi = std::getenv("FDPROBE_ROI");
+          short nr[4] = { r0[0], r0[1], r0[2], r0[3] };
+          int a = 0, b2 = 0, c = 0, d = 0;
+          if (roi && std::sscanf(roi, "margin:%d", &a) == 1) { nr[0] = (short)std::max(-32000, nr[0] - a); nr[1] = (short)std::max(-32000, nr[1] - a); nr[2] = (short)std::min(32000, nr[2] + a); nr[3] = (short)std::min(32000, nr[3] + a); }
+          else if (roi && std::sscanf(roi, "box:%d,%d,%d,%d", &a, &b2, &c, &d) == 4) { nr[0] = (short)a; nr[1] = (short)b2; nr[2] = (short)c; nr[3] = (short)d; }
+          B.SetROI(opt, nr);
+          const short* r1 = B.GetROI(opt);
+          Log("[%s %s] override: after overridden=%d roi(t,l,b,r)=(%d,%d,%d,%d) mode=%s", PROBE_TAG, C.where.c_str(), B.IsGeometryOverridden(opt, false) ? 1 : 0, r1[0], r1[1], r1[2], r1[3], roi ? roi : "keep");
+          if (const char* hk = std::getenv("FDPROBE_HOOK")) if (*hk == '1') {
+            const bool hooked = InstallRasterHooks();
+            if (!hooked) Log("[%s %s] override: hooks not installed", PROBE_TAG, C.where.c_str());
+            t_inProbe = 1; t_ourOpts = opt; t_scale = sc;
+          }
+        }
         e = rs->AEGP_RenderAndCheckoutLayerFrame(opt, nullptr, nullptr, &rec);
+        t_inProbe = 0; t_ourOpts = nullptr;
         Log("[%s %s] upstream RenderAndCheckoutLayerFrame err=%d receipt=%p", PROBE_TAG, C.where.c_str(), (int)e, (void*)rec);
         if (!e && rec) {
           AEGP_WorldH wh = nullptr; A_LRect reg{ 0, 0, 0, 0 };
           rs->AEGP_GetReceiptWorld(rec, &wh); rs->AEGP_GetRenderedRegion(rec, &reg);
-          if (wh) WriteAegpWorld(in_data, C, "upstream", wh, &reg);
+          if (wh) WriteAegpWorld(in_data, C, how == TRY_OVERRIDE ? "override" : "upstream", wh, &reg);
           rs->AEGP_CheckinFrame(rec);
         }
         lro->AEGP_Dispose(opt);
@@ -290,7 +400,7 @@ PF_Err GlobalSetup(PF_InData* in_data, PF_OutData* out_data) {
 PF_Err ParamsSetup(PF_InData* in_data, PF_OutData* out_data) {
   PF_ParamDef def;
   AEFX_CLR_STRUCT(def); PF_ADD_LAYER("Other layer", PF_LayerDefault_NONE, P_LAYER);
-  AEFX_CLR_STRUCT(def); PF_ADD_POPUP("Try", 4, 1, "None|Upstream render|Source item render|Layer param checkout", P_TRY);
+  AEFX_CLR_STRUCT(def); PF_ADD_POPUP("Try", 5, 1, "None|Upstream render|Source item render|Layer param checkout|Upstream, layer space (override)", P_TRY);
   AEFX_CLR_STRUCT(def); PF_ADD_CHECKBOXX("PF Interface in setup", TRUE, 0, P_CALL_SETUP);
   AEFX_CLR_STRUCT(def); PF_ADD_CHECKBOXX("PF Interface in render", TRUE, 0, P_CALL_RENDER);
   AEFX_CLR_STRUCT(def); PF_ADD_CHECKBOXX("Non-param vary", TRUE, 0, P_NPV);
@@ -363,7 +473,7 @@ PF_Err SmartRender(PF_InData* in_data, PF_OutData* out_data, PF_SmartRenderExtra
     Log("[S render] param pixels err=%d world=%p", (int)e2, (void*)lw);
     if (!e2 && lw) WriteWorld(in_data, C, "param", lw);
     if (!e2) extra->cb->checkin_layer_pixels(in_data->effect_ref, P_LAYER);
-  } else if (P && (P->tryHow == TRY_UPSTREAM || P->tryHow == TRY_ITEM)) TryRender(in_data, C, P->tryHow);
+  } else if (P && (P->tryHow == TRY_UPSTREAM || P->tryHow == TRY_ITEM || P->tryHow == TRY_OVERRIDE)) TryRender(in_data, C, P->tryHow);
   extra->cb->checkin_layer_pixels(in_data->effect_ref, P_INPUT);
   return err;
 }
@@ -388,7 +498,7 @@ PF_Err Render(PF_InData* in_data, PF_OutData* out_data, PF_ParamDef* params[], P
     const PF_Err e2 = PF_CHECKOUT_PARAM(in_data, P_LAYER, in_data->current_time, in_data->time_step, in_data->time_scale, &d);
     Log("[L render] param checkout err=%d data=%p %ldx%ld", (int)e2, d.u.ld.data, (long)d.u.ld.width, (long)d.u.ld.height);
     if (!e2) { if (d.u.ld.data) WriteWorld(in_data, C, "param", &d.u.ld); PF_CHECKIN_PARAM(in_data, &d); }
-  } else if (how == TRY_UPSTREAM || how == TRY_ITEM) TryRender(in_data, C, how);
+  } else if (how == TRY_UPSTREAM || how == TRY_ITEM || how == TRY_OVERRIDE) TryRender(in_data, C, how);
   return err;
 }
 #endif

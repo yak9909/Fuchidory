@@ -14,7 +14,7 @@
     var logFile = new File(outDir + "/jsx.log"); logFile.encoding = "UTF-8";
     function log(s) { logFile.open("a"); logFile.writeln(s); logFile.close(); }
     log("start stage=" + stage);
-    var TRY = { basic: 1, npv0: 1, upstream: 2, item: 3, param: 4 }[stage];  // npv0: as basic, "Non-param vary" off
+    var TRY = { basic: 1, npv0: 1, upstream: 2, item: 3, param: 4, override: 5 }[stage];  // npv0: as basic, "Non-param vary" off
     var F = [[50, 20], [150, 20], [150, 50], [80, 50], [80, 85], [130, 85], [130, 115], [80, 115], [80, 180], [50, 180]];
     var NF = 7, W = 640, H = 480, FPS = 24, dt = 1 / FPS, HOLD = KeyframeInterpolationType.HOLD;
     function holdKeys(prop, vals) { // vals[f] for f = 0..NF-1
