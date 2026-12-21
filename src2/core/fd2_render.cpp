@@ -66,7 +66,7 @@ Scene makeScene(const RenderInput& in, const Params2& p, bool brute) {
   S.ps = buildPaths(S.g, p, in.bufToLayer);
   // trimming and dashes are measured on the border's centre line (spec 2026-12-16-fuchidory2-nearest-offset-trim.md):
   // each point of B belongs to its nearest contour point, and its place along the path is a length on that line
-  S.tf.build(S.ps, S.g, S.E.Dc, S.E.R + 2, in.w, in.h, brute); S.tf.join = p.join; S.tf.miterLimit = p.miterLimit;
+  S.tf.build(S.ps, S.g, S.E.Dc, S.E.R + 2, in.w, in.h, brute, p.medialMeasure ? &S.E : nullptr); S.tf.join = p.join; S.tf.miterLimit = p.miterLimit;
   S.vis = visibleIntervals(withCentreLengths(S.ps, S.tf.m), p);
   S.base.assign(S.ps.paths.size(), 0); for (int j : S.ps.order) { S.base[j] = S.Ltot; S.Ltot += S.ps.paths[j].L; }
   for (const auto& l : S.g.nearEdge) S.rows.add(l, 0);

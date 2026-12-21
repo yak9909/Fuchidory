@@ -18,6 +18,10 @@ struct TrimMeasure {
   double dc = 0;                    // the centre line's offset
   std::vector<double> ex, ey, tx, ty, l;   // per edge: start, unit direction, length
   std::vector<double> csC, ceC;            // per edge: its cuts at the centre line's offset dc
+  // the medial measure (Params2::medialMeasure): per vertex, the offset the line is measured at (empty: dc everywhere),
+  // and per edge the line's length per unit of contour length between its cuts
+  std::vector<double> cv, ks;
+  double offsetAt(int i) const { return cv.empty() ? dc : cv[i]; }
   // how much of edge j its offset by d loses at its start / end to a concave corner (0 at a convex one)
   double cutStart(int j, double d) const;
   double cutEnd(int j, double d) const;
@@ -29,6 +33,9 @@ struct TrimMeasure {
   bool meet(int a, int b, double d, double& ta, double& tb) const;
 };
 TrimMeasure measureOf(const Path&, const BandGeom&, double dc);
+// measure on a line at a per-vertex offset c (signed like dc): edges cut at concave corners by c tan(turn / 2), arcs of
+// radius c at convex ones, an edge's length from its two ends' offsets
+void applyOffsets(TrimMeasure& m, const Path& P, const std::vector<double>& c);
 
 // the paths with their centre lines' lengths as L (for visibleIntervals: trimming and dashes in v)
 PathSet withCentreLengths(const PathSet&, const std::vector<TrimMeasure>&);
@@ -47,7 +54,10 @@ struct TrimField {
   const PathSet* ps = nullptr; std::vector<TrimMeasure> m; double dc = 0;
   std::vector<int> segPath, segEdge; BoxGrid grid; double reach = 0;
   Join join = Join::Round; double miterLimit = 4;   // the far edge's corners (as B's: Clipper's offset with this join)
-  void build(const PathSet&, const BandGeom&, double dc, double reach, int w, int h, bool brute);
+  // E given: the medial measure (12/21, the user; after Pixar 2023 Stylizing Ribbons 3.3, width edges trimmed at the medial
+  // axis): where the border fills the space on its side - the largest disc there touching the contour at a vertex has a
+  // radius rho below the far edge - the line is measured as if the border ended at rho: offset (near + rho) / 2
+  void build(const PathSet&, const BandGeom&, double dc, double reach, int w, int h, bool brute, const Edges* E = nullptr);
   // the places of the nearest contour points within `slack` of the nearest one (the nearest first)
   void places(double x, double y, double slack, std::vector<Place>& out) const;
   // every edge and corner whose own reach holds the point, within maxDist of it (the stroke as the union of what the pen

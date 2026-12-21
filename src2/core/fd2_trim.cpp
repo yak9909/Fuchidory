@@ -116,6 +116,24 @@ double TrimMeasure::cutStart(int j, double d) const {
   double ta, tb; if (!meet(k.e, j, d, ta, tb)) return 0; return std::max(0.0, tb);
 }
 
+void applyOffsets(TrimMeasure& m, const Path& P, const std::vector<double>& c) {
+  const int n = (int)m.l.size(); if (n < 2 || (int)c.size() != n) return;
+  m.cv = c; m.ks.assign(n, 0); m.csC.assign(n, 0); m.ceC.assign(n, 0); m.Vs.assign(n, 0); m.Ve.assign(n, 0);
+  auto cut = [&](int i) { return c[i] * m.th[i] < 0 ? std::fabs(c[i]) * std::tan(std::fabs(m.th[i]) / 2) : 0.0; };
+  for (int j = 0; j < n; j++) {
+    const int k = (j + 1) % n;
+    double cs = cut(j), ce = cut(k); const double l = m.l[j];
+    if (cs + ce > l) { const double f = l / (cs + ce); cs *= f; ce *= f; }   // (the edge is gone at these offsets)
+    m.csC[j] = cs; m.ceC[j] = ce;
+    const double eff = l - cs - ce, len = eff > 1e-9 ? std::sqrt(eff * eff + (c[k] - c[j]) * (c[k] - c[j])) : 0.0;
+    m.ks[j] = eff > 1e-9 ? len / eff : 0.0;
+    m.Ve[j] = m.Vs[j] + len;
+    if (j + 1 < n) m.Vs[j + 1] = m.Ve[j] + arcOf(c[k], m.th[k]);
+  }
+  m.Lc = std::max(1e-6, m.Ve[n - 1] + arcOf(c[0], m.th[0]));
+  (void)P;
+}
+
 PathSet withCentreLengths(const PathSet& S, const std::vector<TrimMeasure>& m) {
   PathSet o = S; for (size_t j = 0; j < o.paths.size(); j++) { o.paths[j].Lref = o.paths[j].L; o.paths[j].L = m[j].Lc; } return o;
 }
@@ -124,12 +142,13 @@ double contourS(const Path& P, const TrimMeasure& m, double v) {
   const int n = (int)m.Vs.size(); if (n == 0) return 0;
   double wrap = 0; while (v >= m.Lc && m.Lc > 0) { v -= m.Lc; wrap += P.L; } if (v < 0) v = 0;
   const int j = std::max(0, (int)(std::upper_bound(m.Vs.begin(), m.Vs.end(), v) - m.Vs.begin()) - 1);
-  double s = v <= m.Ve[j] ? P.cum[j] + m.cutStart(j, m.dc) + (v - m.Vs[j]) : P.cum[j + 1];   // past Ve: on the arc of vertex j + 1
+  const double c0 = m.cv.empty() ? m.cutStart(j, m.dc) : m.csC[j], k = m.ks.empty() ? 1.0 : std::max(1e-9, m.ks[j]);
+  double s = v <= m.Ve[j] ? P.cum[j] + c0 + (v - m.Vs[j]) / k : P.cum[j + 1];   // past Ve: on the arc of vertex j + 1
   s = std::min(s, P.cum[j + 1]);
   return s + wrap;
 }
 
-void TrimField::build(const PathSet& S, const BandGeom& g, double dcIn, double reachIn, int w, int h, bool brute) {
+void TrimField::build(const PathSet& S, const BandGeom& g, double dcIn, double reachIn, int w, int h, bool brute, const Edges* E) {
   ps = &S; dc = dcIn; reach = reachIn; m.clear(); segPath.clear(); segEdge.clear();
   std::vector<double> box;
   for (size_t p = 0; p < S.paths.size(); p++) { const Path& P = S.paths[p]; m.push_back(measureOf(P, g, dc));
@@ -137,6 +156,44 @@ void TrimField::build(const PathSet& S, const BandGeom& g, double dcIn, double r
     for (int j = 0; j < n; j++) { const int k = (j + 1) % n; segPath.push_back((int)p); segEdge.push_back(j);
       box.insert(box.end(), { std::min(P.pts[2 * j], P.pts[2 * k]), std::min(P.pts[2 * j + 1], P.pts[2 * k + 1]), std::max(P.pts[2 * j], P.pts[2 * k]), std::max(P.pts[2 * j + 1], P.pts[2 * k + 1]) }); } }
   grid.build(box, reach, w, h, 16, brute);
+  if (!E) return;
+  // the medial measure. rho at vertex i: the largest disc on the border's side touching the contour there (centre on the
+  // normal u): the smallest |q - p|^2 / (2 (q - p).u) over the contour points q in front of it (Amenta et al.'s medial axis
+  // from the curve points, as Pixar 2023 3.3 does), the edges sampled every pixel so a long edge next to a concave corner
+  // counts near the corner too. The tracing's half-pixel noise is kept out: u from the points 2 px before and after along
+  // the contour, and points within 2 px of the vertex left out.
+  const double s = E->Df >= E->Dn ? 1 : -1, nearD = s * E->Dn, farD = s * E->Df;
+  if (farD <= 0) return;
+  std::vector<int> cand;
+  for (size_t p = 0; p < S.paths.size(); p++) {
+    const Path& P = S.paths[p]; TrimMeasure& M = m[p]; const int n = (int)(P.pts.size() / 2); if (n < 3) continue;
+    auto at = [&](double sa, double& x, double& y) {   // the point at arc length sa (wrapping)
+      sa = std::fmod(sa, P.L); if (sa < 0) sa += P.L;
+      const int j = std::max(0, std::min(n - 1, (int)(std::upper_bound(P.cum.begin(), P.cum.begin() + n, sa) - P.cum.begin()) - 1));
+      const int k = (j + 1) % n; const double lj = P.cum[j + 1] - P.cum[j], t = lj > 0 ? (sa - P.cum[j]) / lj : 0;
+      x = P.pts[2 * j] + (P.pts[2 * k] - P.pts[2 * j]) * t; y = P.pts[2 * j + 1] + (P.pts[2 * k + 1] - P.pts[2 * j + 1]) * t; };
+    std::vector<double> c(n, dc); bool any = false;
+    for (int i = 0; i < n; i++) {
+      double bx, by, fx, fy; at(P.cum[i] - 2, bx, by); at(P.cum[i] + 2, fx, fy);
+      double tx = fx - bx, ty = fy - by; const double tl = hyp(tx, ty); if (tl < 1e-9) continue; tx /= tl; ty /= tl;
+      const double ux = s * M.side * ty, uy = -s * M.side * tx;   // (away from the fill, times s: towards the border)
+      const double px = P.pts[2 * i], py = P.pts[2 * i + 1];
+      grid.around(px, py, 2 * farD, cand);
+      double rho = std::numeric_limits<double>::infinity();
+      for (int sg : cand) {
+        const Path& Q = S.paths[segPath[sg]]; const int qn = (int)(Q.pts.size() / 2), j = segEdge[sg], k = (j + 1) % qn;
+        const double ax = Q.pts[2 * j], ay = Q.pts[2 * j + 1], ex = Q.pts[2 * k] - ax, ey = Q.pts[2 * k + 1] - ay;
+        const int ns = std::max(1, (int)std::ceil(hyp(ex, ey)));
+        for (int u = 0; u < ns; u++) {   // (each segment's start and every pixel along it; its end is the next one's start)
+          const double dx = ax + ex * u / ns - px, dy = ay + ey * u / ns - py, dd = dx * dx + dy * dy, dn = dx * ux + dy * uy;
+          if (dd < 4 || dn <= 1e-9) continue;
+          rho = std::min(rho, dd / (2 * dn));
+        }
+      }
+      if (rho < farD) { c[i] = s * (nearD + std::max(rho, nearD)) / 2; any = true; }
+    }
+    if (any) applyOffsets(M, P, c);
+  }
 }
 
 Place TrimField::placeOn(int seg, double x, double y) const {
@@ -161,8 +218,8 @@ Place TrimField::placeOn(int seg, double x, double y) const {
       // the angle from the incoming edge's normal towards the outgoing one's: inside the sector only within [0, |th|]
       const double ux = sg * n0x, uy = sg * n0y, turn = (ux * sg * n1y - uy * sg * n1x) >= 0 ? 1 : -1;
       const double raw = turn * std::atan2(ux * wy - uy * wx, ux * wx + uy * wy), phi = clampd(raw, 0, std::fabs(th));
-      const double v0 = M.Ve[a], hasArc = M.dc * th > 0;
-      q.d = d; q.v = v0 + (hasArc ? std::fabs(M.dc) * phi : 0); q.rate = std::max(1e-3, hasArc ? std::fabs(M.dc) / q.dist : 0);
+      const double ci = M.offsetAt(i), v0 = M.Ve[a], hasArc = ci * th > 0;
+      q.d = d; q.v = v0 + (hasArc ? std::fabs(ci) * phi : 0); q.rate = std::max(1e-3, hasArc ? std::fabs(ci) / q.dist : 0);
       // the far edge's corner, as Clipper offsets it (ClipperOffset::DoMiter / DoSquare / DoBevel), on this side
       q.dj = d;
       if (join != Join::Round) {
@@ -194,8 +251,9 @@ Place TrimField::placeOn(int seg, double x, double y) const {
   if (eff > 1e-9) {
     const double r0 = z0 > 0 ? clampd((tau - c0) / z0, 0, 1) : 1, r1 = z1 > 0 ? clampd((l - c1 - tau) / z1, 0, 1) : 1;
     auto ease = [](double r) { return r * r * (3 - 2 * r); };
-    q.v = M.Vs[j] + (tau - c0c) + d0 * (1 - ease(r0)) - d1 * (1 - ease(r1));
-    q.rate = 1 - (z0 > 0 ? d0 * 6 * r0 * (1 - r0) / z0 : 0) - (z1 > 0 ? d1 * 6 * r1 * (1 - r1) / z1 : 0);
+    const double k = M.ks.empty() ? 1.0 : M.ks[j];   // (the medial measure: the line's length per unit of contour)
+    q.v = M.Vs[j] + k * ((tau - c0c) + d0 * (1 - ease(r0)) - d1 * (1 - ease(r1)));
+    q.rate = k * (1 - (z0 > 0 ? d0 * 6 * r0 * (1 - r0) / z0 : 0) - (z1 > 0 ? d1 * 6 * r1 * (1 - r1) / z1 : 0));
     q.v = clampd(q.v, M.Vs[j], M.Ve[j]); q.rate = std::max(1e-3, q.rate);
   } else { q.v = M.Vs[j] + 0.5 * effC; q.rate = 1e-3; }   // (the edge is gone at this offset)
   return q;

@@ -35,6 +35,9 @@ struct Params2 {
   // the source covers at all (alpha > 0), so the fill's anti-aliased fringe never lets the background through (12/21, the
   // user: a seam must never show). Off only for comparisons (tests, fd2_cli --set underlay=0); the effect has no switch
   bool underlay = true;
+  // trimming and dashes measured, where the border fills the space on its side (a hole smaller than the border, a narrow
+  // notch, near a concave corner), as if the border ended at the medial axis there (12/21, the user; trial, may be undone)
+  bool medialMeasure = true;
   double scale = 1;   // preview resolution factor (multiplies every px value)
 };
 

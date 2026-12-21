@@ -44,7 +44,7 @@ static bool setParam(Params2& p, const std::string& k, const std::string& v) {
   else if (k == "cap") p.cap = v == "round" ? Cap::Round : v == "square" ? Cap::Square : Cap::Butt;
   else if (k == "composite") p.composite = v == "front" ? Composite::Front : v == "inside" ? Composite::Inside : Composite::Behind;
   else if (k == "strokeOpacity") p.strokeOpacity = num(); else if (k == "sourceOpacity") p.sourceOpacity = num();
-  else if (k == "scale") p.scale = num(); else if (k == "underlay") p.underlay = boo();
+  else if (k == "scale") p.scale = num(); else if (k == "underlay") p.underlay = boo(); else if (k == "medialMeasure") p.medialMeasure = boo();
   else return false;
   return true;
 }

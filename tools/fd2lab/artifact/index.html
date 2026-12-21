@@ -68,6 +68,10 @@ button.ghost{background:transparent;color:var(--ink);border:1px solid var(--line
 .scount div{display:grid;grid-template-columns:9em minmax(0,1fr) 9em;gap:8px;align-items:center;font-size:14px}
 .scount i{display:block;height:14px;background:var(--red);border-radius:3px}
 .scount div.on{font-weight:700}
+.strips{display:grid;gap:14px;margin-top:10px}
+.strips figure{margin:0}.strips .sc{overflow-x:auto;background:#5a5a5a;border-radius:8px}
+.strips img{display:block;max-width:none;height:auto;image-rendering:pixelated}
+.strips figcaption{font-size:14px;margin-top:4px}
 .figs{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px;margin-top:10px}
 .figs figure{margin:0;background:#fff;border-radius:8px;overflow:hidden;border:1px solid var(--line)}
 .figs img{display:block;width:100%;height:auto}
@@ -130,7 +134,7 @@ button.ghost{background:transparent;color:var(--ink);border:1px solid var(--line
 <section class="band seam" id="seam">
 <div class="seamin">
 <h2>すき間の確認（Fuchidory2 の下敷き）</h2>
-<p class="lead">Fuchidory2 そのもの（試験用の道具 fd2_cli）の出力です。元画像は白、縁取りは黄、背景は濃い青。塗りの縁で青がにじむ所が、背景が透けているすき間です。「下敷き」は縁取りを元画像の下にも敷く作りで、Fuchidory2 の既定になりました。（トリミング・破線の場面の「8」の上の穴に散る点は、下敷きとは別の不具合で、直し方を検討中です。）</p>
+<p class="lead">Fuchidory2 そのもの（試験用の道具 fd2_cli）の出力です。元画像は白、縁取りは黄、背景は濃い青。塗りの縁で青がにじむ所が、背景が透けているすき間です。「下敷き」は縁取りを元画像の下にも敷く作りで、Fuchidory2 の既定になりました。（トリミング・破線の場面の「8」の上の穴に散っていた点は、下の帯の測り方の試作で消えています。）</p>
 <div class="seamctl">
 <div><label for="scase">場面</label><select id="scase"></select></div>
 <div><label>下敷き</label><div class="seg" id="smode">
@@ -146,8 +150,9 @@ button.ghost{background:transparent;color:var(--ink);border:1px solid var(--line
 </section>
 <section class="band seam" id="medial">
 <div class="seamin">
-<h2>穴のトリミングの測り方（案、まだ作っていません）</h2>
+<h2>穴のトリミングの測り方（試作、戻す可能性あり）</h2>
 <p class="lead">トリミングの長さは、縁取りの真ん中を通る線（輪郭から縁取りのサイズの半分だけ離れた線）で測っています。縁取りより小さい穴ではこの線が縮んで消え、穴の中に点が散ります。案は Pixar の論文（Stylizing Ribbons, 2023）の、縁取りを<b>中心軸</b>（向かい合う輪郭のちょうど真ん中の線、図の青い点）で切る考え方を使います。輪郭の点ごとに、中心軸までの距離を「その場所の穴の大きさ」とし、縁取りのサイズがそれより大きい所だけ、その大きさを縁取りのサイズとした場合の真ん中で測ります（図の緑）。橙は今の測る線で、縮んで消える所では切れています。穴全体で 1 つの大きさを決めないので、太さの違う穴がつながっていても、場所ごとに自分の大きさが使われます。</p>
+<div class="strips" id="strips"></div>
 <div class="figs" id="figs"></div>
 <p class="note">灰色は元画像、細い灰色の線は縁取りの外側の縁（サイズ 30）、青は中心軸、橙は今の測る線、緑は案の測る線（緑は橙と重なる所では隠れています）。丸い穴なら、どの点でも中心軸までの距離が同じなので、前にお願いされた「穴の大きさを縁取りのサイズに」と同じ結果になります。<b>凹の角（L の内側の角、おわん、「8」のくびれ、「g」の付け根）も、角から縁取りのサイズ以内の所では中心軸が近いので、測る線が角の方へ寄ります</b>。そこではトリミングの進み方が今と少し変わります（角のまわりを扇形に回る形に近づく）。図は試し用の形を画素からなぞったもので、細かいガタつきがあります。</p>
 </div>
@@ -796,6 +801,12 @@ fetch('medial/figs.json').then(r => r.json()).then(j => {
   $('figs').innerHTML = j.filter(f => figNames.includes(f.name)).map(f =>
     `<figure><img src="medial/${f.name}.png" width="${f.w}" height="${f.h}" alt="${esc(f.label)}"><figcaption>${esc(f.label)}</figcaption></figure>`).join('');
 }).catch(() => { $('figs').textContent = '図を読み込めませんでした。'; });
+// trimming frames, old against the trial (tools/fd2lab/medial_strip.py)
+fetch('medial/strips.json').then(r => r.json()).then(j => {
+  const esc = t => t.replace(/[&<>"']/g, ch => '&#' + ch.charCodeAt(0) + ';');
+  $('strips').innerHTML = j.map(f => `<figure><div class="sc"><img src="medial/strip_${f.name}.png" alt="${esc(f.label)}"></div>` +
+    `<figcaption>${esc(f.label)}: 上の段が前の測り方、下の段が試作。トリミングの終わり ${f.trims.join('%, ')}%。トリミングを 1% ずつ進めて消える画素 前 ${f.lost_old} ／ 試作 ${f.lost_new}</figcaption></figure>`).join('');
+}).catch(() => { $('strips').textContent = 'コマを読み込めませんでした。'; });
 }
 </script>
 </body>

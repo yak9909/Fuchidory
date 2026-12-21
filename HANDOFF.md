@@ -99,6 +99,17 @@
       凹の角（L の内側、おわん、8 のくびれ、g の付け根）も角から縁取りのサイズ以内で線が角へ寄る＝今の角の進み方が変わる → 利用者に選んでもらう。
       図はページの帯「穴のトリミングの測り方（案）」（`tools/fd2lab/medial_fig.py` → `artifact/medial/`、なぞった輪郭なので細かいガタつきあり）。ページ版 `1797817693-0e9a`。
       `dist/Fuchidory2.aex` は下敷き入り・穴の作りなしで作り直し済み、AE の試験 PASS。
+    - 12/21: 利用者「1（凹の角も変わってよい）で進めて。戻す可能性が高い前提で」→ 試作した（1 つの commit にまとめ、戻すなら `git revert` 1 回）:
+      `Params2::medialMeasure`（既定オン、fd2_cli `--set medialMeasure=0` で前の測り方）。`TrimField::build(..., const Edges* E)` で頂点ごとに ρ（その頂点で
+      輪郭に接し縁取りの側に入る最大の円の半径＝中心軸まで。辺は 1 px ごとの点、向きは前後 2 px の点から、2 px 以内の点は除く）を求め、ρ < Df の頂点が
+      ある輪郭だけ `applyOffsets`（頂点ごとの位置 c = s(near + ρ)/2、凹の角は c tan(turn/2) で切る、凸の角は半径 c の円弧、辺の長さは両端の c から。
+      `TrimMeasure::cv`・`ks`、placeOn の辺の上は ks 倍、凸の角は頂点ごとの c）。
+      確かめ: fd2_tests は前からの 2 つ以外合格（目標の `test_hole_trim.cpp` も合格）。新旧の差（`scratchpad/medial_diff.py`）: 四角・円 0 画素、L・星・テキストだけ変わる
+      （破線は全体の長さが変わって並びがずれるので変わる画素が多い）。コマ（`tools/fd2lab/medial_strip.py` → `artifact/medial/strip_*.png`）: 8 の穴は散る点が消え中心から
+      扇形、太さの違う穴がつながった形も滑らか、L の内側の角は二等分線でそろってから角を軸に扇形に回る。トリミングを進めて消える画素 0（3 形とも）。
+      ページの帯「穴のトリミングの測り方（試作、戻す可能性あり）」に新旧のコマを追加（未公開・未 commit の時点で 5 時間枠 90% で区切った、リセット 12/21 12:00）。
+      **次の一手**: バックグラウンドの AE の試験・すき間判定（`--every 3`）の結果を見る → Firefox でページを確かめる → 1 つの commit（src2・fd2_cli・test_hole_trim.cpp・
+      medial_strip.py・ページ・seam 画像・HANDOFF）→ ページを publish_files で更新（base `1797817693-0e9a`、medial/ の新しい画像を足す）→ 利用者に報告。
 
 ### 12/20 夕: AE でトランスフォームとカメラの試験をした
 
