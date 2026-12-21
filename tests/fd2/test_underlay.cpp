@@ -5,6 +5,7 @@
 #include "fd2_render.h"
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 
 using namespace fd2;
 using namespace fd2t;
@@ -17,7 +18,7 @@ Img shapeU() { return unite(cshape(200, 200, 100, 100, 70, 35, 6), disc(200, 200
 }
 
 TEST(underlay_fills_the_fringe) {
-  const Img a = shapeU(); Params2 p; p.size = 16;
+  const Img a = shapeU(); Params2 p; p.size = 16; p.underlay = false;
   const auto off = renderU(a, 200, 200, p); p.underlay = true; const auto on = renderU(a, 200, 200, p);
   int below = 0, belowOff = 0, outsideChanged = 0;
   for (size_t i = 0; i < a.size(); i++) {
@@ -31,7 +32,7 @@ TEST(underlay_fills_the_fringe) {
 }
 
 TEST(underlay_keeps_the_source_opacity) {
-  const Img a = shapeU(); Params2 p; p.size = 16; p.sourceOpacity = 0.5;
+  const Img a = shapeU(); Params2 p; p.size = 16; p.underlay = false; p.sourceOpacity = 0.5;
   const auto off = renderU(a, 200, 200, p); p.underlay = true; const auto on = renderU(a, 200, 200, p);
   int bad = 0, interior = 0;
   for (size_t i = 0; i < a.size(); i++) {
@@ -45,7 +46,7 @@ TEST(underlay_keeps_the_source_opacity) {
 TEST(underlay_only_behind_and_touching) {
   const Img a = shapeU();
   for (int k = 0; k < 3; k++) {
-    Params2 p; p.size = 16;
+    Params2 p; p.size = 16; p.underlay = false;
     if (k == 0) p.distance = 3;                    // a gap between the fill and the border is meant
     if (k == 1) p.composite = Composite::Front;
     if (k == 2) p.composite = Composite::Inside;
@@ -57,7 +58,7 @@ TEST(underlay_only_behind_and_touching) {
 
 TEST(underlay_follows_trimming) {
   // trimmed: where the border is not drawn the fringe stays as it was (no border colour creeps along the fill's edge)
-  const Img a = disc(200, 200, 100, 100, 60); Params2 p; p.size = 16; p.trim = true; p.trimEnd = 0.25;
+  const Img a = disc(200, 200, 100, 100, 60); Params2 p; p.size = 16; p.underlay = false; p.trim = true; p.trimEnd = 0.25;
   const auto off = renderU(a, 200, 200, p); p.underlay = true; const auto on = renderU(a, 200, 200, p);
   Params2 r; r.size = 0; const auto none = renderU(a, 200, 200, r);   // the source alone
   int crept = 0, filled = 0, behind = 0;

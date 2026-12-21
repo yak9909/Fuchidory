@@ -1,5 +1,5 @@
-"""Pictures for the fd2lab page's seam section: Fuchidory2 (fd2_cli) without the underlay, with the first trial
-(underlay=1) and the second (underlay=2), on AE's text input and on a trimmed disc with caps. For each case and mode:
+"""Pictures for the fd2lab page's seam section: Fuchidory2 (fd2_cli) without the underlay (underlay=0) and with it
+(underlay=1, the default), on AE's text input and on a trimmed disc with caps. For each case and mode:
 <case>_<mode>.png (fill white, border yellow over dark blue: blue shows where the background comes through) and
 <case>_<mode>_leak.png (grey picture, fringe pixels the background shows through in red, 20x amplified).
 Also cases.json (name, label, size, counts per mode).
@@ -72,7 +72,7 @@ meta = []
 for name, label, a, sets in CASES:
     fringe = (a > 0) & (a < 1)
     counts = {}
-    for mode in (0, 1, 2):
+    for mode in (0, 1):
         o = render(a, sets + ["underlay=%d" % mode])
         A = o[..., 3]
         rgb = o[..., :3] * A[..., None] + BG * (1 - A[..., None])

@@ -68,6 +68,10 @@ button.ghost{background:transparent;color:var(--ink);border:1px solid var(--line
 .scount div{display:grid;grid-template-columns:9em minmax(0,1fr) 9em;gap:8px;align-items:center;font-size:14px}
 .scount i{display:block;height:14px;background:var(--red);border-radius:3px}
 .scount div.on{font-weight:700}
+.figs{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px;margin-top:10px}
+.figs figure{margin:0;background:#fff;border-radius:8px;overflow:hidden;border:1px solid var(--line)}
+.figs img{display:block;width:100%;height:auto}
+.figs figcaption{padding:6px 10px;font-size:14px;color:#111}
 </style>
 </head>
 <body>
@@ -126,18 +130,26 @@ button.ghost{background:transparent;color:var(--ink);border:1px solid var(--line
 <section class="band seam" id="seam">
 <div class="seamin">
 <h2>すき間の確認（Fuchidory2 の下敷き）</h2>
-<p class="lead">Fuchidory2 そのもの（試験用の道具 fd2_cli）の出力です。元画像は白、縁取りは黄、背景は濃い青。塗りの縁で青がにじむ所が、背景が透けているすき間です。「下敷き」は縁取りを元画像の下にも敷く試作で、2 通りあります。</p>
+<p class="lead">Fuchidory2 そのもの（試験用の道具 fd2_cli）の出力です。元画像は白、縁取りは黄、背景は濃い青。塗りの縁で青がにじむ所が、背景が透けているすき間です。「下敷き」は縁取りを元画像の下にも敷く作りで、Fuchidory2 の既定になりました。（トリミング・破線の場面の「8」の上の穴に散る点は、下敷きとは別の不具合で、直し方を検討中です。）</p>
 <div class="seamctl">
 <div><label for="scase">場面</label><select id="scase"></select></div>
 <div><label>下敷き</label><div class="seg" id="smode">
-<button type="button" data-m="0">なし（今の Fuchidory2）</button><button type="button" data-m="1">今の試作</button><button type="button" data-m="2">見直す案</button>
+<button type="button" data-m="0">なし（前の Fuchidory2）</button><button type="button" data-m="1">あり</button>
 </div></div>
 <div><label for="szoom">拡大</label><div class="row"><input type="range" id="szoom" min="2" max="14" step="1" value="6"><output id="szoomo">6×</output></div></div>
 <label class="chk"><input type="checkbox" id="sleak"> 透けた画素を赤で強調（透けた量を 20 倍）</label>
 </div>
 <div class="sview" id="sview"><img id="simg" alt="縁取りの出力の拡大"></div>
 <div class="scount" id="scount"></div>
-<p class="note">今の試作: 下敷きの量を、画素の中心と一番近い輪郭の点の 2 か所で縁取りの覆いを見て決める。見直す案: 一番近い輪郭の点から外へ半画素の所（塗りの縁の画素のうち元画像が覆っていない側）の縁取りの覆い 1 つで決める。トリミングの切れ目や丸い線端の根元のように、縁取りがそこで終わる所の先は背景なので、赤く出ても正しい表示です。数は「縁取りのそばの塗りの縁の画素で、背景が 0.1% より多く透けた画素」。AE のテキストは AE がエフェクトに渡した画像（テキストの移動のコンプ、10 フレーム目）。</p>
+<p class="note">下敷きの量は、一番近い輪郭の点から外へ半画素の所（塗りの縁の画素のうち元画像が覆っていない側）の縁取りの覆いで決める。「なし」の画像は、今の Fuchidory2 から下敷きだけを外したもの。トリミングの切れ目や丸い線端の根元のように、縁取りがそこで終わる所の先は背景なので、赤く出ても正しい表示です。数は「縁取りのそばの塗りの縁の画素で、背景が 0.1% より多く透けた画素」。AE のテキストは AE がエフェクトに渡した画像（テキストの移動のコンプ、10 フレーム目）。</p>
+</div>
+</section>
+<section class="band seam" id="medial">
+<div class="seamin">
+<h2>穴のトリミングの測り方（案、まだ作っていません）</h2>
+<p class="lead">トリミングの長さは、縁取りの真ん中を通る線（輪郭から縁取りのサイズの半分だけ離れた線）で測っています。縁取りより小さい穴ではこの線が縮んで消え、穴の中に点が散ります。案は Pixar の論文（Stylizing Ribbons, 2023）の、縁取りを<b>中心軸</b>（向かい合う輪郭のちょうど真ん中の線、図の青い点）で切る考え方を使います。輪郭の点ごとに、中心軸までの距離を「その場所の穴の大きさ」とし、縁取りのサイズがそれより大きい所だけ、その大きさを縁取りのサイズとした場合の真ん中で測ります（図の緑）。橙は今の測る線で、縮んで消える所では切れています。穴全体で 1 つの大きさを決めないので、太さの違う穴がつながっていても、場所ごとに自分の大きさが使われます。</p>
+<div class="figs" id="figs"></div>
+<p class="note">灰色は元画像、細い灰色の線は縁取りの外側の縁（サイズ 30）、青は中心軸、橙は今の測る線、緑は案の測る線（緑は橙と重なる所では隠れています）。丸い穴なら、どの点でも中心軸までの距離が同じなので、前にお願いされた「穴の大きさを縁取りのサイズに」と同じ結果になります。<b>凹の角（L の内側の角、おわん、「8」のくびれ、「g」の付け根）も、角から縁取りのサイズ以内の所では中心軸が近いので、測る線が角の方へ寄ります</b>。そこではトリミングの進み方が今と少し変わります（角のまわりを扇形に回る形に近づく）。図は試し用の形を画素からなぞったもので、細かいガタつきがあります。</p>
 </div>
 </section>
 <script>
@@ -752,9 +764,10 @@ recompute();
 {
 // the seam section: pictures from tools/fd2lab/seam_pics.py (seam/<case>_<mode>[_leak].png, seam/cases.json)
 const $ = id => document.getElementById(id);
-const names = ['なし', '今の試作', '見直す案'];
+const names = ['なし', 'あり'], modes = ['0', '1'];
 let cases = [], ss = { c: 'text', m: 0, z: 6, leak: false };
 try { Object.assign(ss, JSON.parse(localStorage.getItem('fd2lab-seam') || '{}')); } catch (e) {}
+if (!(ss.m in names)) ss.m = 1;   // (a saved choice of a trial that is gone)
 const keep = () => { try { localStorage.setItem('fd2lab-seam', JSON.stringify(ss)); } catch (e) {} };
 function show() {
   const c = cases.find(k => k.name === ss.c) || cases[0]; if (!c) return; ss.c = c.name;
@@ -762,8 +775,8 @@ function show() {
   document.querySelectorAll('#smode button').forEach(b => b.setAttribute('aria-pressed', String(+b.dataset.m === ss.m)));
   $('szoom').value = ss.z; $('szoomo').textContent = ss.z + '×'; $('sleak').checked = ss.leak;
   const img = $('simg'); img.src = `seam/${c.name}_${ss.m}${ss.leak ? '_leak' : ''}.png`; img.width = c.w * ss.z; img.height = c.h * ss.z;
-  const top = Math.max(1, ...['0', '1', '2'].map(k => c.counts[k].px));
-  $('scount').innerHTML = ['0', '1', '2'].map(k => { const n = c.counts[k];
+  const top = Math.max(1, ...modes.map(k => c.counts[k].px));
+  $('scount').innerHTML = modes.map(k => { const n = c.counts[k];
     return `<div class="${+k === ss.m ? 'on' : ''}"><span>${names[k]}</span><span><i style="width:${n.px / top * 100}%"></i></span><span>${n.px} 画素${n.px ? `（最大 ${(n.max * 100).toFixed(1)}%）` : ''}</span></div>`; }).join('');
   keep();
 }
@@ -776,6 +789,13 @@ $('scase').addEventListener('change', e => { ss.c = e.target.value; show(); });
 $('smode').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { ss.m = +b.dataset.m; show(); } });
 $('szoom').addEventListener('input', e => { ss.z = +e.target.value; show(); });
 $('sleak').addEventListener('change', e => { ss.leak = e.target.checked; show(); });
+// the medial axis figures (tools/fd2lab/medial_fig.py)
+const figNames = ['round', 'dumbbell', 'drop'];
+fetch('medial/figs.json').then(r => r.json()).then(j => {
+  const esc = t => t.replace(/[&<>"']/g, ch => '&#' + ch.charCodeAt(0) + ';');
+  $('figs').innerHTML = j.filter(f => figNames.includes(f.name)).map(f =>
+    `<figure><img src="medial/${f.name}.png" width="${f.w}" height="${f.h}" alt="${esc(f.label)}"><figcaption>${esc(f.label)}</figcaption></figure>`).join('');
+}).catch(() => { $('figs').textContent = '図を読み込めませんでした。'; });
 }
 </script>
 </body>

@@ -24,7 +24,6 @@ ap.add_argument("--fd2cli", default=str(ROOT / "build" / "Release" / "fd2_cli.ex
 ap.add_argument("--comps", default="")
 ap.add_argument("--every", type=int, default=1)
 ap.add_argument("--viz", default="")
-ap.add_argument("--mode", default="1", help="the underlay trial to check (1 or 2)")
 args = ap.parse_args()
 TMP = Path(tempfile.mkdtemp(prefix="seam_"))
 PAD = 24
@@ -77,7 +76,7 @@ for log in args.logs:
         fringe = (a > 0) & (a < 1)
         out0 = cv2.dilate((a == 0).astype(np.uint8), np.ones((3, 3), np.uint8)) > 0
         for case, sets in CASES.items():
-            off, on = render(a, sets), render(a, sets + ["underlay=" + args.mode])
+            off, on = render(a, sets + ["underlay=0"]), render(a, sets + ["underlay=1"])
             if case == "plain":
                 plain_off = off
             A0, A1 = off[..., 3], on[..., 3]

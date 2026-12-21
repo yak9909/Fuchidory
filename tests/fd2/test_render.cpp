@@ -16,7 +16,8 @@ static std::vector<Img> shapesSet() { return { rect(200, 200, 50, 50, 150, 150),
 
 TEST(render_untrimmed_equals_band) {
   for (const Img& a : shapesSet()) for (Join j : { Join::Round, Join::Miter }) {
-    Params2 p; p.size = 12; p.join = j; const Image im = layer(a, 200, 200, p); CHECK(finite(im));
+    Params2 p; p.size = 12; p.join = j; p.underlay = false;   // (the band alone: the underlay adds to it under the fringe)
+    const Image im = layer(a, 200, 200, p); CHECK(finite(im));
     Params2 q = p; const BandGeom g = buildBand(prepareContours(a.data(), 200, 200, q), q); double worst = 0;
     for (int y = 0; y < 200; y++) for (int x = 0; x < 200; x++) worst = std::max(worst, std::fabs(im.px[4 * (y * 200 + x) + 3] - bandCoverage(g, x + 0.5, y + 0.5)));
     CHECK_NEAR(worst, 0, 1e-6);
@@ -183,9 +184,13 @@ TEST(render_composite_modes) {
   Params2 p; p.size = 10; p.threshold = 0.2; p.position = Position::Center; p.color = { 1, 1, 1, 1 };
   std::vector<float> out(w * h * 4);
   auto px = [&](int x, int y, int c) { return out[4 * (y * w + x) + c]; };
-  p.composite = Composite::Behind; render(RenderInput{ src.data(), w, h, Mat2() }, p, out.data());
+  p.composite = Composite::Behind; p.underlay = false; render(RenderInput{ src.data(), w, h, Mat2() }, p, out.data());
   CHECK_NEAR(px(60, 60, 0), 1, 1e-6); CHECK_NEAR(px(60, 60, 1), 0, 1e-6);       // the source's middle: red
   CHECK(px(60, 31, 1) > 0.4);                                                   // on the contour: the white stroke shows under the half-transparent red
+  p.underlay = true; render(RenderInput{ src.data(), w, h, Mat2() }, p, out.data());
+  // with the underlay the border lies under the whole half-transparent source (alpha alone cannot tell a fringe from a
+  // translucent inside; the user accepted that, 12/21): red over white, opaque
+  CHECK_NEAR(px(60, 60, 0), 1, 1e-6); CHECK_NEAR(px(60, 60, 1), 0.5, 1e-6); CHECK_NEAR(px(60, 60, 3), 1, 1e-6);
   p.composite = Composite::Front; render(RenderInput{ src.data(), w, h, Mat2() }, p, out.data());
   CHECK_NEAR(px(60, 31, 1), 1, 1e-6);                                           // white on top
   CHECK_NEAR(px(60, 60, 1), 0, 1e-6);

@@ -32,9 +32,9 @@ struct Params2 {
   Cap cap = Cap::Butt;
   Composite composite = Composite::Behind; double strokeOpacity = 1, sourceOpacity = 1;
   // behind, with the border touching the fill (its near edge at or inside the contour): lay the border under every pixel
-  // the source covers at all (alpha > 0), so the fill's anti-aliased fringe never lets the background through (trial:
-  // 0 off, 1 the border at the pixel and at its nearest contour point, 2 the border half a pixel out from that point)
-  int underlay = 0;
+  // the source covers at all (alpha > 0), so the fill's anti-aliased fringe never lets the background through (12/21, the
+  // user: a seam must never show). Off only for comparisons (tests, fd2_cli --set underlay=0); the effect has no switch
+  bool underlay = true;
   double scale = 1;   // preview resolution factor (multiplies every px value)
 };
 
