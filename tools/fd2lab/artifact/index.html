@@ -102,6 +102,7 @@ button.ghost{background:transparent;color:var(--ink);border:1px solid var(--line
 <div class="row"><input type="range" id="srca" min="0" max="100" step="1" value="100"><output id="srcao">100%</output></div>
 <label for="rot">元画像の回転（時計回り、画面の中心のまわり）</label>
 <div class="row"><input type="range" id="rot" min="-180" max="180" step="1" value="0"><output id="roto">0°</output></div>
+<div class="row"><button type="button" class="ghost rstep" data-r="-1">−1°</button><button type="button" class="ghost rstep" data-r="0">0° に戻す</button><button type="button" class="ghost rstep" data-r="1">+1°</button></div>
 <label style="display:flex;gap:8px;align-items:flex-start"><input type="checkbox" id="mask" style="width:20px;height:20px;margin:1px 0 0;flex:none;accent-color:var(--acc)"><span>元画像で縁取りをマスクする<span class="note" style="display:block;font-weight:normal;margin:2px 0 0">外すと、塗りの下にも縁取りを描く（縁取りは元画像の下。元画像の不透明度を下げると見える）</span></span></label>
 <label>先端の形</label>
 <div class="modes" id="modes"></div>
@@ -721,6 +722,10 @@ $('mask').addEventListener('change', e => { st.mask = e.target.checked; save(); 
 $('rot').value = st.rot; $('roto').textContent = st.rot + '°';
 $('rot').addEventListener('input', e => { st.rot = +e.target.value; $('roto').textContent = st.rot + '°'; });
 $('rot').addEventListener('change', () => { save(); recompute(); });   // worked out again from the rotated shape
+document.querySelectorAll('.rstep').forEach(b => b.addEventListener('click', () => {   // (on a phone a degree is a few pixels of the knob)
+  const d = +b.dataset.r, v = d ? Math.min(180, Math.max(-180, st.rot + d)) : 0;
+  if (v === st.rot) return;
+  st.rot = v; $('rot').value = v; $('roto').textContent = v + '°'; save(); recompute(); }));
 $('srca').addEventListener('input', e => { st.srca = +e.target.value; $('srcao').textContent = st.srca + '%'; draw(); save(); });
 // seeking: the knob (0.1% steps, works while playing: playback goes on from there), the step buttons, the bars
 const setTrim = v => { st.trim = Math.min(100, Math.max(0, Math.round(v * 10) / 10)); $('trim').value = st.trim; $('trimo').textContent = st.trim.toFixed(1) + '%'; draw(); save(); };
