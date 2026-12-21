@@ -31,6 +31,9 @@ struct Params2 {
   bool dash = false; double dashLen = 20, gapLen = 10, dashOffset = 0; bool dashAdjust = true;
   Cap cap = Cap::Butt;
   Composite composite = Composite::Behind; double strokeOpacity = 1, sourceOpacity = 1;
+  // behind, with the border touching the fill (its near edge at or inside the contour): lay the border under every pixel
+  // the source covers at all (alpha > 0), so the fill's anti-aliased fringe never lets the background through (trial)
+  bool underlay = false;
   double scale = 1;   // preview resolution factor (multiplies every px value)
 };
 

@@ -105,6 +105,21 @@ double trimCoverage(const Scene& S, double x, double y, std::vector<Place>& pl) 
     return best >= 1; });
   return best;
 }
+
+// the underlay at a point the source covers: the border as if it did not stop at the fill - its coverage at the point itself
+// (the pieces reach 1.5 px past the near edge) and, deeper in, what it covers at the point's nearest contour point (the
+// fill's edge there) - whichever part's border it is, so trimming and dashes cut the underlay as they cut the border
+double underlayCoverage(const Scene& S, double x, double y, std::vector<Place>& pl, std::vector<Place>& foot) {
+  if (S.vis.all) return 1;
+  double best = trimCoverage(S, x, y, foot);
+  if (best >= 1) return 1;
+  S.tf.places(x, y, 0, pl);
+  for (const Place& q : pl) {
+    best = std::max(best, trimCoverage(S, q.fx, q.fy, foot));
+    if (best >= 1) return 1;
+  }
+  return best;
+}
 } // namespace
 
 Loops prepareContours(const float* alpha, int w, int h, const Params2& p) {
@@ -121,15 +136,25 @@ Image strokeLayer(const RenderInput& in, const Params2& p, bool brute) {
   const Scene S = makeScene(in, p, brute);
   if (S.g.contours.empty() || S.E.W <= 0) return im;
   const bool solid = p.fill == Fill::Solid, all = S.vis.all;
+  // the underlay: only behind, and only where the border touches the fill (no gap of `distance` between them)
+  const bool under = p.underlay && p.composite == Composite::Behind && S.g.sigma > 0 && S.E.Dn <= 1e-9;
+  const double so = std::min(1.0, std::max(0.0, p.sourceOpacity));
   parallelRows(in.h, [&](int y) {
     double d2[2]; const double py = y + 0.5; RowEdges::Sweep sweep; sweep.start(S.rows, y, py, 2);
-    std::vector<Place> pl;
+    std::vector<Place> pl, foot;
     for (int x = 0; x < in.w; x++) {
       const double px = x + 0.5; sweep.move(S.rows, px);
       d2[0] = d2[1] = INF;
       for (int i : S.edgeGrid.at(px, py)) { const Edge& e = S.rows.edges[i]; d2[e.id] = std::min(d2[e.id], segD2(px, py, e.ax, e.ay, e.bx, e.by)); }
       auto sd = [&](int id) { const double d = std::min(1.0, std::sqrt(d2[id])); return sweep.wind(id) != 0 ? -d : d; };
       double cov = bandFromSd(S.g, sd(0), sd(1)); if (cov > 0 && !all) cov = std::min(cov, trimCoverage(S, px, py, pl));
+      if (under && cov < 1) {
+        // the source covers a of the pixel; the border fills the rest (1 - a). With the source's opacity so the composite
+        // keeps (1 - a) for the border: k (1 - a so) = u (1 - a), so where the source covers the whole pixel nothing shows
+        // through its opacity but the background, as without the underlay
+        const double a = in.srcRGBA[4 * ((size_t)y * in.w + x) + 3], rest = 1 - a * so;
+        if (a > 0 && a < 1 && rest > 1e-9) cov = std::max(cov, std::min(1.0, underlayCoverage(S, px, py, pl, foot) * (1 - a) / rest));
+      }
       if (cov <= 0) continue;
       const RGBA c = solid ? p.color : lineColour(S, px, py);
       const double A = cov * c.a * p.strokeOpacity; float* o = &im.px[4 * ((size_t)y * in.w + x)];
