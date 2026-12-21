@@ -58,7 +58,11 @@ CASES = {
     "trim": ["trim=1", "trimEnd=0.37"],
     "dash": ["dash=1", "dashLen=20", "gapLen=10"],
     "opacity": ["sourceOpacity=0.5"],
+    "trim_round": ["trim=1", "trimEnd=0.37", "cap=round"],
+    "trim_square": ["trim=1", "trimEnd=0.37", "cap=square"],
+    "dash_round": ["dash=1", "dashLen=20", "gapLen=10", "cap=round"],
 }
+only = None
 tot = {}
 worst = {}
 for log in args.logs:
