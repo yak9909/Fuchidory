@@ -32,8 +32,9 @@ struct Params2 {
   Cap cap = Cap::Butt;
   Composite composite = Composite::Behind; double strokeOpacity = 1, sourceOpacity = 1;
   // behind, with the border touching the fill (its near edge at or inside the contour): lay the border under every pixel
-  // the source covers at all (alpha > 0), so the fill's anti-aliased fringe never lets the background through (trial)
-  bool underlay = false;
+  // the source covers at all (alpha > 0), so the fill's anti-aliased fringe never lets the background through (trial:
+  // 0 off, 1 the border at the pixel and at its nearest contour point, 2 the border half a pixel out from that point)
+  int underlay = 0;
   double scale = 1;   // preview resolution factor (multiplies every px value)
 };
 

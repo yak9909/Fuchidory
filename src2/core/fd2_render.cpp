@@ -120,6 +120,22 @@ double underlayCoverage(const Scene& S, double x, double y, std::vector<Place>& 
   }
   return best;
 }
+
+// the underlay, second trial: the part of a fringe pixel the source leaves lies on the far side of the fill's edge, so the
+// border is read there - half a pixel out from the point's nearest contour point, away from the fill - whatever bounds it
+// there (the band, a cap, a trim or dash cut, another part's far edge)
+double underlayCoverageOut(const Scene& S, double x, double y, std::vector<Place>& pl, std::vector<Place>& tmp) {
+  if (S.vis.all) return 1;
+  S.tf.places(x, y, 0, pl);
+  double best = 0;
+  for (const Place& q : pl) {
+    double sx = x, sy = y;
+    if (q.dist > 1e-9) { const double s = q.d >= 0 ? 1 : -1, nx = s * (x - q.fx) / q.dist, ny = s * (y - q.fy) / q.dist; sx = q.fx + 0.5 * nx; sy = q.fy + 0.5 * ny; }
+    best = std::max(best, trimCoverage(S, sx, sy, tmp));
+    if (best >= 1) return 1;
+  }
+  return best;
+}
 } // namespace
 
 Loops prepareContours(const float* alpha, int w, int h, const Params2& p) {
@@ -137,7 +153,7 @@ Image strokeLayer(const RenderInput& in, const Params2& p, bool brute) {
   if (S.g.contours.empty() || S.E.W <= 0) return im;
   const bool solid = p.fill == Fill::Solid, all = S.vis.all;
   // the underlay: only behind, and only where the border touches the fill (no gap of `distance` between them)
-  const bool under = p.underlay && p.composite == Composite::Behind && S.g.sigma > 0 && S.E.Dn <= 1e-9;
+  const bool under = p.underlay != 0 && p.composite == Composite::Behind && S.g.sigma > 0 && S.E.Dn <= 1e-9;
   const double so = std::min(1.0, std::max(0.0, p.sourceOpacity));
   parallelRows(in.h, [&](int y) {
     double d2[2]; const double py = y + 0.5; RowEdges::Sweep sweep; sweep.start(S.rows, y, py, 2);
@@ -153,7 +169,7 @@ Image strokeLayer(const RenderInput& in, const Params2& p, bool brute) {
         // keeps (1 - a) for the border: k (1 - a so) = u (1 - a), so where the source covers the whole pixel nothing shows
         // through its opacity but the background, as without the underlay
         const double a = in.srcRGBA[4 * ((size_t)y * in.w + x) + 3], rest = 1 - a * so;
-        if (a > 0 && a < 1 && rest > 1e-9) cov = std::max(cov, std::min(1.0, underlayCoverage(S, px, py, pl, foot) * (1 - a) / rest));
+        if (a > 0 && a < 1 && rest > 1e-9) cov = std::max(cov, std::min(1.0, (p.underlay == 2 ? underlayCoverageOut(S, px, py, pl, foot) : underlayCoverage(S, px, py, pl, foot)) * (1 - a) / rest));
       }
       if (cov <= 0) continue;
       const RGBA c = solid ? p.color : lineColour(S, px, py);
