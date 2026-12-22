@@ -102,7 +102,7 @@ struct TrimField {
 
 // the coverage of a point at place q by the visible pieces of its path (shapes: shapeOf of the path's intervals). Each piece
 // ends at its own far edge (sigma: +1 when it lies at d > dc), so a piece never reaches past its width where another
-// part's border lies (the near side is B's: the tuck under the source)
-double pieceCoverage(const std::vector<PieceShape>& shapes, const Place& q, double Lc, double dc, double h, double sigma, Cap cap, bool aa);
+// part's border lies (the near side is B's: the tuck under the source). blur: the width in px its edges fade over (0: hard)
+double pieceCoverage(const std::vector<PieceShape>& shapes, const Place& q, double Lc, double dc, double h, double sigma, Cap cap, double blur);
 
 } // namespace fd2

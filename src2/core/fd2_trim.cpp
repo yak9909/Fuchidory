@@ -415,9 +415,9 @@ void TrimField::members(double x, double y, double maxDist, double nearD, double
   }
 }
 
-double pieceCoverage(const std::vector<PieceShape>& shapes, const Place& q, double Lc, double dc, double h, double sigma, Cap cap, bool aa) {
+double pieceCoverage(const std::vector<PieceShape>& shapes, const Place& q, double Lc, double dc, double h, double sigma, Cap cap, double blur) {
   double best = 0; const double across = q.d - dc, r = q.rate;
-  auto cov = [&](double sd) { return aa ? clampd(0.5 - sd, 0, 1) : (sd <= 0 ? 1.0 : 0.0); };
+  auto cov = [&](double sd) { return blur > 0 ? clampd(0.5 - sd / blur, 0, 1) : (sd <= 0 ? 1.0 : 0.0); };
   for (const PieceShape& S : shapes) {
     const double hc = h * S.k;
     const double farSd = sigma * (q.dj - dc) - hc;   // the piece's own far edge (with the join's corner)

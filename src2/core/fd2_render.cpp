@@ -94,36 +94,64 @@ Scene makeScene(const RenderInput& in, const Params2& p, bool brute) {
   return S;
 }
 
+double trimReach(const Scene& S) {
+  return std::max(std::fabs(S.E.Dn), std::fabs(S.E.Df)) * (S.p.join == Join::Miter ? std::max(S.tf.rule.on ? 2.0 : 1.0, S.p.miterLimit) : 1.0) + 1.5;
+}
+
 // how much of the point the visible pieces cover: the stroke is what the pen sweeps along each visible piece (Skia, Lottie,
 // AE, the AviUtl outline tracer's stamps along the contour; redraw's distance to the trimmed path), so where the reaches of
 // two pieces overlap - separate parts close together, two sides of a notch - the point is covered by either. Each edge's
 // reach is one-sided (away from the fill; at a concave corner up to the bisector with its neighbour, where both give the
 // same place), so a line never passes through a thin part to the other side, and ends at the piece's own far edge (with
 // the join's corner), so it never runs past its width where another part's border - maybe trimmed away - lies.
-double trimCoverage(const Scene& S, double x, double y, std::vector<Place>& pl) {
+double trimCoverage(const Scene& S, double x, double y, double blur, std::vector<Place>& pl) {
   // one-sided: not past the near edge, towards the fill (1.5: the tuck under the source, smoothing; B cuts it there); the
   // search reaches a miter's tip, past the border's width from its corner
-  const double reach = std::max(std::fabs(S.E.Dn), std::fabs(S.E.Df)) * (S.p.join == Join::Miter ? std::max(S.tf.rule.on ? 2.0 : 1.0, S.p.miterLimit) : 1.0) + 1.5;
-  double best = 0;
+  const double reach = trimReach(S); double best = 0;
   S.tf.members(x, y, reach, S.E.Dn, S.g.sigma, 1.5, pl, &S.shown, [&](const Place& q) {
     if (S.g.sigma * (q.d - S.E.Dn) < -1.5) return false;
-    best = std::max(best, pieceCoverage(S.shapes[q.path], q, S.tf.m[q.path].Lc, S.E.Dc, S.E.h, S.g.sigma, S.p.cap, S.p.antialias));
+    best = std::max(best, pieceCoverage(S.shapes[q.path], q, S.tf.m[q.path].Lc, S.E.Dc, S.E.h, S.g.sigma, S.p.cap, blur));
     return best >= 1; });
   return best;
+}
+// the same with every path whole: how much of the point lies on the border at all, visible or trimmed away
+double wholeCoverage(const Scene& S, double x, double y, double blur, std::vector<Place>& pl) {
+  static const std::vector<PieceShape> whole{ PieceShape{ 0, 0, 0, 0, 0, 0, 0, true, 1 } };
+  const double reach = trimReach(S); double best = 0;
+  S.tf.members(x, y, reach, S.E.Dn, S.g.sigma, 1.5, pl, nullptr, [&](const Place& q) {
+    if (S.g.sigma * (q.d - S.E.Dn) < -1.5) return false;
+    best = std::max(best, pieceCoverage(whole, q, S.tf.m[q.path].Lc, S.E.Dc, S.E.h, S.g.sigma, S.p.cap, blur));
+    return best >= 1; });
+  return best;
+}
+
+// the visible share of the border within the pixel centred at (x, y): the mean over n x n parts of it. The place v jumps
+// where two sides of the contour meet (a notch, a hole the border fills), and its rate there says nothing about how far the
+// cut is, so one reading at the centre, faded by the rate, left such cuts jagged and put grey specks next to them (12/23).
+// Each part fades over its own width only: a straight cut keeps its exact coverage. inside: the whole pixel is border
+double trimShare(const Scene& S, double x, double y, bool inside, std::vector<Place>& pl) {
+  if (!S.p.antialias) return trimCoverage(S, x, y, 0, pl);
+  const int n = 4; double seen = 0, border = 0;
+  for (int j = 0; j < n; j++) for (int i = 0; i < n; i++) {
+    const double sx = x + (i + 0.5) / n - 0.5, sy = y + (j + 0.5) / n - 0.5, c = trimCoverage(S, sx, sy, 1.0 / n, pl);
+    seen += c; border += inside || c >= 1 ? 1 : std::max(c, wholeCoverage(S, sx, sy, 1.0 / n, pl)); }
+  return border > 0 ? seen / border : trimCoverage(S, x, y, 1, pl);
 }
 
 // the underlay at a point the source covers: the part of a fringe pixel the source leaves lies on the far side of the
 // fill's edge, so the border is read there - half a pixel out from the point's nearest contour point, away from the fill -
 // whatever bounds it there (the band, a cap, a trim or dash cut, another part's far edge). (An earlier trial read it at the
 // point itself and at the contour point: a square cap's bottom side, lying on the fill's edge, got no underlay.)
-double underlayCoverage(const Scene& S, double x, double y, std::vector<Place>& pl, std::vector<Place>& tmp) {
+// around(x, y): what the pixels around the point show (strokeLayer), 1 visible, 2 hidden, 3 both, 0 nothing known
+template <class F> double underlayCoverage(const Scene& S, double x, double y, const F& around, std::vector<Place>& pl, std::vector<Place>& tmp) {
   if (S.vis.all) return 1;
   S.tf.places(x, y, 0, pl);
   double best = 0;
   for (const Place& q : pl) {
     double sx = q.fx + 0.5 * q.nx, sy = q.fy + 0.5 * q.ny;   // (the point right on the contour: along the edge's normal)
     if (q.dist > 1e-9) { const double s = q.d >= 0 ? 1 : -1, nx = s * (x - q.fx) / q.dist, ny = s * (y - q.fy) / q.dist; sx = q.fx + 0.5 * nx; sy = q.fy + 0.5 * ny; }
-    best = std::max(best, trimCoverage(S, sx, sy, tmp));
+    const int k = around((int)std::floor(sx), (int)std::floor(sy));
+    best = std::max(best, k == 1 ? 1.0 : k == 2 ? 0.0 : trimShare(S, sx, sy, false, tmp));
     if (best >= 1) return 1;
   }
   return best;
@@ -169,21 +197,45 @@ Image strokeLayer(const RenderInput& in, const Params2& p, bool brute) {
   // the underlay: only behind, and only where the border touches the fill (no gap of `distance` between them)
   const bool under = p.underlay && p.composite == Composite::Behind && S.g.sigma > 0 && S.E.Dn <= 1e-9;
   const double so = std::min(1.0, std::max(0.0, p.sourceOpacity));
+  // the band, then - trimmed - whether the centre of each of its pixels is on a visible piece (1), a hidden one (0) or, on the
+  // band's own edge, outside the border (2): where a pixel and the eight around it agree no cut passes through it; the others
+  // are divided. (Dashes or gaps finer than 2 px could slip between the centres: then every pixel is divided)
+  std::vector<float> band((size_t)in.w * in.h); std::vector<char> state;
   parallelRows(in.h, [&](int y) {
     double d2[2]; const double py = y + 0.5; RowEdges::Sweep sweep; sweep.start(S.rows, y, py, 2);
-    std::vector<Place> pl, foot;
     for (int x = 0; x < in.w; x++) {
       const double px = x + 0.5; sweep.move(S.rows, px);
       d2[0] = d2[1] = INF;
       for (int i : S.edgeGrid.at(px, py)) { const Edge& e = S.rows.edges[i]; d2[e.id] = std::min(d2[e.id], segD2(px, py, e.ax, e.ay, e.bx, e.by)); }
       auto sd = [&](int id) { const double d = std::min(1.0, std::sqrt(d2[id])); return sweep.wind(id) != 0 ? -d : d; };
-      double cov = bandFromSd(S.g, sd(0), sd(1)); if (cov > 0 && !all) cov = std::min(cov, trimCoverage(S, px, py, pl));
+      band[(size_t)y * in.w + x] = (float)bandFromSd(S.g, sd(0), sd(1));
+    }
+  });
+  const bool fine = p.dash && std::min(p.dashLen, p.gapLen) * p.scale < 2, look = !all && p.antialias && !fine;
+  if (look) {
+    state.assign((size_t)in.w * in.h, 2);
+    parallelRows(in.h, [&](int y) {
+      std::vector<Place> pl;
+      for (int x = 0; x < in.w; x++) { const size_t i = (size_t)y * in.w + x; if (band[i] <= 0) continue;
+        if (trimCoverage(S, x + 0.5, y + 0.5, 0, pl) > 0) state[i] = 1; else if (band[i] >= 1 || wholeCoverage(S, x + 0.5, y + 0.5, 0, pl) > 0) state[i] = 0; }
+    });
+  }
+  auto around = [&](int x, int y) { int k = 0; if (!look) return k;
+    for (int v = std::max(0, y - 1); v <= std::min(in.h - 1, y + 1); v++) for (int u = std::max(0, x - 1); u <= std::min(in.w - 1, x + 1); u++) { const char c = state[(size_t)v * in.w + u]; if (c != 2) k |= c ? 1 : 2; }
+    return k; };
+  parallelRows(in.h, [&](int y) {
+    const double py = y + 0.5; std::vector<Place> pl, foot;
+    for (int x = 0; x < in.w; x++) {
+      const double px = x + 0.5; double cov = band[(size_t)y * in.w + x];
+      if (cov > 0 && !all) {
+        const int k = around(x, y); if (k == 0 || k == 3) cov *= trimShare(S, px, py, cov >= 1, pl); else if (k == 2) cov = 0;
+      }
       if (under && cov < 1) {
         // the source covers a of the pixel; the border fills the rest (1 - a). With the source's opacity so the composite
         // keeps (1 - a) for the border: k (1 - a so) = u (1 - a), so where the source covers the whole pixel nothing shows
         // through its opacity but the background, as without the underlay
         const double a = in.srcRGBA[4 * ((size_t)y * in.w + x) + 3], rest = 1 - a * so;
-        if (a > 0 && a < 1 && rest > 1e-9) cov = std::max(cov, std::min(1.0, underlayCoverage(S, px, py, pl, foot) * (1 - a) / rest));
+        if (a > 0 && a < 1 && rest > 1e-9) cov = std::max(cov, std::min(1.0, underlayCoverage(S, px, py, around, pl, foot) * (1 - a) / rest));
       }
       if (cov <= 0) continue;
       const RGBA c = solid ? p.color : lineColour(S, px, py);
