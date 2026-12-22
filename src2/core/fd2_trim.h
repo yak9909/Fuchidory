@@ -10,6 +10,20 @@
 
 namespace fd2 {
 
+// Miter corners with round caps (12/23, the user: turning point 1 without turning, with a round tip; the lab's
+// StraightRoundBorder): the pen, a disc of radius h on the centre line, runs on straight past a corner until the miter is
+// filled, then goes on along the next edge from where the two centre lines cross. So the round tip fills the miter instead
+// of the miter standing out of it. For corners opening to the far edge that turn 20 degrees or more (the corners
+// sharpenCorners rebuilds); gentler vertices stay arcs, where a miter and an arc differ by under 2 %. A corner closing to
+// the far edge (20 degrees or more) the same way: straight on until the near edges' corner is filled, then along the next
+// edge from the crossing - where the contour goes on nearly straight (within 20 degrees: a slanted edge is traced as a fine
+// zigzag) on both sides for as long as the whole border needs, and nothing else blocks the border there; else the medial
+// measure holds.
+struct CornerRule { bool on = false; double sigma = 1, Df = 0, Dc = 0, h = 0, miterLimit = 4; };
+CornerRule cornerRuleOf(const Params2&);
+// a turn's two runs past the contour's vertex: the first edge's beyond its end, the next edge's before its start
+void cornerRuns(const CornerRule&, double turn, double& after, double& before);
+
 struct TrimMeasure {
   double side = 1;                  // the side away from the fill: side * (ty, -tx) for the unit tangent (tx, ty)
   std::vector<double> th;           // per vertex i: the turn from edge i-1 to edge i, + where it opens away from the fill
@@ -21,6 +35,14 @@ struct TrimMeasure {
   // the medial measure (Params2::medialMeasure): per vertex, the offset the line is measured at (empty: dc everywhere),
   // and per edge the line's length per unit of contour length between its cuts
   std::vector<double> cv, ks;
+  // CornerRule's corners, per vertex (st; empty: none on this path). runA: how far past the vertex the pen goes on the line
+  // before it, runB: how far before the vertex it starts on the line after it (negative at a corner closing to the far edge:
+  // short of the vertex; the edges are not cut there). lo, hi per edge: the stretch of v the pen spends between the corners
+  // before and after it
+  std::vector<char> st; std::vector<double> runA, runB, lo, hi;
+  bool straight(int i) const { return !st.empty() && st[i]; }
+  double corner(int i, double c) const;   // v from the end of the edge before vertex i to the start of the one after it
+  void setStretches();
   double offsetAt(int i) const { return cv.empty() ? dc : cv[i]; }
   // how much of edge j its offset by d loses at its start / end to a concave corner (0 at a convex one)
   double cutStart(int j, double d) const;
@@ -32,7 +54,9 @@ struct TrimMeasure {
   void buildWaves();
   bool meet(int a, int b, double d, double& ta, double& tb) const;
 };
-TrimMeasure measureOf(const Path&, const BandGeom&, double dc);
+TrimMeasure measureOf(const Path&, const BandGeom&, double dc, const CornerRule& rule = CornerRule(), const std::vector<char>* ordinary = nullptr);   // ordinary: vertices left out of the rule
+// how far the contour goes on nearly straight from vertex i (after: forwards), in edges and length
+int straightRun(const TrimMeasure&, int i, bool after, double& len);
 // measure on a line at a per-vertex offset c (signed like dc): edges cut at concave corners by c tan(turn / 2), arcs of
 // radius c at convex ones, an edge's length from its two ends' offsets
 void applyOffsets(TrimMeasure& m, const Path& P, const std::vector<double>& c);
@@ -49,11 +73,14 @@ double contourS(const Path&, const TrimMeasure&, double v);
 // join - round: the distance to the vertex; miter: the larger projection on the two edges' normals (past the miter limit
 // also on the bisector: Clipper's square); bevel: on the bisector, measured to the chord between the two offset ends
 // nx, ny: the edge's unit normal, away from the fill
-struct Place { int path = -1; double dist = 0, d = 0, dj = 0, v = 0, rate = 1, fx = 0, fy = 0, s = 0, nx = 0, ny = 0; bool in = false; };
+struct Place { int path = -1; double dist = 0, d = 0, dj = 0, v = 0, rate = 1, fx = 0, fy = 0, s = 0, nx = 0, ny = 0; bool in = false;
+  // (CornerRule) the stretch of v whose discs count here; nearCut: on an edge's line run on past its corner, cut at its near side
+  double lo = -1e300, hi = 1e300; bool nearCut = false; };
 
 struct TrimField {
   const PathSet* ps = nullptr; std::vector<TrimMeasure> m; double dc = 0;
   std::vector<int> segPath, segEdge; BoxGrid grid; double reach = 0;
+  CornerRule rule;   // (set before build)
   Join join = Join::Round; double miterLimit = 4;   // the far edge's corners (as B's: Clipper's offset with this join)
   // E given: the medial measure (12/21, the user; after Pixar 2023 Stylizing Ribbons 3.3, width edges trimmed at the medial
   // axis): where the border fills the space on its side - the largest disc there touching the contour at a vertex has a
@@ -68,6 +95,9 @@ struct TrimField {
   void members(double x, double y, double maxDist, double nearD, double sigma, double nearTol, std::vector<Place>& out,
                const std::vector<char>* pathShown = nullptr, const std::function<bool(const Place&)>& enough = nullptr) const;
   Place placeOn(int seg, double x, double y) const;
+  // the point on edge seg's line run on past its end (after) or before its start, at a CornerRule corner. in: it lies in the
+  // corner's miter or on the border next to it on the other side, no farther along than the disc can reach
+  Place placePast(int seg, bool after, double x, double y) const;
 };
 
 // the coverage of a point at place q by the visible pieces of its path (shapes: shapeOf of the path's intervals). Each piece

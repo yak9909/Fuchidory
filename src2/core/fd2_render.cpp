@@ -71,6 +71,7 @@ Scene makeScene(const RenderInput& in, const Params2& p, bool brute) {
   }
   // trimming and dashes are measured on the border's centre line (spec 2026-12-16-fuchidory2-nearest-offset-trim.md):
   // each point of B belongs to its nearest contour point, and its place along the path is a length on that line
+  S.tf.rule = cornerRuleOf(p);
   S.tf.build(S.ps, S.g, S.E.Dc, S.E.R + 2, in.w, in.h, brute, p.medialMeasure ? &S.E : nullptr); S.tf.join = p.join; S.tf.miterLimit = p.miterLimit;
   S.vis = visibleIntervals(withCentreLengths(S.ps, S.tf.m), p);
   S.base.assign(S.ps.paths.size(), 0); for (int j : S.ps.order) { S.base[j] = S.Ltot; S.Ltot += S.ps.paths[j].L; }
@@ -102,7 +103,7 @@ Scene makeScene(const RenderInput& in, const Params2& p, bool brute) {
 double trimCoverage(const Scene& S, double x, double y, std::vector<Place>& pl) {
   // one-sided: not past the near edge, towards the fill (1.5: the tuck under the source, smoothing; B cuts it there); the
   // search reaches a miter's tip, past the border's width from its corner
-  const double reach = std::max(std::fabs(S.E.Dn), std::fabs(S.E.Df)) * (S.p.join == Join::Miter ? std::max(1.0, S.p.miterLimit) : 1.0) + 1.5;
+  const double reach = std::max(std::fabs(S.E.Dn), std::fabs(S.E.Df)) * (S.p.join == Join::Miter ? std::max(S.tf.rule.on ? 2.0 : 1.0, S.p.miterLimit) : 1.0) + 1.5;
   double best = 0;
   S.tf.members(x, y, reach, S.E.Dn, S.g.sigma, 1.5, pl, &S.shown, [&](const Place& q) {
     if (S.g.sigma * (q.d - S.E.Dn) < -1.5) return false;

@@ -21,7 +21,50 @@ inline void edgeDir(const Path& P, int j, double& tx, double& ty, double& l) {
 }
 } // namespace
 
-TrimMeasure measureOf(const Path& P, const BandGeom& g, double dc) {
+CornerRule cornerRuleOf(const Params2& p) {
+  const Edges E = edgesOf(p); CornerRule r; r.sigma = E.Df >= E.Dn ? 1 : -1; r.Df = r.sigma * E.Df; r.Dc = r.sigma * E.Dc; r.h = E.h; r.miterLimit = std::max(1.0, p.miterLimit);
+  r.on = p.join == Join::Miter && p.cap == Cap::Round && r.h > 0 && r.Df > 0; return r;
+}
+
+// Distances towards the far edge. The disc on the first edge's line reaches (s along, d out) with its centre at
+// s - sqrt(h^2 - (d - Dc)^2); over the miter the largest is its tip's, Df tan(turn / 2). The next edge's line starts where
+// the centre lines cross: the disc there lies in the first edge's band. Past the miter limit (Clipper's square, at Df on the
+// bisector) the same two, for the cut corner: the first edge runs until its part is filled, the next one starts where its
+// disc first touches what the first edge's band leaves.
+void cornerRuns(const CornerRule& r, double turn, double& after, double& before) {
+  after = before = 0; if (!r.on || turn < 20 * PI / 180) return;
+  const double a = turn / 2, c = std::cos(a), s = std::sin(a), D = r.Df, h = r.h, V = std::max(0.0, r.Dc) * std::tan(a);
+  if (2 * c * c > 2 / (r.miterLimit * r.miterLimit)) { after = D * std::tan(a); before = V; return; }
+  const double q = std::tan(a / 2), c2 = std::cos(turn), s2 = std::sin(turn), nearD = D - 2 * h;
+  const double x1 = D * q, x2 = D * (s2 - c2 * q), d2 = D * (c2 + s2 * q);   // the square's two corners on the first line: (x1, D), (x2, d2)
+  after = std::max(x1, d2 >= nearD ? x2 - std::sqrt(std::max(0.0, h * h - (d2 - r.Dc) * (d2 - r.Dc))) : x1 + (x2 - x1) * 2 * h / (D - d2));
+  double least = 0; if (D * c < nearD) least = D * s, after = std::max(after, least);   // (off both bands: held by the nearer line)
+  auto touches = [&](double u) {   // the disc u past the crossing: does it reach into the corner, off the first edge's band?
+    const double w = V - u, cb = r.Dc * c + w * s, da = r.Dc * c2 + w * s2, k = da - nearD;
+    if (k >= h) return false;
+    const double low = da - h * c <= nearD ? cb - h : cb - k * c - std::sqrt(std::max(0.0, h * h - k * k)) * s; return low <= D; };
+  double lo = 0, hi = V; if (touches(0)) hi = 0; else for (int it = 0; it < 50; it++) { const double mid = (lo + hi) / 2; (touches(mid) ? hi : lo) = mid; }
+  before = std::max(V - hi, least);
+}
+
+double TrimMeasure::corner(int i, double c) const { return straight(i) ? runA[i] + runB[i] : arcOf(c, th[i]); }
+
+int straightRun(const TrimMeasure& m, int i, bool after, double& len) {
+  const int n = (int)m.l.size(); int e = after ? i : (i - 1 + n) % n, k = 0; double dev = 0; len = 0;
+  while (k < n - 1) { len += m.l[e]; k++; const int v = after ? (e + 1) % n : e; dev += m.th[v]; if (std::fabs(dev) >= 20 * PI / 180 || std::fabs(m.th[v]) >= 20 * PI / 180) break; e = after ? (e + 1) % n : (e - 1 + n) % n; }
+  return k;
+}
+
+void TrimMeasure::setStretches() {
+  lo.clear(); hi.clear(); if (st.empty()) return;
+  const int n = (int)l.size(); lo.assign(n, 0); hi.assign(n, 0); int first = -1, last = -1;
+  for (int i = 0; i < n; i++) if (straight(i)) { if (first < 0) first = i; last = i; }
+  double a = Vs[last] - runB[last] - Lc; for (int j = 0; j < n; j++) { if (straight(j)) a = Vs[j] - runB[j]; lo[j] = a; }
+  double b = first == 0 ? Ve[n - 1] + runA[0] : Ve[first - 1] + runA[first] + Lc;
+  for (int j = n - 1; j >= 0; j--) { if (j + 1 < n && straight(j + 1)) b = Ve[j] + runA[j + 1]; hi[j] = b; }
+}
+
+TrimMeasure measureOf(const Path& P, const BandGeom& g, double dc, const CornerRule& rule, const std::vector<char>* ordinary) {
   TrimMeasure m; const int n = (int)(P.pts.size() / 2); if (n < 2) { m.Lc = 1e-6; return m; }
   std::vector<double> tx(n), ty(n), l(n);
   int jl = 0; for (int j = 0; j < n; j++) { edgeDir(P, j, tx[j], ty[j], l[j]); if (l[j] > l[jl]) jl = j; }
@@ -35,16 +78,26 @@ TrimMeasure measureOf(const Path& P, const BandGeom& g, double dc) {
     const double ang = std::min(PI - 1e-4, std::atan2(std::fabs(cr), dt));
     const double nx = m.side * ty[a], ny = -m.side * tx[a];   // the incoming edge's normal away from the fill
     m.th[i] = (tx[i] * nx + ty[i] * ny < 0 ? 1 : -1) * ang; }
+  m.l = l;
+  if (rule.on) { m.st.assign(n, 0); m.runA.assign(n, 0); m.runB.assign(n, 0); bool any = false;
+    for (int i = 0; i < n; i++) if (rule.sigma * m.th[i] > 0) { cornerRuns(rule, std::fabs(m.th[i]), m.runA[i], m.runB[i]); if (m.runA[i] > 0) m.st[i] = any = true; }
+    auto farCut = [&](int i) { return rule.sigma * m.th[i] < 0 ? rule.Df * std::tan(std::fabs(m.th[i]) / 2) : 0.0; };
+    auto big = [&](int i) { return std::fabs(m.th[i]) >= 20 * PI / 180; };
+    for (int i = 0; i < n; i++) { if (rule.sigma * m.th[i] >= 0 || !big(i) || (ordinary && (*ordinary)[i])) continue;
+      double la, lb; const int ka = straightRun(m, i, false, la), kb = straightRun(m, i, true, lb), pa = ((i - ka) % n + n) % n, pb = (i + kb) % n;
+      if (farCut(i) + (big(pa) ? farCut(pa) : 0) > la || farCut(i) + (big(pb) ? farCut(pb) : 0) > lb) continue;
+      const double ta = std::tan(std::fabs(m.th[i]) / 2); m.runA[i] = -(rule.Df - 2 * rule.h) * ta; m.runB[i] = -rule.Dc * ta; m.st[i] = any = true; }
+    if (!any) { m.st.clear(); m.runA.clear(); m.runB.clear(); } }
   m.ex.resize(n); m.ey.resize(n); for (int j = 0; j < n; j++) { m.ex[j] = P.pts[2 * j]; m.ey[j] = P.pts[2 * j + 1]; }
   m.tx = tx; m.ty = ty; m.l = l; m.buildWaves();
   m.Vs.assign(n, 0); m.Ve.assign(n, 0);
   auto lengths = [&](double d) {
-    m.dc = d;
+    m.dc = d; m.Vs[0] = m.straight(0) ? std::min(0.0, m.runB[0]) : 0;
     for (int j = 0; j < n; j++) {
       m.Ve[j] = m.Vs[j] + std::max(0.0, l[j] - m.cutStart(j, d) - m.cutEnd(j, d));
-      if (j + 1 < n) m.Vs[j + 1] = m.Ve[j] + arcOf(d, m.th[j + 1]);
+      if (j + 1 < n) m.Vs[j + 1] = m.Ve[j] + m.corner(j + 1, d);
     }
-    return m.Ve[n - 1] + arcOf(d, m.th[0]);
+    return m.Ve[n - 1] + m.corner(0, d) - m.Vs[0];
   };
   m.Lc = lengths(dc);
   // a hole smaller than the border: its centre line closes up to nothing. Then it is measured where it is still 2 px long
@@ -56,6 +109,7 @@ TrimMeasure measureOf(const Path& P, const BandGeom& g, double dc) {
   }
   m.Lc = std::max(1e-6, m.Lc);
   m.csC.resize(n); m.ceC.resize(n); for (int j = 0; j < n; j++) { m.csC[j] = m.cutStart(j, m.dc); m.ceC[j] = m.cutEnd(j, m.dc); }
+  m.setStretches();
   return m;
 }
 
@@ -79,7 +133,7 @@ void TrimMeasure::buildWaves() {
     std::vector<int> prev(n), next(n), ver(n, 0); std::vector<char> alive(n, 1); std::vector<double> acc(n);   // acc[e]: the turn at e's end
     std::vector<char> cc(n);   // cc[e]: the corner at e's end is concave on this side
     prv[s].assign(n, {}); nxt[s].assign(n, {});
-    for (int e = 0; e < n; e++) { prev[e] = (e - 1 + n) % n; next[e] = (e + 1) % n; acc[e] = std::fabs(th[next[e]]); cc[e] = sg * th[next[e]] < 0;
+    for (int e = 0; e < n; e++) { prev[e] = (e - 1 + n) % n; next[e] = (e + 1) % n; acc[e] = std::fabs(th[next[e]]); cc[e] = sg * th[next[e]] < 0 && !straight(next[e]);
       nxt[s][e].push_back({ 0.0, next[e], cc[e] != 0 }); prv[s][next[e]].push_back({ 0.0, e, cc[e] != 0 }); }
     // when edge e is gone: its start meets its end (both corners concave)
     auto vanish = [&](int e, double t0) -> double {
@@ -120,7 +174,8 @@ double TrimMeasure::cutStart(int j, double d) const {
 void applyOffsets(TrimMeasure& m, const Path& P, const std::vector<double>& c) {
   const int n = (int)m.l.size(); if (n < 2 || (int)c.size() != n) return;
   m.cv = c; m.ks.assign(n, 0); m.csC.assign(n, 0); m.ceC.assign(n, 0); m.Vs.assign(n, 0); m.Ve.assign(n, 0);
-  auto cut = [&](int i) { return c[i] * m.th[i] < 0 ? std::fabs(c[i]) * std::tan(std::fabs(m.th[i]) / 2) : 0.0; };
+  m.Vs[0] = m.straight(0) ? std::min(0.0, m.runB[0]) : 0;
+  auto cut = [&](int i) { return c[i] * m.th[i] < 0 && !m.straight(i) ? std::fabs(c[i]) * std::tan(std::fabs(m.th[i]) / 2) : 0.0; };
   for (int j = 0; j < n; j++) {
     const int k = (j + 1) % n;
     double cs = cut(j), ce = cut(k); const double l = m.l[j];
@@ -129,9 +184,10 @@ void applyOffsets(TrimMeasure& m, const Path& P, const std::vector<double>& c) {
     const double eff = l - cs - ce, len = eff > 1e-9 ? std::sqrt(eff * eff + (c[k] - c[j]) * (c[k] - c[j])) : 0.0;
     m.ks[j] = eff > 1e-9 ? len / eff : 0.0;
     m.Ve[j] = m.Vs[j] + len;
-    if (j + 1 < n) m.Vs[j + 1] = m.Ve[j] + arcOf(c[k], m.th[k]);
+    if (j + 1 < n) m.Vs[j + 1] = m.Ve[j] + m.corner(k, c[k]);
   }
-  m.Lc = std::max(1e-6, m.Ve[n - 1] + arcOf(c[0], m.th[0]));
+  m.Lc = std::max(1e-6, m.Ve[n - 1] + m.corner(0, c[0]) - m.Vs[0]);
+  m.setStretches();
   (void)P;
 }
 
@@ -142,6 +198,10 @@ PathSet withCentreLengths(const PathSet& S, const std::vector<TrimMeasure>& m) {
 double contourS(const Path& P, const TrimMeasure& m, double v) {
   const int n = (int)m.Vs.size(); if (n == 0) return 0;
   double wrap = 0; while (v >= m.Lc && m.Lc > 0) { v -= m.Lc; wrap += P.L; } if (v < 0) v = 0;
+  if (!m.st.empty()) {   // (v is not in order over the edges at a corner closing to the far edge)
+    for (int j = 0; j < n; j++) { if (v > m.hi[j] || (v > m.Ve[j] && !m.straight((j + 1) % n) && j + 1 < n && v >= m.Vs[j + 1])) continue;
+      const double k = m.ks.empty() ? 1.0 : std::max(1e-9, m.ks[j]); return wrap + clampd(P.cum[j] + m.csC[j] + (std::max(v, m.lo[j]) - m.Vs[j]) / k, P.cum[j], P.cum[j + 1]); }
+    return wrap + P.L; }
   const int j = std::max(0, (int)(std::upper_bound(m.Vs.begin(), m.Vs.end(), v) - m.Vs.begin()) - 1);
   const double c0 = m.cv.empty() ? m.cutStart(j, m.dc) : m.csC[j], k = m.ks.empty() ? 1.0 : std::max(1e-9, m.ks[j]);
   double s = v <= m.Ve[j] ? P.cum[j] + c0 + (v - m.Vs[j]) / k : P.cum[j + 1];   // past Ve: on the arc of vertex j + 1
@@ -152,7 +212,7 @@ double contourS(const Path& P, const TrimMeasure& m, double v) {
 void TrimField::build(const PathSet& S, const BandGeom& g, double dcIn, double reachIn, int w, int h, bool brute, const Edges* E) {
   ps = &S; dc = dcIn; reach = reachIn; m.clear(); segPath.clear(); segEdge.clear();
   std::vector<double> box;
-  for (size_t p = 0; p < S.paths.size(); p++) { const Path& P = S.paths[p]; m.push_back(measureOf(P, g, dc));
+  for (size_t p = 0; p < S.paths.size(); p++) { const Path& P = S.paths[p]; m.push_back(measureOf(P, g, dc, rule));
     const int n = (int)(P.pts.size() / 2);
     for (int j = 0; j < n; j++) { const int k = (j + 1) % n; segPath.push_back((int)p); segEdge.push_back(j);
       box.insert(box.end(), { std::min(P.pts[2 * j], P.pts[2 * k]), std::min(P.pts[2 * j + 1], P.pts[2 * k + 1]), std::max(P.pts[2 * j], P.pts[2 * k]), std::max(P.pts[2 * j + 1], P.pts[2 * k + 1]) }); } }
@@ -172,7 +232,17 @@ void TrimField::build(const PathSet& S, const BandGeom& g, double dcIn, double r
       const int j = std::max(0, std::min(n - 1, (int)(std::upper_bound(P.cum.begin(), P.cum.begin() + n, sa) - P.cum.begin()) - 1));
       const int k = (j + 1) % n; const double lj = P.cum[j + 1] - P.cum[j], t = lj > 0 ? (sa - P.cum[j]) / lj : 0;
       x = P.pts[2 * j] + (P.pts[2 * k] - P.pts[2 * j]) * t; y = P.pts[2 * j + 1] + (P.pts[2 * k + 1] - P.pts[2 * j + 1]) * t; };
-    std::vector<double> c(n, dc); std::vector<char> hit(n, 0);
+    std::vector<char> left; std::vector<double> c(n, dc); std::vector<char> hit(n, 0);
+    // (by a straight corner closing to the far edge its own two sides do not count, only what else blocks the border there:
+    // per vertex the corner, on whose two sides it lies near)
+    std::vector<int> own(n, -1), na(n, 0), nb(n, 0);
+    auto nearCorners = [&] { std::fill(own.begin(), own.end(), -1); if (M.st.empty()) return;
+      for (int i = 0; i < n; i++) if (M.st[i] && s * M.th[i] < 0) { double q; na[i] = straightRun(M, i, false, q); nb[i] = straightRun(M, i, true, q);
+        const double r = farD * std::tan(std::fabs(M.th[i]) / 2) + 1; own[i] = i;
+        q = 0; for (int e = 0; e < nb[i]; e++) { q += M.l[(i + e) % n]; if (q > r) break; own[(i + e + 1) % n] = i; }
+        q = 0; for (int e = 1; e <= na[i]; e++) { q += M.l[(i - e + n) % n]; if (q > r) break; own[(i - e + n) % n] = i; } } };
+    nearCorners();
+    for (bool again = true; again;) { again = false; std::fill(c.begin(), c.end(), dc); std::fill(hit.begin(), hit.end(), 0);
     parallelItems(n, [&](int i) {
       double bx, by, fx, fy; at(P.cum[i] - 2, bx, by); at(P.cum[i] + 2, fx, fy);
       double tx = fx - bx, ty = fy - by; const double tl = hyp(tx, ty); if (tl < 1e-9) return; tx /= tl; ty /= tl;
@@ -185,6 +255,7 @@ void TrimField::build(const PathSet& S, const BandGeom& g, double dcIn, double r
       for (size_t sg = 0; sg < segPath.size(); sg++) {
         const double gx = std::max({ box[4 * sg] - px, px - box[4 * sg + 2], 0.0 }), gy = std::max({ box[4 * sg + 1] - py, py - box[4 * sg + 3], 0.0 });
         if (gx * gx + gy * gy > lim) continue;
+        if (own[i] >= 0 && segPath[sg] == (int)p) { const int f = ((segEdge[sg] - own[i]) % n + n) % n; if (f < nb[own[i]] || n - f <= na[own[i]]) continue; }
         const Path& Q = S.paths[segPath[sg]]; const int qn = (int)(Q.pts.size() / 2), j = segEdge[sg], k = (j + 1) % qn;
         const double ax = Q.pts[2 * j], ay = Q.pts[2 * j + 1], ex = Q.pts[2 * k] - ax, ey = Q.pts[2 * k + 1] - ay;
         const int ns = std::max(1, (int)std::ceil(hyp(ex, ey)));
@@ -197,6 +268,10 @@ void TrimField::build(const PathSet& S, const BandGeom& g, double dcIn, double r
       }
       if (rho < farD) { c[i] = s * (nearD + std::max(rho, nearD)) / 2; hit[i] = 1; }
     }, 16);
+    // (blocked there: measured again as ordinary corners)
+    if (left.empty()) left.assign(n, 0);
+    for (int i = 0; i < n; i++) if (own[i] >= 0 && hit[i]) { left[own[i]] = 1; again = true; }
+    if (again) { M = measureOf(P, g, dc, rule, &left); nearCorners(); } }
     if (std::find(hit.begin(), hit.end(), 1) != hit.end()) applyOffsets(M, P, c);
   }
 }
@@ -209,7 +284,7 @@ Place TrimField::placeOn(int seg, double x, double y) const {
   const double t = l > 0 ? clampd(((x - ax) * tx + (y - ay) * ty), 0, l) : 0, fx = ax + tx * t, fy = ay + ty * t;
   Place q; q.path = p; q.dist = hyp(x - fx, y - fy); q.fx = fx; q.fy = fy; q.s = P.cum[j] + t;
   const double nx = M.side * ty, ny = -M.side * tx;   // away from the fill
-  q.nx = nx; q.ny = ny;
+  q.nx = nx; q.ny = ny; if (!M.lo.empty()) { q.lo = M.lo[j]; q.hi = M.hi[j]; }
   double tau = t, d;
   const bool atStart = t <= 1e-9, atEnd = t >= l - 1e-9;
   if ((atStart || atEnd) && q.dist > 1e-9) {
@@ -241,7 +316,7 @@ Place TrimField::placeOn(int seg, double x, double y) const {
           else if (2 * ch * ch > 2 / (std::max(1.0, miterLimit) * std::max(1.0, miterLimit))) J = std::max(p0, p1);   // (1 + cos a > 2 / ML^2)
           else J = std::max({ p0, p1, pb });
           q.dj = sg * J; } }
-      if (i == 0 && q.v >= M.Lc) q.v -= M.Lc;
+      if (i == 0 && q.v >= M.Lc && M.st.empty()) q.v -= M.Lc;
       q.in = raw >= -1e-6 && raw <= std::fabs(th) + 1e-6;   // (outside it, an edge's own reach holds the point)
       return q;
     }
@@ -268,6 +343,29 @@ Place TrimField::placeOn(int seg, double x, double y) const {
     q.rate = kr * (1 - (z0 > 0 ? d0 * 6 * r0 * (1 - r0) / z0 : 0) - (z1 > 0 ? d1 * 6 * r1 * (1 - r1) / z1 : 0));
     q.v = clampd(q.v, M.Vs[j], M.Ve[j]); q.rate = std::max(1e-3, q.rate);
   } else { q.v = M.Vs[j] + 0.5 * effC; q.rate = 1e-3; }   // (the edge is gone at this offset)
+  return q;
+}
+
+Place TrimField::placePast(int seg, bool after, double x, double y) const {
+  const int p = segPath[seg], j = segEdge[seg], base = seg - j; const Path& P = ps->paths[p]; const TrimMeasure& M = m[p];
+  const int n = (int)(P.pts.size() / 2), k = (j + 1) % n, i = after ? k : j; const double sg = rule.sigma, nearD = rule.Df - 2 * rule.h;
+  const double t = (x - M.ex[j]) * M.tx[j] + (y - M.ey[j]) * M.ty[j], nx = M.side * M.ty[j], ny = -M.side * M.tx[j];
+  Place q; q.path = p; q.fx = M.ex[i]; q.fy = M.ey[i]; q.s = after ? P.cum[j + 1] : P.cum[j]; q.dist = hyp(x - q.fx, y - q.fy); q.nx = nx; q.ny = ny;
+  q.d = (x - M.ex[j]) * nx + (y - M.ey[j]) * ny; q.v = after ? M.Ve[j] + (t - M.l[j]) : M.Vs[j] + t; q.lo = M.lo[j]; q.hi = M.hi[j]; q.nearCut = true;
+  int e = after ? k : (j - 1 + n) % n;   // the edge across the corner
+  const Place c = placeOn(base + e, x, y);
+  const double te = (x - M.ex[e]) * M.tx[e] + (y - M.ey[e]) * M.ty[e];
+  if (after ? te <= 0 : te >= M.l[e]) {
+    if (!c.in) return q;
+    // in the miter: the line the point is farther out from holds it to its own near side and beyond
+    const double de = (x - M.ex[e]) * M.side * M.ty[e] - (y - M.ey[e]) * M.side * M.tx[e]; if (sg * q.d >= sg * de) { q.nearCut = false; if (sg * q.d < nearD) q.d = sg * nearD; }
+    q.in = true; q.dj = c.dj; return q;
+  }
+  const double far = std::max(0.0, after ? M.runA[i] : M.runB[i]) + rule.Df + 2 * rule.h;
+  for (double w = 0; w <= far; w += M.l[e], e = after ? (e + 1) % n : (e - 1 + n) % n) {
+    if (e == j) break;
+    const Place o = placeOn(base + e, x, y); if (o.in && sg * o.d >= nearD - 1.5 && sg * o.d <= rule.Df + 1) { q.in = true; q.dj = o.dj; return q; }
+  }
   return q;
 }
 
@@ -300,7 +398,19 @@ void TrimField::members(double x, double y, double maxDist, double nearD, double
     // (cheap first: a foot inside the edge with the point on the fill's side past the near edge is not in its reach)
     if (t > 0 && t < 1 && L2 > 0) { const double side = m[segPath[s]].side, il = 1 / std::sqrt(L2), d = -(fx * side * dy - fy * side * dx) * il;
       if (sigma * (d - nearD) < -nearTol) continue; }
-    const Place q = placeOn(s, x, y); if (!q.in) continue;
+    const TrimMeasure& M = m[segPath[s]];
+    if (!M.st.empty() && (t <= 0 || t >= 1)) {   // past a corner the pen runs straight on through
+      const double raw = L2 > 0 ? ((x - ax) * dx + (y - ay) * dy) / L2 : 0; const bool after = raw > 1, before = raw < 0;
+      if ((after && M.straight(k)) || (before && M.straight(j))) {
+        // (cheap first: farther from the line than its discs reach)
+        const double across = std::fabs(((x - ax) * dy - (y - ay) * dx) * M.side / std::sqrt(L2) - rule.sigma * rule.Dc); if (across > rule.h + 1 && rule.Df - 2 * rule.h <= 0) continue;
+        const Place q = placePast(s, after, x, y); if (!q.in) continue;
+        out.push_back(q); if (enough && enough(q)) return; continue; } }
+    Place q = placeOn(s, x, y); if (!q.in) continue;
+    // (just past the near edge by a sharp corner, but out from the edge across it: that edge's, not tucked under the source)
+    if (!M.st.empty() && rule.sigma * q.d < rule.Df - 2 * rule.h) for (int v : { j, k }) if (M.st[v] && rule.sigma * M.th[v] > 0) {
+      const int e = v == j ? (j - 1 + n) % n : k; const double de = (x - M.ex[e]) * M.side * M.ty[e] - (y - M.ey[e]) * M.side * M.tx[e];
+      if (rule.sigma * de > rule.sigma * q.d) q.nearCut = true; }
     out.push_back(q); if (enough && enough(q)) return;
   }
 }
@@ -312,8 +422,6 @@ double pieceCoverage(const std::vector<PieceShape>& shapes, const Place& q, doub
     const double hc = h * S.k;
     const double farSd = sigma * (q.dj - dc) - hc;   // the piece's own far edge (with the join's corner)
     if (S.closed) { best = std::max(best, cov(farSd)); if (best >= 1) return 1; continue; }
-    const double depA = S.ia - S.tipA, depB = S.tipB - S.ib;
-    const bool capA = cap != Cap::Butt && depA > 1e-9, capB = cap != Cap::Butt && depB > 1e-9;
     // a cap in (v, distance from the centre line): Rougier 2013, table 1. `a`: how far v lies past the inner line's end
     auto capSd = [&](double a, double depth) {
       if (cap == Cap::Square) return std::max((a - depth) / r, std::fabs(across) - hc);
@@ -321,14 +429,19 @@ double pieceCoverage(const std::vector<PieceShape>& shapes, const Place& q, doub
     };
     for (double off : { 0.0, Lc, -Lc }) {
       const double v = q.v + off;
+      // (CornerRule: only the part of the piece on this side of the corners, with the disc at a corner's end of it)
+      const double ia = std::max(S.ia, q.lo + off), ib = std::min(S.ib, q.hi + off); if (ib < ia) continue;
+      const double depA = ia > S.ia ? hc : S.ia - S.tipA, depB = ib < S.ib ? hc : S.tipB - S.ib;
+      const bool capA = cap != Cap::Butt && depA > 1e-9, capB = cap != Cap::Butt && depB > 1e-9;
       // one shape: past a capped end only the cap decides (no edge where the inner line meets it, also where two caps meet
       // back to back); a butt end cuts across; a dot's own width limits its inner line
       double sd;
-      if (v < S.ia) sd = capA ? capSd(S.ia - v, depA) : (S.ia - v) / r;
-      else if (v > S.ib) sd = capB ? capSd(v - S.ib, depB) : (v - S.ib) / r;
+      if (v < ia) sd = capA ? capSd(ia - v, depA) : (ia - v) / r;
+      else if (v > ib) sd = capB ? capSd(v - ib, depB) : (v - ib) / r;
       else {
-        sd = -1e9; if (!capA) sd = std::max(sd, (S.ia - v) / r); if (!capB) sd = std::max(sd, (v - S.ib) / r);
+        sd = -1e9; if (!capA) sd = std::max(sd, (ia - v) / r); if (!capB) sd = std::max(sd, (v - ib) / r);
         if (S.k < 1) sd = std::max(sd, std::fabs(across) - hc);
+        if (q.nearCut) sd = std::max(sd, -sigma * across - hc);
       }
       best = std::max(best, cov(std::max(sd, farSd)));
       if (best >= 1) return 1;

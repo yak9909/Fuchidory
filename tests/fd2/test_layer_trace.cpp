@@ -73,3 +73,24 @@ TEST(layer_trace_perspective) {
   CHECK(mapLoops(L, H, out)); CHECK_NEAR(out[0][2], 15.0 / 2, 1e-12); CHECK_NEAR(out[0][3], 7.0 / 2, 1e-12);
   CHECK(!mapLoops(L, Mat3{ { 1, 0, 5, 0, 1, 7, -0.2, 0, 1 } }, out));
 }
+
+// Miter corners with round caps (12/23, the user): the round tip runs straight on until the miter is filled, then along the
+// next edge. Trimming on never loses a pixel, ends as the untrimmed border, and the tip's cut is anti-aliased everywhere
+TEST(miter_round_tip_fills_the_corner) {
+  const int N = 200; Loop star; for (int i = 0; i < 10; i++) { const double a = i * 3.14159265358979323846 / 5, r = i % 2 ? 32 : 75; star.push_back(N / 2 + 0.3 + r * std::sin(a)); star.push_back(N / 2 + 5 - r * std::cos(a)); }
+  const Loop ell = { 50, 40, 100, 40, 100, 100, 150, 100, 150, 150, 50, 150 };
+  for (const Loop* l : { (const Loop*)&star, &ell }) {
+    const Img a = rasterize(N, N, [&](double x, double y) { return windingAt(x, y, *l) != 0; });
+    std::vector<float> s(a.size() * 4); for (size_t i = 0; i < a.size(); i++) { s[4 * i] = s[4 * i + 1] = s[4 * i + 2] = 1; s[4 * i + 3] = a[i]; }
+    const RenderInput in{ s.data(), N, N, Mat2() }; Params2 p; p.size = 12; p.join = Join::Miter; p.cap = Cap::Round; p.underlay = false;
+    const Image full = strokeLayer(in, p); p.trim = true; std::vector<float> prev; double lost = 0, gap = 0; int hard = 0;
+    for (int k = 0; k <= 40; k++) { p.trimEnd = k < 40 ? k / 40.0 : 0.99999; const Image im = strokeLayer(in, p);
+      auto v = [&](const Image& I, int x, int y) { return I.px[4 * ((size_t)y * N + x) + 3]; };
+      if (!prev.empty()) for (size_t i = 3; i < im.px.size(); i += 4) lost += std::max(0.0f, prev[i] - im.px[i]);
+      // (on a slanted cut no long straight step from full to nothing: three in a row down a column)
+      if (l == &star) for (int x = 1; x < N; x++) { int run = 0; for (int y = 0; y < N; y++) { const bool st = std::fabs(v(im, x, y) - v(im, x - 1, y)) > 0.99 && v(full, x, y) > 0.99 && v(full, x - 1, y) > 0.99; run = st ? run + 1 : 0; if (run == 4) hard++; } }
+      if (k == 40) for (size_t i = 3; i < im.px.size(); i += 4) gap += std::max(0.0f, full.px[i] - im.px[i]);
+      prev = im.px; }
+    std::printf("  lost %.4f gap at the end %.3f hard steps %d\n", lost, gap, hard); CHECK_NEAR(lost, 0, 0.5); CHECK(gap < 2); CHECK(hard == 0);
+  }
+}

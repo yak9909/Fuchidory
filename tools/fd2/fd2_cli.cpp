@@ -69,7 +69,7 @@ int main(int argc, char** argv) {
     const BandGeom g = buildBand(prepareContours(alpha.data(), w, h, p), p);
     const PathSet ps = buildPaths(g, p, in.bufToLayer);
     if (const char* cf = std::getenv("FD2_CONTOURS")) { std::ofstream f(cf); f.precision(9); for (const Path& P : ps.paths) { const Loop& l = P.pts; for (size_t i = 0; i < l.size(); i++) f << (i ? " " : "") << l[i]; f << "\n"; } }
-    std::vector<TrimMeasure> m; for (const Path& P : ps.paths) m.push_back(measureOf(P, g, edgesOf(p).Dc));
+    std::vector<TrimMeasure> m; for (const Path& P : ps.paths) m.push_back(measureOf(P, g, edgesOf(p).Dc, cornerRuleOf(p)));
     const Visible vis = visibleIntervals(withCentreLengths(ps, m), p);
     for (size_t j = 0; j < ps.paths.size(); j++) { const Path& P = ps.paths[j]; std::printf("path %d contour %d L %.3f Lc %.3f start %.3f %.3f\n", (int)j, P.contour, P.L, m[j].Lc, P.pts[0], P.pts[1]); }
     if (const char* sc = std::getenv("FD2_LCSCAN")) {   // "d0,d1,step": every path's centre line length at each offset d
