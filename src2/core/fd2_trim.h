@@ -80,6 +80,8 @@ struct Place { int path = -1; double dist = 0, d = 0, dj = 0, v = 0, rate = 1, f
 struct TrimField {
   const PathSet* ps = nullptr; std::vector<TrimMeasure> m; double dc = 0;
   std::vector<int> segPath, segEdge; BoxGrid grid; double reach = 0;
+  std::vector<double> segBox; BoxGrid wideGrid; double wideReach = 0;   // members() farther than reach (miter tips): the edges per cell, gathered once
+  void widen(double maxDist, int w, int h);
   CornerRule rule;   // (set before build)
   Join join = Join::Round; double miterLimit = 4;   // the far edge's corners (as B's: Clipper's offset with this join)
   // E given: the medial measure (12/21, the user; after Pixar 2023 Stylizing Ribbons 3.3, width edges trimmed at the medial

@@ -59,6 +59,11 @@ RGBA lineColour(const Scene& S, double x, double y) {
   return { (float)(r / wsum), (float)(g / wsum), (float)(b / wsum), (float)(a / wsum) };
 }
 
+// how far from its contour a piece can cover a point: a miter's tip lies past the border's width from its corner
+double trimReach(const Scene& S) {
+  return std::max(std::fabs(S.E.Dn), std::fabs(S.E.Df)) * (S.p.join == Join::Miter ? std::max(S.tf.rule.on ? 2.0 : 1.0, S.p.miterLimit) : 1.0) + 1.5;
+}
+
 Scene makeScene(const RenderInput& in, const Params2& p, bool brute) {
   Scene S; S.p = p; S.E = edgesOf(p);
   Loops layer, mapped;
@@ -73,6 +78,7 @@ Scene makeScene(const RenderInput& in, const Params2& p, bool brute) {
   // each point of B belongs to its nearest contour point, and its place along the path is a length on that line
   S.tf.rule = cornerRuleOf(p);
   S.tf.build(S.ps, S.g, S.E.Dc, S.E.R + 2, in.w, in.h, brute, p.medialMeasure ? &S.E : nullptr); S.tf.join = p.join; S.tf.miterLimit = p.miterLimit;
+  if (p.trim || p.dash) S.tf.widen(trimReach(S), in.w, in.h);
   S.vis = visibleIntervals(withCentreLengths(S.ps, S.tf.m), p);
   S.base.assign(S.ps.paths.size(), 0); for (int j : S.ps.order) { S.base[j] = S.Ltot; S.Ltot += S.ps.paths[j].L; }
   for (const auto& l : S.g.nearEdge) S.rows.add(l, 0);
@@ -92,10 +98,6 @@ Scene makeScene(const RenderInput& in, const Params2& p, bool brute) {
     S.reach = S.E.R + 0.5 * S.E.W + 1; S.segGrid.build(box, S.reach, in.w, in.h, std::max(8.0, std::min(32.0, S.E.h)), brute);
   }
   return S;
-}
-
-double trimReach(const Scene& S) {
-  return std::max(std::fabs(S.E.Dn), std::fabs(S.E.Df)) * (S.p.join == Join::Miter ? std::max(S.tf.rule.on ? 2.0 : 1.0, S.p.miterLimit) : 1.0) + 1.5;
 }
 
 // how much of the point the visible pieces cover: the stroke is what the pen sweeps along each visible piece (Skia, Lottie,

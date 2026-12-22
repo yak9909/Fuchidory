@@ -216,7 +216,7 @@ void TrimField::build(const PathSet& S, const BandGeom& g, double dcIn, double r
     const int n = (int)(P.pts.size() / 2);
     for (int j = 0; j < n; j++) { const int k = (j + 1) % n; segPath.push_back((int)p); segEdge.push_back(j);
       box.insert(box.end(), { std::min(P.pts[2 * j], P.pts[2 * k]), std::min(P.pts[2 * j + 1], P.pts[2 * k + 1]), std::max(P.pts[2 * j], P.pts[2 * k]), std::max(P.pts[2 * j + 1], P.pts[2 * k + 1]) }); } }
-  grid.build(box, reach, w, h, 16, brute);
+  grid.build(box, reach, w, h, 16, brute); segBox = box; wideReach = 0;
   if (!E) return;
   // the medial measure. rho at vertex i: the largest disc on the border's side touching the contour there (centre on the
   // normal u): the smallest |q - p|^2 / (2 (q - p).u) over the contour points q in front of it (Amenta et al.'s medial axis
@@ -274,6 +274,12 @@ void TrimField::build(const PathSet& S, const BandGeom& g, double dcIn, double r
     if (again) { M = measureOf(P, g, dc, rule, &left); nearCorners(); } }
     if (std::find(hit.begin(), hit.end(), 1) != hit.end()) applyOffsets(M, P, c);
   }
+}
+
+// (cells growing with the distance: an edge lies in under a hundred of them)
+void TrimField::widen(double maxDist, int w, int h) {
+  if (maxDist <= reach || grid.brute) return;
+  wideReach = maxDist; wideGrid.build(segBox, maxDist, w, h, std::max(16.0, maxDist / 4), false);
 }
 
 Place TrimField::placeOn(int seg, double x, double y) const {
@@ -388,7 +394,9 @@ void TrimField::members(double x, double y, double maxDist, double nearD, double
                         const std::vector<char>* pathShown, const std::function<bool(const Place&)>& enough) const {
   out.clear(); thread_local std::vector<int> wide;
   const std::vector<int>* cand = &grid.at(x, y);
-  if (maxDist > reach) { grid.around(x, y, maxDist, wide); cand = &wide; }
+  if (maxDist > reach) {
+    if (maxDist <= wideReach && x >= 0 && y >= 0 && x < wideGrid.nx * wideGrid.cell && y < wideGrid.ny * wideGrid.cell) cand = &wideGrid.at(x, y);
+    else { grid.around(x, y, maxDist, wide); cand = &wide; } }
   for (int s : *cand) {
     if (pathShown && !(*pathShown)[segPath[s]]) continue;   // (a path with nothing visible covers nothing)
     const Path& P = ps->paths[segPath[s]]; const int n = (int)(P.pts.size() / 2), j = segEdge[s], k = (j + 1) % n;
