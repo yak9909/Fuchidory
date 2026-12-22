@@ -10,6 +10,13 @@ using Loops = std::vector<Loop>;
 struct Mat2 { double m[6] = { 1, 0, 0, 1, 0, 0 }; };   // p' = (m0 x + m2 y + m4, m1 x + m3 y + m5)
 inline void apply(const Mat2& M, double x, double y, double& ox, double& oy) { ox = M.m[0] * x + M.m[2] * y + M.m[4]; oy = M.m[1] * x + M.m[3] * y + M.m[5]; }
 
+// a projective map (rows): X = (m0 x + m1 y + m2) / Z, Y = (m3 x + m4 y + m5) / Z, Z = m6 x + m7 y + m8
+struct Mat3 { double m[9] = { 1, 0, 0, 0, 1, 0, 0, 0, 1 }; };
+inline bool project(const Mat3& H, double x, double y, double& X, double& Y) {   // false: behind the camera (or next to it)
+  const double Z = H.m[6] * x + H.m[7] * y + H.m[8]; if (!(Z > 1e-3)) return false;
+  X = (H.m[0] * x + H.m[1] * y + H.m[2]) / Z; Y = (H.m[3] * x + H.m[4] * y + H.m[5]) / Z; return true;
+}
+
 enum class Position { Outside, Center, Inside };
 enum class Join { Round, Miter, Bevel };
 enum class Cap { Butt, Round, Square };

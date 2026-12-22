@@ -44,7 +44,44 @@ Loop rotateLoop(const Loop& p, int i, double u) {
   return o;
 }
 Loop toLayer(const Loop& p, const Mat2& M) { Loop o(p.size()); for (size_t i = 0; i + 1 < p.size(); i += 2) apply(M, p[i], p[i + 1], o[i], o[i + 1]); return o; }
+void setOrderKey(Path& P, const Loop& Ly, double L, Order order) {
+  double minX = 1e300, minY = 1e300, topX = 0;
+  for (size_t i = 0; i + 1 < Ly.size(); i += 2) { if (Ly[i + 1] < minY) { minY = Ly[i + 1]; topX = Ly[i]; } minX = std::min(minX, Ly[i]); }
+  switch (order) {
+    case Order::TopLeft: P.orderKey[0] = minY; P.orderKey[1] = topX; break;
+    case Order::Largest: P.orderKey[0] = -L; P.orderKey[1] = minY; break;
+    case Order::Left: P.orderKey[0] = minX; P.orderKey[1] = minY; break;
+    default: P.orderKey[0] = minY; P.orderKey[1] = minX; break;
+  }
+}
+// order: by the primary key; keys within 0.5 px of a group's first count as equal and go by the secondary key
+void sortPaths(PathSet& S, Order order) {
+  std::vector<int> idx(S.paths.size()); std::iota(idx.begin(), idx.end(), 0);
+  std::stable_sort(idx.begin(), idx.end(), [&](int a, int b) { return S.paths[a].orderKey[0] < S.paths[b].orderKey[0]; });
+  const double tol = order == Order::Largest ? 0.0 : 0.5;
+  for (size_t i = 0; i < idx.size();) {
+    size_t j = i + 1; while (j < idx.size() && S.paths[idx[j]].orderKey[0] - S.paths[idx[i]].orderKey[0] <= tol) j++;
+    std::stable_sort(idx.begin() + i, idx.begin() + j, [&](int a, int b) { return S.paths[a].orderKey[1] < S.paths[b].orderKey[1]; });
+    i = j;
+  }
+  S.order = idx;
+}
 } // namespace
+
+PathSet buildPathsLayer(const Loops& layer, const Mat3& H, const Params2& p) {
+  PathSet S;
+  for (size_t k = 0; k < layer.size(); k++) {
+    Loop l = layer[k]; if ((area(l) > 0) != p.clockwise) l = revPts(l);
+    const RingPos rp = startOnRing(l, p.startDeg); l = rotateLoop(l, rp.i, rp.u);
+    Path P; P.contour = (int)k; P.pts.resize(l.size());
+    for (size_t i = 0; i + 1 < l.size(); i += 2) project(H, l[i], l[i + 1], P.pts[i], P.pts[i + 1]);
+    P.cum = arcTable(P.pts); P.L = P.cum.back(); if (P.L <= 1e-9 || P.pts.size() < 6) continue;
+    setOrderKey(P, l, arcTable(l).back(), p.order);
+    S.paths.push_back(std::move(P));
+  }
+  sortPaths(S, p.order);
+  return S;
+}
 
 PathSet buildPaths(const BandGeom& g, const Params2& p, const Mat2& M) {
   // the path is the contour itself (Skia, Rive, Lottie and AE stroke the path they are given): it does not depend on the
@@ -58,28 +95,11 @@ PathSet buildPaths(const BandGeom& g, const Params2& p, const Mat2& M) {
       const RingPos rp = startOnRing(toLayer(l, M), p.startDeg);
       Path P; P.contour = (int)k; P.pts = rotateLoop(l, rp.i, rp.u); P.cum = arcTable(P.pts); P.L = P.cum.back();
       if (P.L <= 1e-9 || P.pts.size() < 6) continue;
-      const Loop Ly = toLayer(P.pts, M);
-      double minX = 1e300, minY = 1e300, topX = 0;
-      for (size_t i = 0; i + 1 < Ly.size(); i += 2) { if (Ly[i + 1] < minY) { minY = Ly[i + 1]; topX = Ly[i]; } minX = std::min(minX, Ly[i]); }
-      switch (p.order) {
-        case Order::TopLeft: P.orderKey[0] = minY; P.orderKey[1] = topX; break;
-        case Order::Largest: P.orderKey[0] = -P.L; P.orderKey[1] = minY; break;
-        case Order::Left: P.orderKey[0] = minX; P.orderKey[1] = minY; break;
-        default: P.orderKey[0] = minY; P.orderKey[1] = minX; break;
-      }
+      setOrderKey(P, toLayer(P.pts, M), P.L, p.order);
       S.paths.push_back(std::move(P));
     }
   }
-  // order: by the primary key; keys within 0.5 px of a group's first count as equal and go by the secondary key
-  std::vector<int> idx(S.paths.size()); std::iota(idx.begin(), idx.end(), 0);
-  std::stable_sort(idx.begin(), idx.end(), [&](int a, int b) { return S.paths[a].orderKey[0] < S.paths[b].orderKey[0]; });
-  const double tol = p.order == Order::Largest ? 0.0 : 0.5;
-  for (size_t i = 0; i < idx.size();) {
-    size_t j = i + 1; while (j < idx.size() && S.paths[idx[j]].orderKey[0] - S.paths[idx[i]].orderKey[0] <= tol) j++;
-    std::stable_sort(idx.begin() + i, idx.begin() + j, [&](int a, int b) { return S.paths[a].orderKey[1] < S.paths[b].orderKey[1]; });
-    i = j;
-  }
-  S.order = idx;
+  sortPaths(S, p.order);
   return S;
 }
 

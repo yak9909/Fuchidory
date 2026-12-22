@@ -10,6 +10,7 @@
 #include "AEFX_SuiteHandlerTemplate.h"
 #include "Param_Utils.h"
 
+#include "fd2_layer_image.h"
 #include "fd2_render.h"
 
 #include <algorithm>
@@ -57,7 +58,9 @@ PF_Err GlobalSetup(PF_InData* in_data, PF_OutData* out_data) {
   out_data->my_version = PF_VERSION(0, 1, 0, PF_Stage_DEVELOP, 1);
   out_data->out_flags = PF_OutFlag_DEEP_COLOR_AWARE | PF_OutFlag_I_EXPAND_BUFFER;
   out_data->out_flags2 = PF_OutFlag2_PARAM_GROUP_START_COLLAPSED_FLAG | PF_OutFlag2_SUPPORTS_SMART_RENDER | PF_OutFlag2_FLOAT_COLOR_AWARE |
-                         PF_OutFlag2_SUPPORTS_THREADED_RENDERING | PF_OutFlag2_I_MIX_GUID_DEPENDENCIES;
+                         PF_OutFlag2_SUPPORTS_THREADED_RENDERING | PF_OutFlag2_I_MIX_GUID_DEPENDENCIES |
+                         PF_OutFlag2_I_USE_3D_CAMERA;
+  fd2host::registerPlugin(in_data);
   return PF_Err_NONE;
 }
 
@@ -129,7 +132,7 @@ PF_Err ParamsSetup(PF_InData* in_data, PF_OutData* out_data) {
   return PF_Err_NONE;
 }
 
-struct RenderData { fd2::Params2 p; PF_LRect outRect{}; };
+struct RenderData { fd2::Params2 p; PF_LRect outRect{}; fd2host::LayerView view; };
 void DeleteRenderData(void* p) { delete reinterpret_cast<RenderData*>(p); }
 inline double dsX(PF_InData* in_data) { return (double)in_data->downsample_x.num / std::max(1, (int)in_data->downsample_x.den); }
 inline double dsY(PF_InData* in_data) { return (double)in_data->downsample_y.num / std::max(1, (int)in_data->downsample_y.den); }
@@ -163,6 +166,8 @@ PF_Err PreRender(PF_InData* in_data, PF_OutData* out_data, PF_PreRenderExtra* ex
   RenderData* R = new (std::nothrow) RenderData(); if (!R) return PF_Err_OUT_OF_MEMORY;
   ReadParams(in_data, R->p);
   R->p.scale = std::max(dsX(in_data), dsY(in_data));
+  const char* why = ""; R->view = fd2host::viewOf(in_data, &why); if (!R->view.use) Log("given picture: %s", why);
+  ERR(extra->cb->GuidMixInPtr(in_data->effect_ref, (A_u_long)sizeof(R->view), &R->view)); if (err) { delete R; return err; }
   // the whole input (trimming and gradients depend on whole contours)
   PF_RenderRequest req = extra->input->output_request;
   req.rect.left = -1000000; req.rect.top = -1000000; req.rect.right = 1000000; req.rect.bottom = 1000000; req.preserve_rgb_of_zero_alpha = FALSE;
@@ -193,8 +198,20 @@ template <> inline void fromFloat<PF_Pixel8>(const float o[4], PF_Pixel8& p) { p
 template <> inline void fromFloat<PF_Pixel16>(const float o[4], PF_Pixel16& p) { p.red = (A_u_short)std::lround(c01(o[0]) * 32768); p.green = (A_u_short)std::lround(c01(o[1]) * 32768); p.blue = (A_u_short)std::lround(c01(o[2]) * 32768); p.alpha = (A_u_short)std::lround(c01(o[3]) * 32768); }
 template <> inline void fromFloat<PF_PixelFloat>(const float o[4], PF_PixelFloat& p) { p.red = o[0]; p.green = o[1]; p.blue = o[2]; p.alpha = o[3]; }
 
+// (log only) how far the mapped contours lie from the fill AE drew: |alpha - 0.5| at their points, by the buffer's alpha
+void LogFit(const fd2::LayerTrace& T, const fd2::Params2& p, const std::vector<float>& src, int w, int h) {
+  if (!std::getenv("FUCHIDORY2_LOG")) return;
+  fd2::Params2 q = p; q.smoothing = 0; q.join = fd2::Join::Round; fd2::Loops L; if (!fd2::mapLoops(fd2::prepareLayerContours(T, q), T.toBuf, L)) { Log("fit: behind the camera"); return; }
+  double sum = 0, worst = 0; size_t n = 0, pts = 0;
+  for (const auto& l : L) { pts += l.size() / 2;
+    for (size_t i = 0; i + 1 < l.size(); i += 2) { const double x = l[i] - 0.5, y = l[i + 1] - 0.5; const int x0 = (int)std::floor(x), y0 = (int)std::floor(y); if (x0 < 0 || y0 < 0 || x0 + 1 >= w || y0 + 1 >= h) continue;
+      auto a = [&](int X, int Y) { return (double)src[4 * ((size_t)Y * w + X) + 3]; }; const double fx = x - x0, fy = y - y0;
+      const double v = std::fabs((a(x0, y0) * (1 - fx) + a(x0 + 1, y0) * fx) * (1 - fy) + (a(x0, y0 + 1) * (1 - fx) + a(x0 + 1, y0 + 1) * fx) * fy - q.threshold); sum += v; worst = std::max(worst, v); n++; } }
+  Log("fit loops %d pts %d in %d mean %.4f max %.4f", (int)L.size(), (int)pts, (int)n, n ? sum / n : 0.0, worst);
+}
+
 template <typename Pix>
-PF_Err RenderCPU(PF_InData* in_data, const RenderData& R, PF_EffectWorld* in, PF_EffectWorld* out) {
+PF_Err RenderCPU(PF_InData* in_data, const RenderData& R, const fd2host::LayerImage* li, PF_EffectWorld* in, PF_EffectWorld* out) {
   const A_long ix0 = in->origin_x, iy0 = in->origin_y, iw = in->width, ih = in->height;
   const A_long ox0 = R.outRect.left, oy0 = R.outRect.top, ow = out->width, oh = out->height;
   // work buffer: the union of input and output (the border reaches beyond the input)
@@ -207,7 +224,13 @@ PF_Err RenderCPU(PF_InData* in_data, const RenderData& R, PF_EffectWorld* in, PF
   const double sx = dsX(in_data), sy = dsY(in_data);
   fd2::Mat2 M; M.m[0] = 1 / sx; M.m[3] = 1 / sy; M.m[4] = wx0 / sx; M.m[5] = wy0 / sy;
   const double t0 = NowMs();
-  fd2::render(fd2::RenderInput{ src.data(), bw, bh, M }, R.p, dst.data());
+  fd2::LayerTrace T;
+  if (li) {   // layer px -> comp px -> this resolution -> the work buffer
+    T.alpha = li->alpha.data(); T.w = li->w; T.h = li->h; T.px = li->px; T.ox = li->ox; T.oy = li->oy; const double* H = R.view.toComp;
+    for (int k = 0; k < 3; k++) { T.toBuf.m[k] = H[k] * sx - wx0 * H[6 + k]; T.toBuf.m[3 + k] = H[3 + k] * sy - wy0 * H[6 + k]; T.toBuf.m[6 + k] = H[6 + k]; }
+    LogFit(T, R.p, src, bw, bh);
+  }
+  fd2::render(fd2::RenderInput{ src.data(), bw, bh, M, li ? &T : nullptr }, R.p, dst.data());
   Log("render %dx%d ds %g %g %.1f ms", bw, bh, sx, sy, NowMs() - t0);
   for (A_long y = 0; y < oh; y++) { Pix* orow = reinterpret_cast<Pix*>(reinterpret_cast<char*>(out->data) + (size_t)y * out->rowbytes);
     for (A_long x = 0; x < ow; x++) fromFloat(&dst[((size_t)(y + oy0 - wy0) * bw + (x + ox0 - wx0)) * 4], orow[x]); }
@@ -225,10 +248,17 @@ PF_Err SmartRender(PF_InData* in_data, PF_OutData* out_data, PF_SmartRenderExtra
     AEFX_SuiteScoper<PF_WorldSuite2> ws(in_data, kPFWorldSuite, kPFWorldSuiteVersion2, out_data);
     PF_PixelFormat fmt = PF_PixelFormat_INVALID; ERR(ws->PF_GetPixelFormat(out, &fmt));
     try {
+      fd2host::LayerImage image; const fd2host::LayerImage* li = nullptr;
+      if (!err && R->view.use && R->p.size > 0 && in->width > 0 && in->height > 0) {
+        const double t0 = NowMs(); const char* why = "";
+        if (fd2host::layerImage(in_data, R->view, fmt, image, &why)) { li = &image; double sum = 0; if (std::getenv("FUCHIDORY2_LOG")) for (size_t i = 0; i < image.alpha.size(); i++) sum += image.alpha[i] * (double)(1 + i % 9973);
+          Log("layer picture sum %.6g %dx%d px %g at %g %g 3d %d %.1f ms", sum, image.w, image.h, image.px, image.ox, image.oy, (int)R->view.is3d, NowMs() - t0); }
+        else Log("given picture: %s", why);
+      }
       if (!err) switch (fmt) {
-        case PF_PixelFormat_ARGB128: err = RenderCPU<PF_PixelFloat>(in_data, *R, in, out); break;
-        case PF_PixelFormat_ARGB64: err = RenderCPU<PF_Pixel16>(in_data, *R, in, out); break;
-        case PF_PixelFormat_ARGB32: err = RenderCPU<PF_Pixel8>(in_data, *R, in, out); break;
+        case PF_PixelFormat_ARGB128: err = RenderCPU<PF_PixelFloat>(in_data, *R, li, in, out); break;
+        case PF_PixelFormat_ARGB64: err = RenderCPU<PF_Pixel16>(in_data, *R, li, in, out); break;
+        case PF_PixelFormat_ARGB32: err = RenderCPU<PF_Pixel8>(in_data, *R, li, in, out); break;
         default: err = PF_Err_BAD_CALLBACK_PARAM; break;
       }
     } catch (const std::bad_alloc&) { err = PF_Err_OUT_OF_MEMORY; } catch (...) { err = PF_Err_INTERNAL_STRUCT_DAMAGED; }

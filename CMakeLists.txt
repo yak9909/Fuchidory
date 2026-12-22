@@ -107,7 +107,7 @@ add_custom_command(OUTPUT ${PIPL2_RC}
   WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
   DEPENDS ${PIPL2_SRC}
   COMMENT "Compiling the Fuchidory2 PiPL")
-add_library(Fuchidory2 MODULE src2/host/fuchidory2.cpp ${PIPL2_RC})
+add_library(Fuchidory2 MODULE src2/host/fuchidory2.cpp src2/host/fd2_layer_image.cpp ${PIPL2_RC})
 target_link_libraries(Fuchidory2 PRIVATE fd2_core)
 target_include_directories(Fuchidory2 PRIVATE "${AESDK_ROOT}/Headers" "${AESDK_ROOT}/Headers/SP" "${AESDK_ROOT}/Util" "${AESDK_ROOT}/Resources")
 target_compile_definitions(Fuchidory2 PRIVATE MSWindows WIN32 _WINDOWS _CRT_SECURE_NO_WARNINGS)

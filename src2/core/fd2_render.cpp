@@ -61,9 +61,14 @@ RGBA lineColour(const Scene& S, double x, double y) {
 
 Scene makeScene(const RenderInput& in, const Params2& p, bool brute) {
   Scene S; S.p = p; S.E = edgesOf(p);
-  std::vector<float> alpha((size_t)in.w * in.h); for (size_t i = 0; i < alpha.size(); i++) alpha[i] = in.srcRGBA[4 * i + 3];
-  S.g = buildBand(prepareContours(alpha.data(), in.w, in.h, p), p);
-  S.ps = buildPaths(S.g, p, in.bufToLayer);
+  Loops layer, mapped;
+  if (in.trace && mapLoops(layer = prepareLayerContours(*in.trace, p), in.trace->toBuf, mapped)) {
+    S.g = buildBand(mapped, p); S.ps = buildPathsLayer(layer, in.trace->toBuf, p);
+  } else {
+    std::vector<float> alpha((size_t)in.w * in.h); for (size_t i = 0; i < alpha.size(); i++) alpha[i] = in.srcRGBA[4 * i + 3];
+    S.g = buildBand(prepareContours(alpha.data(), in.w, in.h, p), p);
+    S.ps = buildPaths(S.g, p, in.bufToLayer);
+  }
   // trimming and dashes are measured on the border's centre line (spec 2026-12-16-fuchidory2-nearest-offset-trim.md):
   // each point of B belongs to its nearest contour point, and its place along the path is a length on that line
   S.tf.build(S.ps, S.g, S.E.Dc, S.E.R + 2, in.w, in.h, brute, p.medialMeasure ? &S.E : nullptr); S.tf.join = p.join; S.tf.miterLimit = p.miterLimit;
@@ -130,6 +135,28 @@ Loops prepareContours(const float* alpha, int w, int h, const Params2& p) {
   if (p.smoothing > 0) for (auto& l : S) l = smoothClosed(l, p.smoothing * p.scale);
   if (p.join != Join::Round) for (auto& l : S) l = sharpenCorners(l, 2, 20);
   return S;
+}
+
+// (tracing's own sizes - the 0.1 px thinning, the corner rebuild's window - are the picture's px; what the user sets, and the
+// smallest loop, layer px)
+Loops prepareLayerContours(const LayerTrace& T, const Params2& p) {
+  Loops S;
+  for (const Loop& l : extractContours(T.alpha, T.w, T.h, p.threshold)) { Loop q = rdpClosed(l, 0.1); if (std::fabs(area(q)) > 0.25 * T.px * T.px) S.push_back(std::move(q)); }
+  if (p.smoothing > 0) for (auto& l : S) l = smoothClosed(l, p.smoothing * T.px);
+  if (p.join != Join::Round) for (auto& l : S) l = sharpenCorners(l, 2, 20);
+  for (auto& l : S) for (size_t i = 0; i + 1 < l.size(); i += 2) { l[i] = l[i] / T.px + T.ox; l[i + 1] = l[i + 1] / T.px + T.oy; }
+  return S;
+}
+
+bool mapLoops(const Loops& L, const Mat3& H, Loops& out) {
+  out.clear();
+  for (const Loop& l : L) {
+    Loop q(l.size());
+    for (size_t i = 0; i + 1 < l.size(); i += 2) if (!project(H, l[i], l[i + 1], q[i], q[i + 1]) || !(std::fabs(q[i]) < 1e6) || !(std::fabs(q[i + 1]) < 1e6)) return false;
+    if ((area(q) > 0) != (area(l) > 0)) q = revPts(q);
+    out.push_back(std::move(q));
+  }
+  return true;
 }
 
 Image strokeLayer(const RenderInput& in, const Params2& p, bool brute) {
