@@ -40,9 +40,17 @@ struct TrimMeasure {
   // short of the vertex; the edges are not cut there). lo, hi per edge: the stretch of v the pen spends between the corners
   // before and after it
   std::vector<char> st; std::vector<double> runA, runB, lo, hi;
+  // round joins: a corner closing to the far edge is turned too (12/23, the user), about the point (x, y) where the two sides'
+  // far edges meet, as a corner opening to it is turned about the contour's vertex. The contour from s1 to s2 (the feet of
+  // that point on the two sides) is one turn by phi of the pen's line. The measure is not changed by it: the turn takes the
+  // len of v the centre line has between the feet, from v0 on (so a pivot that comes or goes moves nothing else); (ux, uy):
+  // from the point towards the first foot. pe0, pe1 per edge: the pivot its start (up to csC) / end (from l - ceC) lies in, or -1
+  struct Pivot { double x, y, s1, s2, ux, uy, turn, phi, h, far, near, v0; int j1, j2; double t1, t2, len = 0; };
+  std::vector<Pivot> pv; std::vector<int> pe0, pe1;
   bool straight(int i) const { return !st.empty() && st[i]; }
   double corner(int i, double c) const;   // v from the end of the edge before vertex i to the start of the one after it
   void setStretches();
+  void setPivots();   // pv, pe0, pe1 given: the edges' stretches end at the feet
   double offsetAt(int i) const { return cv.empty() ? dc : cv[i]; }
   // how much of edge j its offset by d loses at its start / end to a concave corner (0 at a convex one)
   double cutStart(int j, double d) const;
@@ -54,7 +62,7 @@ struct TrimMeasure {
   void buildWaves();
   bool meet(int a, int b, double d, double& ta, double& tb) const;
 };
-TrimMeasure measureOf(const Path&, const BandGeom&, double dc, const CornerRule& rule = CornerRule(), const std::vector<char>* ordinary = nullptr);   // ordinary: vertices left out of the rule
+TrimMeasure measureOf(const Path&, const BandGeom&, double dc, const CornerRule& rule = CornerRule(), const std::vector<char>* ordinary = nullptr, int side = 0);   // ordinary: vertices left out of the rule
 // how far the contour goes on nearly straight from vertex i (after: forwards), in edges and length
 int straightRun(const TrimMeasure&, int i, bool after, double& len);
 // measure on a line at a per-vertex offset c (signed like dc): edges cut at concave corners by c tan(turn / 2), arcs of
@@ -75,7 +83,10 @@ double contourS(const Path&, const TrimMeasure&, double v);
 // nx, ny: the edge's unit normal, away from the fill
 struct Place { int path = -1; double dist = 0, d = 0, dj = 0, v = 0, rate = 1, fx = 0, fy = 0, s = 0, nx = 0, ny = 0; bool in = false;
   // (CornerRule) the stretch of v whose discs count here; nearCut: on an edge's line run on past its corner, cut at its near side
-  double lo = -1e300, hi = 1e300; bool nearCut = false; };
+  double lo = -1e300, hi = 1e300; bool nearCut = false; double x = 0, y = 0; };
+
+// the paths before their points within the tracing's noise were left out; kept[p][i]: point i of path p among them
+struct TracedPaths { PathSet S; std::vector<std::vector<int>> kept; };
 
 struct TrimField {
   const PathSet* ps = nullptr; std::vector<TrimMeasure> m; double dc = 0;
@@ -83,11 +94,18 @@ struct TrimField {
   std::vector<double> segBox; BoxGrid wideGrid; double wideReach = 0;   // members() farther than reach (miter tips): the edges per cell, gathered once
   void widen(double maxDist, int w, int h);
   CornerRule rule;   // (set before build)
+  bool turnInside = false;   // (set before build) TrimMeasure::Pivot
+  // round caps by the turned corners: the piece's discs. The pen's line is the disc's diameter, on the turn from the pivot
+  // to the contour behind it (so the disc grows into the corner and back)
+  void capDiscs(PieceShape& S) const;
+  bool penAt(int path, double v, double& cx, double& cy, double& r) const;
+  void findPivots(int path, const Edges&, int w, int h);
+  Place placeOnEdge(int seg, double x, double y) const;   // placeOn without the pivots
   Join join = Join::Round; double miterLimit = 4;   // the far edge's corners (as B's: Clipper's offset with this join)
   // E given: the medial measure (12/21, the user; after Pixar 2023 Stylizing Ribbons 3.3, width edges trimmed at the medial
   // axis): where the border fills the space on its side - the largest disc there touching the contour at a vertex has a
   // radius rho below the far edge - the line is measured as if the border ended at rho: offset (near + rho) / 2
-  void build(const PathSet&, const BandGeom&, double dc, double reach, int w, int h, bool brute, const Edges* E = nullptr);
+  void build(const PathSet&, const BandGeom&, double dc, double reach, int w, int h, bool brute, const Edges* E = nullptr, const TracedPaths* traced = nullptr);
   // the places of the nearest contour points within `slack` of the nearest one (the nearest first)
   void places(double x, double y, double slack, std::vector<Place>& out) const;
   // every edge and corner whose own reach holds the point, within maxDist of it (the stroke as the union of what the pen

@@ -64,7 +64,31 @@ double trimReach(const Scene& S) {
   return std::max(std::fabs(S.E.Dn), std::fabs(S.E.Df)) * (S.p.join == Join::Miter ? std::max(S.tf.rule.on ? 2.0 : 1.0, S.p.miterLimit) : 1.0) + 1.5;
 }
 
+// the paths the trimming is measured along where the corners are turned (round joins): a slanted side is traced as a fine
+// zigzag (a few tenths of a pixel, turning 10 to 15 degrees every pixel or two), and each of its turns counted as a corner - at
+// the border's width a side measured several times its length, unevenly, and the cut waved along it. The points within that
+// noise of a straight line are left out (kept: the others' places among the traced points); how much room the border has
+// (the medial measure) and the fill's side are still read from the contour as traced
+const double TRACE_NOISE = 0.3;
+PathSet straightened(PathSet S, double tol, std::vector<std::vector<int>>& kept) {
+  kept.assign(S.paths.size(), {}); size_t at = 0;
+  for (Path& P : S.paths) { std::vector<int>& K = kept[at++]; const int n = (int)(P.pts.size() / 2); for (int i = 0; i < n; i++) K.push_back(i); if (n < 4) continue;
+    auto X = [&](int i) { return P.pts[2 * i % P.pts.size()]; }; auto Y = [&](int i) { return P.pts[(2 * i + 1) % P.pts.size()]; };
+    int m = 0; double most = -1; for (int i = 1; i < n; i++) { const double d = std::hypot(X(i) - X(0), Y(i) - Y(0)); if (d > most) { most = d; m = i; } }
+    std::vector<char> keep(n + 1, 0); keep[0] = keep[m] = keep[n] = 1; std::vector<std::pair<int, int>> todo = { { 0, m }, { m, n } };
+    while (!todo.empty()) { const auto [a, b] = todo.back(); todo.pop_back(); if (b - a < 2) continue;
+      const double ex = X(b) - X(a), ey = Y(b) - Y(a), l2 = ex * ex + ey * ey; double far = -1; int mid = a;
+      for (int i = a + 1; i < b; i++) { const double t = l2 > 0 ? clampd(((X(i) - X(a)) * ex + (Y(i) - Y(a)) * ey) / l2, 0, 1) : 0, d = std::hypot(X(i) - X(a) - t * ex, Y(i) - Y(a) - t * ey); if (d > far) { far = d; mid = i; } }
+      if (far > tol) { keep[mid] = 1; todo.push_back({ a, mid }); todo.push_back({ mid, b }); } }
+    if (std::count(keep.begin(), keep.end() - 1, 1) < 3) continue;
+    K.clear(); Loop q; for (int i = 0; i < n; i++) if (keep[i]) { K.push_back(i); q.push_back(X(i)); q.push_back(Y(i)); }
+    P.pts = std::move(q); P.cum.assign(1, 0); const int c = (int)K.size();
+    for (int i = 0; i < c; i++) P.cum.push_back(P.cum[i] + std::hypot(X((i + 1) % c) - X(i), Y((i + 1) % c) - Y(i))); P.L = P.cum[c]; }
+  return S;
+}
+
 Scene makeScene(const RenderInput& in, const Params2& p, bool brute) {
+  const bool turned = p.join == Join::Round && (p.trim || p.dash);
   Scene S; S.p = p; S.E = edgesOf(p);
   Loops layer, mapped;
   if (in.trace && mapLoops(layer = prepareLayerContours(*in.trace, p), in.trace->toBuf, mapped)) {
@@ -76,15 +100,16 @@ Scene makeScene(const RenderInput& in, const Params2& p, bool brute) {
   }
   // trimming and dashes are measured on the border's centre line (spec 2026-12-16-fuchidory2-nearest-offset-trim.md):
   // each point of B belongs to its nearest contour point, and its place along the path is a length on that line
-  S.tf.rule = cornerRuleOf(p);
-  S.tf.build(S.ps, S.g, S.E.Dc, S.E.R + 2, in.w, in.h, brute, p.medialMeasure ? &S.E : nullptr); S.tf.join = p.join; S.tf.miterLimit = p.miterLimit;
+  S.tf.rule = cornerRuleOf(p); S.tf.turnInside = turned;
+  TracedPaths traced; if (turned) { traced.S = S.ps; S.ps = straightened(std::move(S.ps), TRACE_NOISE, traced.kept); }
+  S.tf.build(S.ps, S.g, S.E.Dc, S.E.R + 2, in.w, in.h, brute, p.medialMeasure ? &S.E : nullptr, turned ? &traced : nullptr); S.tf.join = p.join; S.tf.miterLimit = p.miterLimit;
   if (p.trim || p.dash) S.tf.widen(trimReach(S), in.w, in.h);
   S.vis = visibleIntervals(withCentreLengths(S.ps, S.tf.m), p);
   S.base.assign(S.ps.paths.size(), 0); for (int j : S.ps.order) { S.base[j] = S.Ltot; S.Ltot += S.ps.paths[j].L; }
   for (const auto& l : S.g.nearEdge) S.rows.add(l, 0);
   for (const auto& l : S.g.farEdge) S.rows.add(l, 1);
   S.shapes.assign(S.ps.paths.size(), {});
-  for (const Interval& I : S.vis.iv) S.shapes[I.path].push_back(shapeOf(I, p, S.tf.m[I.path].Lc));
+  for (const Interval& I : S.vis.iv) { S.shapes[I.path].push_back(shapeOf(I, p, S.tf.m[I.path].Lc)); if (p.cap == Cap::Round) S.tf.capDiscs(S.shapes[I.path].back()); }
   S.shown.assign(S.ps.paths.size(), 0); for (size_t j = 0; j < S.shapes.size(); j++) S.shown[j] = !S.shapes[j].empty();
   S.rows.build(in.h, brute);
   for (const Edge& e : S.rows.edges) S.edgeBox.insert(S.edgeBox.end(), { std::min(e.ax, e.bx), std::min(e.ay, e.by), std::max(e.ax, e.bx), std::max(e.ay, e.by) });
