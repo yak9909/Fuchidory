@@ -10,8 +10,10 @@
 #include "AEFX_SuiteHandlerTemplate.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdlib>
+#include <cstdio>
 #include <cstring>
 #include <mutex>
 #include <new>
@@ -121,6 +123,20 @@ bool invert(const A_Matrix4& A, double o[4][4]) {
 }
 } // namespace
 
+std::string whereOf(PF_InData* in_data) {
+  try {
+    AEFX_SuiteScoper<AEGP_PFInterfaceSuite1> pfi(in_data, kAEGPPFInterfaceSuite, kAEGPPFInterfaceSuiteVersion1);
+    AEFX_SuiteScoper<AEGP_LayerSuite9> ls(in_data, kAEGPLayerSuite, kAEGPLayerSuiteVersion9);
+    AEFX_SuiteScoper<AEGP_CompSuite12> cs(in_data, kAEGPCompSuite, kAEGPCompSuiteVersion12);
+    AEFX_SuiteScoper<AEGP_ItemSuite9> is(in_data, kAEGPItemSuite, kAEGPItemSuiteVersion9);
+    AEFX_SuiteScoper<AEGP_MemorySuite1> ms(in_data, kAEGPMemorySuite, kAEGPMemorySuiteVersion1);
+    AEGP_LayerH layer = nullptr; AEGP_CompH comp = nullptr; AEGP_ItemH item = nullptr; AEGP_MemHandle h = nullptr; A_Time t{ 0, 1 };
+    if (pfi->AEGP_GetEffectLayer(in_data->effect_ref, &layer) || !layer || ls->AEGP_GetLayerParentComp(layer, &comp) || cs->AEGP_GetItemFromComp(comp, &item) || is->AEGP_GetItemName(g_id, item, &h) || !h) return "?";
+    pfi->AEGP_ConvertEffectToCompTime(in_data->effect_ref, in_data->current_time, in_data->time_scale, &t);
+    char b[300] = "?"; A_UTF16Char* p = nullptr; if (!ms->AEGP_LockMemHandle(h, (void**)&p) && p) WideCharToMultiByte(CP_UTF8, 0, (LPCWCH)p, -1, b, 256, nullptr, nullptr); ms->AEGP_UnlockMemHandle(h); ms->AEGP_FreeMemHandle(h);
+    char o[340]; std::snprintf(o, sizeof o, "%s %.4f", b, t.scale ? (double)t.value / t.scale : 0.0); return o;
+  } catch (...) { return "?"; }
+}
 bool insideRequest() { return t_depth > 0; }
 
 void registerPlugin(PF_InData* in_data) {
@@ -205,9 +221,13 @@ bool layerImage(PF_InData* in_data, const LayerView& v, PF_PixelFormat fmt, Laye
       es->AEGP_GetEffectFlags(e, &f); es->AEGP_DisposeEffect(e);
       if (f & AEGP_EffectFlags_ACTIVE) { *why = "an effect before this one"; return false; }
     }
-    lro->AEGP_SetTime(H.opt, v.layerT); lro->AEGP_SetDownsampleFactor(H.opt, 1, 1);
+    lro->AEGP_SetTime(H.opt, v.layerT); lro->AEGP_SetDownsampleFactor(H.opt, 1, 1);   // (another one also changes the 3D texture's M3, not its scale)
     lro->AEGP_SetWorldType(H.opt, fmt == PF_PixelFormat_ARGB128 ? AEGP_WorldType_32 : fmt == PF_PixelFormat_ARGB64 ? AEGP_WorldType_16 : AEGP_WorldType_8);
-    const double s[2] = { v.px, v.px }; B.SetOverrideScaling(H.opt, s);
+    double s[2] = { v.px, v.px };
+    // 3D: were the same request in AE's cache, the 3D renderer would not run and no texture would come by. The texture's scale
+    // is set in texHook, so this number only makes the request a new one
+    if (v.is3d) { static std::atomic<unsigned> serial{ (unsigned)GetTickCount64() * 2654435761u }; s[0] = s[1] = v.px * (1 + (double)(serial++ & 0xFFFFF) / 0x100000); }
+    B.SetOverrideScaling(H.opt, s);
     // the region: the layer's bounds with room for what they may leave out (strokes, italics)
     auto sh = [&](double q) { return (short)std::max(-32000.0, std::min(32000.0, q)); }; const double room = 500;
     const short roi[4] = { sh(std::floor((v.bounds[1] - room) * v.px)), sh(std::floor((v.bounds[0] - room) * v.px)), sh(std::ceil((v.bounds[3] + room) * v.px)), sh(std::ceil((v.bounds[2] + room) * v.px)) };

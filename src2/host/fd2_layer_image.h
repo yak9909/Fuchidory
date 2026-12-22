@@ -12,6 +12,7 @@
 
 #include "fd2_types.h"
 
+#include <string>
 #include <vector>
 
 namespace fd2host {
@@ -33,6 +34,8 @@ void registerPlugin(PF_InData* in_data);
 LayerView viewOf(PF_InData* in_data, const char** why);
 // in PF_Cmd_SMART_RENDER. false: not available, draw from the given picture
 bool layerImage(PF_InData* in_data, const LayerView& v, PF_PixelFormat fmt, LayerImage& out, const char** why);
+// the comp's name and the comp time in seconds, for the log
+std::string whereOf(PF_InData* in_data);
 // true while this thread is inside layerImage: AE is rendering for us
 bool insideRequest();
 

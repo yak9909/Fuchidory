@@ -132,7 +132,7 @@ PF_Err ParamsSetup(PF_InData* in_data, PF_OutData* out_data) {
   return PF_Err_NONE;
 }
 
-struct RenderData { fd2::Params2 p; PF_LRect outRect{}; fd2host::LayerView view; };
+struct RenderData { fd2::Params2 p; PF_LRect outRect{}; fd2host::LayerView view; const char* why = ""; };
 void DeleteRenderData(void* p) { delete reinterpret_cast<RenderData*>(p); }
 inline double dsX(PF_InData* in_data) { return (double)in_data->downsample_x.num / std::max(1, (int)in_data->downsample_x.den); }
 inline double dsY(PF_InData* in_data) { return (double)in_data->downsample_y.num / std::max(1, (int)in_data->downsample_y.den); }
@@ -166,7 +166,7 @@ PF_Err PreRender(PF_InData* in_data, PF_OutData* out_data, PF_PreRenderExtra* ex
   RenderData* R = new (std::nothrow) RenderData(); if (!R) return PF_Err_OUT_OF_MEMORY;
   ReadParams(in_data, R->p);
   R->p.scale = std::max(dsX(in_data), dsY(in_data));
-  const char* why = ""; R->view = fd2host::viewOf(in_data, &why); if (!R->view.use) Log("given picture: %s", why);
+  const char* why = ""; R->view = fd2host::viewOf(in_data, &why); if (!R->view.use) R->why = why;
   ERR(extra->cb->GuidMixInPtr(in_data->effect_ref, (A_u_long)sizeof(R->view), &R->view)); if (err) { delete R; return err; }
   // the whole input (trimming and gradients depend on whole contours)
   PF_RenderRequest req = extra->input->output_request;
@@ -241,6 +241,7 @@ PF_Err SmartRender(PF_InData* in_data, PF_OutData* out_data, PF_SmartRenderExtra
   PF_Err err = PF_Err_NONE, err2 = PF_Err_NONE;
   const RenderData* R = reinterpret_cast<const RenderData*>(extra->input->pre_render_data);
   if (!R) return PF_Err_INTERNAL_STRUCT_DAMAGED;
+  if (std::getenv("FUCHIDORY2_LOG")) Log("smart render [%s] eff %ld/%lu lay %ld/%lu", fd2host::whereOf(in_data).c_str(), (long)in_data->current_time, (unsigned long)in_data->time_scale, (long)R->view.layerT.value, (unsigned long)R->view.layerT.scale);
   PF_EffectWorld *in = nullptr, *out = nullptr;
   ERR(extra->cb->checkout_layer_pixels(in_data->effect_ref, P_INPUT, &in));
   ERR(extra->cb->checkout_output(in_data->effect_ref, &out));
@@ -255,6 +256,7 @@ PF_Err SmartRender(PF_InData* in_data, PF_OutData* out_data, PF_SmartRenderExtra
           Log("layer picture sum %.6g %dx%d px %g at %g %g 3d %d %.1f ms", sum, image.w, image.h, image.px, image.ox, image.oy, (int)R->view.is3d, NowMs() - t0); }
         else Log("given picture: %s", why);
       }
+      if (!R->view.use) Log("given picture: %s", R->why);
       if (!err) switch (fmt) {
         case PF_PixelFormat_ARGB128: err = RenderCPU<PF_PixelFloat>(in_data, *R, li, in, out); break;
         case PF_PixelFormat_ARGB64: err = RenderCPU<PF_Pixel16>(in_data, *R, li, in, out); break;
