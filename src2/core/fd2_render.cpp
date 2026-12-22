@@ -115,7 +115,7 @@ double underlayCoverage(const Scene& S, double x, double y, std::vector<Place>& 
   S.tf.places(x, y, 0, pl);
   double best = 0;
   for (const Place& q : pl) {
-    double sx = x, sy = y;
+    double sx = q.fx + 0.5 * q.nx, sy = q.fy + 0.5 * q.ny;   // (the point right on the contour: along the edge's normal)
     if (q.dist > 1e-9) { const double s = q.d >= 0 ? 1 : -1, nx = s * (x - q.fx) / q.dist, ny = s * (y - q.fy) / q.dist; sx = q.fx + 0.5 * nx; sy = q.fy + 0.5 * ny; }
     best = std::max(best, trimCoverage(S, sx, sy, tmp));
     if (best >= 1) return 1;

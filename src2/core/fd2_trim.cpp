@@ -1,6 +1,7 @@
 // Fuchidory2 - where a point of the border lies along its path (spec 2026-12-16-fuchidory2-nearest-offset-trim.md)
 #include "fd2_trim.h"
 #include "fd2_contour.h"
+#include "fd2_parallel.h"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -164,7 +165,6 @@ void TrimField::build(const PathSet& S, const BandGeom& g, double dcIn, double r
   // the contour, and points within 2 px of the vertex left out.
   const double s = E->Df >= E->Dn ? 1 : -1, nearD = s * E->Dn, farD = s * E->Df;
   if (farD <= 0) return;
-  std::vector<int> cand;
   for (size_t p = 0; p < S.paths.size(); p++) {
     const Path& P = S.paths[p]; TrimMeasure& M = m[p]; const int n = (int)(P.pts.size() / 2); if (n < 3) continue;
     auto at = [&](double sa, double& x, double& y) {   // the point at arc length sa (wrapping)
@@ -172,15 +172,19 @@ void TrimField::build(const PathSet& S, const BandGeom& g, double dcIn, double r
       const int j = std::max(0, std::min(n - 1, (int)(std::upper_bound(P.cum.begin(), P.cum.begin() + n, sa) - P.cum.begin()) - 1));
       const int k = (j + 1) % n; const double lj = P.cum[j + 1] - P.cum[j], t = lj > 0 ? (sa - P.cum[j]) / lj : 0;
       x = P.pts[2 * j] + (P.pts[2 * k] - P.pts[2 * j]) * t; y = P.pts[2 * j + 1] + (P.pts[2 * k + 1] - P.pts[2 * j + 1]) * t; };
-    std::vector<double> c(n, dc); bool any = false;
-    for (int i = 0; i < n; i++) {
+    std::vector<double> c(n, dc); std::vector<char> hit(n, 0);
+    parallelItems(n, [&](int i) {
       double bx, by, fx, fy; at(P.cum[i] - 2, bx, by); at(P.cum[i] + 2, fx, fy);
-      double tx = fx - bx, ty = fy - by; const double tl = hyp(tx, ty); if (tl < 1e-9) continue; tx /= tl; ty /= tl;
+      double tx = fx - bx, ty = fy - by; const double tl = hyp(tx, ty); if (tl < 1e-9) return; tx /= tl; ty /= tl;
       const double ux = s * M.side * ty, uy = -s * M.side * tx;   // (away from the fill, times s: towards the border)
       const double px = P.pts[2 * i], py = P.pts[2 * i + 1];
-      grid.around(px, py, 2 * farD, cand);
       double rho = std::numeric_limits<double>::infinity();
-      for (int sg : cand) {
+      // a point q lowers rho only when |q - p| < 2 rho (|q - p|^2 / (2 (q - p).u) >= |q - p| / 2), and only rho < farD counts:
+      // segments whose box lies farther away are passed over (the margin: rounding), which changes nothing in the result
+      double lim = 4 * farD * farD * (1 + 1e-9);
+      for (size_t sg = 0; sg < segPath.size(); sg++) {
+        const double gx = std::max({ box[4 * sg] - px, px - box[4 * sg + 2], 0.0 }), gy = std::max({ box[4 * sg + 1] - py, py - box[4 * sg + 3], 0.0 });
+        if (gx * gx + gy * gy > lim) continue;
         const Path& Q = S.paths[segPath[sg]]; const int qn = (int)(Q.pts.size() / 2), j = segEdge[sg], k = (j + 1) % qn;
         const double ax = Q.pts[2 * j], ay = Q.pts[2 * j + 1], ex = Q.pts[2 * k] - ax, ey = Q.pts[2 * k + 1] - ay;
         const int ns = std::max(1, (int)std::ceil(hyp(ex, ey)));
@@ -189,10 +193,11 @@ void TrimField::build(const PathSet& S, const BandGeom& g, double dcIn, double r
           if (dd < 4 || dn <= 1e-9) continue;
           rho = std::min(rho, dd / (2 * dn));
         }
+        if (rho < farD) lim = 4 * rho * rho * (1 + 1e-9);
       }
-      if (rho < farD) { c[i] = s * (nearD + std::max(rho, nearD)) / 2; any = true; }
-    }
-    if (any) applyOffsets(M, P, c);
+      if (rho < farD) { c[i] = s * (nearD + std::max(rho, nearD)) / 2; hit[i] = 1; }
+    }, 16);
+    if (std::find(hit.begin(), hit.end(), 1) != hit.end()) applyOffsets(M, P, c);
   }
 }
 
@@ -204,6 +209,7 @@ Place TrimField::placeOn(int seg, double x, double y) const {
   const double t = l > 0 ? clampd(((x - ax) * tx + (y - ay) * ty), 0, l) : 0, fx = ax + tx * t, fy = ay + ty * t;
   Place q; q.path = p; q.dist = hyp(x - fx, y - fy); q.fx = fx; q.fy = fy; q.s = P.cum[j] + t;
   const double nx = M.side * ty, ny = -M.side * tx;   // away from the fill
+  q.nx = nx; q.ny = ny;
   double tau = t, d;
   const bool atStart = t <= 1e-9, atEnd = t >= l - 1e-9;
   if ((atStart || atEnd) && q.dist > 1e-9) {
@@ -220,6 +226,8 @@ Place TrimField::placeOn(int seg, double x, double y) const {
       const double raw = turn * std::atan2(ux * wy - uy * wx, ux * wx + uy * wy), phi = clampd(raw, 0, std::fabs(th));
       const double ci = M.offsetAt(i), v0 = M.Ve[a], hasArc = ci * th > 0;
       q.d = d; q.v = v0 + (hasArc ? std::fabs(ci) * phi : 0); q.rate = std::max(1e-3, hasArc ? std::fabs(ci) / q.dist : 0);
+      // (next to the vertex the whole arc fits in less than a pixel: averaged over a pixel, as on a short edge below)
+      const double wide = q.dist * std::fabs(th); if (hasArc && wide < 1) q.rate = std::fabs(ci) * std::fabs(th) + (1 - wide);
       // the far edge's corner, as Clipper offsets it (ClipperOffset::DoMiter / DoSquare / DoBevel), on this side
       q.dj = d;
       if (join != Join::Round) {
@@ -253,7 +261,11 @@ Place TrimField::placeOn(int seg, double x, double y) const {
     auto ease = [](double r) { return r * r * (3 - 2 * r); };
     const double k = M.ks.empty() ? 1.0 : M.ks[j];   // (the medial measure: the line's length per unit of contour)
     q.v = M.Vs[j] + k * ((tau - c0c) + d0 * (1 - ease(r0)) - d1 * (1 - ease(r1)));
-    q.rate = k * (1 - (z0 > 0 ? d0 * 6 * r0 * (1 - r0) / z0 : 0) - (z1 > 0 ? d1 * 6 * r1 * (1 - r1) / z1 : 0));
+    // the rate: v per pixel, averaged over a pixel where the edge is shorter than one (the rest at 1, the line's own speed).
+    // An edge shrunk to almost nothing between two different offsets has a huge k over a hair's length: taken as it is, a
+    // cut 20 px further on spread its anti-aliased edge back to here (12/22: an 8's waist, 0.967)
+    const double e1 = std::max(0.0, l - M.csC[j] - M.ceC[j]), kr = M.ks.empty() || e1 >= 1 ? k : k * e1 + (1 - e1);
+    q.rate = kr * (1 - (z0 > 0 ? d0 * 6 * r0 * (1 - r0) / z0 : 0) - (z1 > 0 ? d1 * 6 * r1 * (1 - r1) / z1 : 0));
     q.v = clampd(q.v, M.Vs[j], M.Ve[j]); q.rate = std::max(1e-3, q.rate);
   } else { q.v = M.Vs[j] + 0.5 * effC; q.rate = 1e-3; }   // (the edge is gone at this offset)
   return q;

@@ -48,7 +48,8 @@ double contourS(const Path&, const TrimMeasure&, double v);
 // dj: how far out the point lies for the line's far edge (signed like d): d on an edge; in a convex corner's sector, by the
 // join - round: the distance to the vertex; miter: the larger projection on the two edges' normals (past the miter limit
 // also on the bisector: Clipper's square); bevel: on the bisector, measured to the chord between the two offset ends
-struct Place { int path = -1; double dist = 0, d = 0, dj = 0, v = 0, rate = 1, fx = 0, fy = 0, s = 0; bool in = false; };
+// nx, ny: the edge's unit normal, away from the fill
+struct Place { int path = -1; double dist = 0, d = 0, dj = 0, v = 0, rate = 1, fx = 0, fy = 0, s = 0, nx = 0, ny = 0; bool in = false; };
 
 struct TrimField {
   const PathSet* ps = nullptr; std::vector<TrimMeasure> m; double dc = 0;

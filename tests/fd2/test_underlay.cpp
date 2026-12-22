@@ -76,3 +76,28 @@ TEST(underlay_follows_trimming) {
   CHECK(filled == 0);
   CHECK(crept == 0);
 }
+
+TEST(underlay_full_in_a_notch_far_from_a_cut) {
+  // an 8's waist: trimming ends far away along the path, so nothing of the cut may reach the notch. The medial measure's line
+  // has edges that shrink to almost nothing there; their v per pixel (100 and more) once spread the cut's edge over 20 px of
+  // the line (AE's text turned by 19.5 deg, 12/22: 0.967 at the worst fringe pixel)
+  int bad = 0, seen = 0; double worst = 1;
+  for (int k = 0; k < 40; k++) {
+    const double t = k * 0.157, cx = 100 + 0.37 * (k % 7), cy = 100 + 0.21 * (k % 5), ux = std::cos(t), uy = std::sin(t);
+    const Img a = unite(disc(200, 200, cx - 20 * ux, cy - 20 * uy, 22), disc(200, 200, cx + 22 * ux, cy + 22 * uy, 25));
+    for (double e : { 0.2, 0.37, 0.55, 0.8 }) {
+      Params2 p; p.size = 16; const auto full = renderU(a, 200, 200, p);
+      p.trim = true; p.trimEnd = e; const auto on = renderU(a, 200, 200, p);
+      for (int y = 60; y < 140; y++) for (int x = 60; x < 140; x++) {
+        const size_t i = (size_t)y * 200 + x; if (!(a[i] > 0 && a[i] < 1)) continue;
+        bool same = true;   // (untouched by the trimming 6 px around, the source's own pixels aside)
+        for (int dy = -6; dy <= 6 && same; dy++) for (int dx = -6; dx <= 6; dx++) { const size_t j = (size_t)(y + dy) * 200 + x + dx;
+          if (a[j] == 0 && std::fabs(on[4 * j + 3] - full[4 * j + 3]) > 1e-6) { same = false; break; } }
+        if (!same) continue;
+        seen++; if (on[4 * i + 3] < 1 - 1e-5) { bad++; worst = std::min(worst, (double)on[4 * i + 3]); }
+      }
+    }
+  }
+  std::printf("  fringe px far from a cut %d, of them below 1: %d (worst %.4f)\n", seen, bad, worst);
+  CHECK(seen > 0); CHECK(bad == 0);
+}
