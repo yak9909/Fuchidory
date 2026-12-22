@@ -183,7 +183,9 @@ const MODES = [   // ターニングポイント2: the flat tip (tag fd2lab-flat
   ['pivot', '先端が平ら', '筆は輪郭から外側（法線の向き）にだけ伸びる（辺に垂直、長さはサイズ）。凸の角では角の点を中心に回り、四角い角の外形まで届く。凹の角では、両方の辺の帯が重なる部分の頂点（外側の縁どうしの交点 X）を中心に筆を回す。長さ＝筆が通った縁取りの長さ（辺は輪郭の長さ、凸の角は縁取りの中心の線の弧）。輪郭ごとに、その輪郭の長さの割合で進む（内側の輪郭も外側と同じ。100% でどの輪郭も一周する）。'],
   ['round', '先端が丸い', '筆は輪郭が中心（両側にサイズ）。長さ＝元の輪郭の長さ（凸の角を回る分は 0 で、角を過ぎるとまとめて出る）。凸の角は角の点を中心にした丸。両端（始点と先端）にサイズと同じ丸を足す。'],
   ['tp1s', 'ターニングポイント1（角で回さない）', 'ターニングポイント1 の写しで、角で筆を回さないもの。100% の縁取り（輪郭を中心に幅サイズの線、角はとがった継ぎ目）を先に決め、それでマスクして順に見せる。筆（幅サイズ、辺に垂直）は角の点を過ぎてもまっすぐ進み、角の先端まで埋めてから、次の辺の筆が先端から内側へ進む（埋めた所はそのまま）。そのぶん各辺を両端で伸ばし、伸ばした長さでトリミングする。ただし次の辺の筆が前の辺の埋めた所だけを通る区間（角の後の停滞）は、計算で長さから削る。元画像でマスクしない（縁取りは元画像の下。元画像の不透明度を下げると塗りの側の半分が見える）。'],
+  ['tp1r', 'ターニングポイント1（角で回さない・先端が丸い）', '上のモードの、先端と始点が丸いもの。100% の縁取りは上のモードと同じ（角はとがる）。直径がサイズの丸が、辺に沿って進む。角の点を過ぎてもまっすぐ進み、とがった先が埋まったら、次の辺を角の点から進む。始点の角のとがった先は、最後の辺が一周して埋める。長さ＝輪郭の長さ＋角で先へ伸ばした分。元画像でマスクしない。'],
 ];
+const noMask = m => m === 'tp1s' || m === 'tp1r';   // drawn under the original, never masked by it
 const $ = id => document.getElementById(id);
 const cv = $('cv'), ctx = cv.getContext('2d');
 const off = document.createElement('canvas'); off.width = W; off.height = H; const octx = off.getContext('2d');
@@ -493,7 +495,37 @@ return {roughen};
 // The page shows only 'outward' (12/16 night, = border_trim.py --mode outward at commit 2af7af0): 'simple' (rules 1 and
 // 2, no spill cut; at a convex corner the pen turns about the corner point out to the square (mitre) corner - the
 // contour moved out by the size, edges extended), but along an edge the pen draws nothing opposite to the normal.
+// tp1r (12/23, the user), = border_trim.py StraightRoundBorder: tp1s's mask (the 100% border with mitre joins), swept by a
+// disc of radius h = R / 2 whose centre goes along each edge from the corner point and straight on past the next one
+// until the mitre is filled (h tan(|turn| / 2) more). The disc reaches (s, d) with its centre at s - sqrt(h^2 - d^2).
+// Past a corner point it shows only in that corner's mitre and its two edges' rectangles. The start is the disc about
+// the first point; its mitre is filled by the last edge.
+function makeRoundStraight(li, R) {
+  const h = R / 2, P = geo.loops[li].filter((p, i, l) => { const q = l[(i + 1) % l.length]; return Math.hypot(q[0] - p[0], q[1] - p[1]) > 1e-12; }), n = P.length;
+  const G = P.map((p, i) => { const q = P[(i + 1) % n], dx = q[0] - p[0], dy = q[1] - p[1], L = Math.hypot(dx, dy); return {x: p[0], y: p[1], tx: dx / L, ty: dy / L, nx: dy / L, ny: -dx / L, L}; });
+  let len = 0, reach = h * Math.SQRT2;
+  G.forEach((g, i) => { const j = G[(i + 1) % n], th = Math.atan2(g.nx * j.ny - g.ny * j.nx, g.nx * j.nx + g.ny * j.ny);
+    g.sg = Math.abs(th) > 1e-9 ? Math.sign(th) : 0; g.ext = h * Math.tan(Math.abs(th) / 2); g.t0 = len; len += g.L + g.ext; reach = Math.max(reach, h / Math.cos(Math.abs(th) / 2)); });
+  const xs = P.map(p => p[0]), ys = P.map(p => p[1]);
+  const x0 = Math.max(0, Math.floor(Math.min(...xs) - reach - 1)) * SS, y0 = Math.max(0, Math.floor(Math.min(...ys) - reach - 1)) * SS;
+  const x1 = Math.min(W, Math.ceil(Math.max(...xs) + reach + 1)) * SS, y1 = Math.min(H, Math.ceil(Math.max(...ys) + reach + 1)) * SS;
+  const ks = [], taus = [], s = new Float64Array(n), d = new Float64Array(n), rect = new Uint8Array(n);
+  for (let sy = y0; sy < y1; sy++) { const py = (sy + 0.5) / SS;
+    for (let sx = x0; sx < x1; sx++) { const px = (sx + 0.5) / SS; let inF = false, tau = Infinity;
+      for (let i = 0; i < n; i++) { const g = G[i], wx = px - g.x, wy = py - g.y; s[i] = wx * g.tx + wy * g.ty; d[i] = wx * g.nx + wy * g.ny;
+        rect[i] = Math.abs(d[i]) <= h && s[i] >= 0 && s[i] <= g.L ? 1 : 0; if (rect[i]) inF = true; }
+      const kite = i => { const g = G[i], j = (i + 1) % n; return g.sg !== 0 && s[i] >= g.L && s[j] <= 0 && g.sg * d[i] <= h && g.sg * d[j] <= h; };
+      for (let i = 0; i < n && !inF; i++) inF = kite(i);
+      if (!inF) continue;
+      for (let i = 0; i < n; i++) { if (Math.abs(d[i]) > h) continue; const g = G[i], q = Math.sqrt(Math.max(h * h - d[i] * d[i], 0)), a = s[i] - q;
+        if (s[i] + q < 0 || a > g.L + g.ext || !(a <= g.L || rect[i] || rect[(i + 1) % n] || kite(i))) continue;
+        tau = Math.min(tau, g.t0 + Math.max(a, 0)); }
+      if (tau < Infinity) { ks.push(sy * WS + sx); taus.push(tau); } } }
+  const ord = ks.map((k, m) => m).sort((p, q) => taus[p] - taus[q]);
+  return {tp: true, len, order: Int32Array.from(ord.map(m => ks[m])), taus: Float64Array.from(ord.map(m => taus[m]))};
+}
 function makeBorder(li, R) {
+  if (st.mode === 'tp1r') return makeRoundStraight(li, R);
   const P = geo.loops[li], n = P.length, own0 = geo.base[li], E = geo.E, fill = geo.fill;
   const T = [], Ln = [], nr = [];
   for (let i = 0; i < n; i++) { const a = P[i], b = P[(i + 1) % n], dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy); Ln.push(l); T.push(l > 1e-12 ? [dx / l, dy / l] : [1, 0]); nr.push(l > 1e-12 ? [dy / l, -dx / l] : [0, 0]); }
@@ -629,7 +661,7 @@ function frame(frac) {
   // 12/17: a small hole is not made faster)
   for (const b of contours) {
     if (b.len !== undefined) { const Lf = frac * b.len + 1e-9;
-      if (b.tp && frac <= 0) continue;   // tp1s: nothing at 0%
+      if (b.tp && frac <= 0) continue;   // tp1s, tp1r: nothing at 0%
       for (let m = 0; m < b.order.length && b.taus[m] <= Lf; m++) cov[b.order[m]] = 1;
       continue; }
     if (b.round) {   // reached by contour length frac * perimeter, plus a disc of radius R at both ends
@@ -646,13 +678,13 @@ function frame(frac) {
     for (let m = 0; m < b.order.length && need > 0; m++) { const k = b.order[m]; cov[k] = 1; if (!geo.fill[k]) need--; } }
   return cov;
 }
-const area = cov => { let s = 0; const f = geo.fill, all = st.mode === 'tp1s'; for (let i = 0; i < cov.length; i++) s += cov[i] && (all || !f[i]) ? 1 : 0; return s / (SS * SS); };   // outside the fill only (tp1s, never masked: all)
+const area = cov => { let s = 0; const f = geo.fill, all = noMask(st.mode); for (let i = 0; i < cov.length; i++) s += cov[i] && (all || !f[i]) ? 1 : 0; return s / (SS * SS); };   // outside the fill only (tp1s and tp1r, never masked: all)
 function colorOf(v) { const el = document.createElement('i'); el.style.color = v; document.body.appendChild(el); const c = getComputedStyle(el).color; el.remove(); const m = c.match(/[\d.]+/g).map(Number); return m.slice(0, 3); }
 function draw() {
   if (!geo) return;
   const cov = frame(st.trim / 100), img = octx.createImageData(W, H), bg = colorOf('var(--bg)'), red = colorOf('var(--red)'), src = colorOf('var(--src)');
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { let a = 0, f = 0;
-    for (let j = 0; j < SS; j++) for (let i = 0; i < SS; i++) { const k = (y * SS + j) * WS + x * SS + i; f += geo.fill[k]; a += cov[k] && (!st.mask || st.mode === 'tp1s' || !geo.fill[k]) ? 1 : 0; }   // the border is under the original
+    for (let j = 0; j < SS; j++) for (let i = 0; i < SS; i++) { const k = (y * SS + j) * WS + x * SS + i; f += geo.fill[k]; a += cov[k] && (!st.mask || noMask(st.mode) || !geo.fill[k]) ? 1 : 0; }   // the border is under the original
     a /= SS * SS; f *= st.srca / 100 / (SS * SS); const o = (y * W + x) * 4;   // the original's opacity (the picture only)
     for (let ch = 0; ch < 3; ch++) img.data[o + ch] = ((bg[ch] * (1 - a) + red[ch] * a) * (1 - f) + src[ch] * f) | 0;
     img.data[o + 3] = 255; }
@@ -733,7 +765,7 @@ $('size').addEventListener('input', e => { $('sizeo').textContent = e.target.val
 $('size').addEventListener('change', e => { st.size = +e.target.value; save(); recompute(); });
 $('srca').value = st.srca; $('srcao').textContent = st.srca + '%';
 $('mask').checked = st.mask;
-const maskUi = () => { $('mask').disabled = st.mode === 'tp1s'; };   // tp1s is never masked
+const maskUi = () => { $('mask').disabled = noMask(st.mode); };   // tp1s and tp1r are never masked
 maskUi();
 $('mask').addEventListener('change', e => { st.mask = e.target.checked; save(); recompute(); });
 $('rot').value = st.rot; $('roto').textContent = st.rot + '°';

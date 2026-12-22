@@ -404,8 +404,45 @@ class StraightBorder:
         return np.where(self.tau <= frac * self.total + 1e-9)[0]
 
 
+class StraightRoundBorder:
+    """--mode simple --tip round --corner straight (ターニングポイント1（角で回さない・先端が丸い）, the user 12/23): the
+    mask is StraightBorder's (the 100% border, mitre joins); the pen is a disc of radius h = R / 2, its centre going along
+    each edge from the corner point and straight on past the next one until the corner's mitre is filled. With s along and
+    d across the edge, the disc reaches (s, d) when its centre is at s - sqrt(h^2 - d^2): over the mitre's kite this is
+    largest at the tip (s = h tan(|th| / 2), |d| = h), so that is the length added at a corner. The next edge starts at
+    the corner point: the disc there is filled already, and any further one leaves the previous edge's band, so nothing
+    stalls. The start is the disc about the first point; its mitre is filled by the last edge. Past a corner point the
+    disc shows only in that corner's mitre and its two edges' rectangles."""
+    def __init__(self, P, R, others, W, H, ss, fill):
+        P = np.asarray(P, np.float64); self.R = R; h = 0.5 * R
+        P = P[np.hypot(*(np.roll(P, -1, 0) - P).T) > 1e-12]; n = len(P)
+        T = np.roll(P, -1, 0) - P; L = np.hypot(*T.T); t = T / L[:, None]; nrm = np.stack([t[:, 1], -t[:, 0]], 1)
+        nj = np.roll(nrm, -1, 0); th = np.arctan2(nrm[:, 0] * nj[:, 1] - nrm[:, 1] * nj[:, 0], (nrm * nj).sum(1))
+        ext = h * np.tan(np.abs(th) / 2); tip = max(h * math.sqrt(2), float((h / np.cos(np.abs(th) / 2)).max()))
+        x0 = max(0, int(math.floor(P[:, 0].min() - tip - 1))); x1 = min(W, int(math.ceil(P[:, 0].max() + tip + 1)))
+        y0 = max(0, int(math.floor(P[:, 1].min() - tip - 1))); y1 = min(H, int(math.ceil(P[:, 1].max() + tip + 1)))
+        gy, gx = np.mgrid[y0 * ss:y1 * ss, x0 * ss:x1 * ss]; X = ((gx + 0.5) / ss).ravel(); Y = ((gy + 0.5) / ss).ravel()
+        self.idx = (gy.ravel(), gx.ravel()); S, D, rect, kite = [], [], [], []
+        for i in range(n):
+            wx, wy = X - P[i, 0], Y - P[i, 1]; S.append(wx * t[i, 0] + wy * t[i, 1]); D.append(wx * nrm[i, 0] + wy * nrm[i, 1])
+            rect.append((np.abs(D[i]) <= h) & (S[i] >= 0) & (S[i] <= L[i]))
+        for i in range(n):
+            j = (i + 1) % n; sg = 1.0 if th[i] > 0 else -1.0
+            kite.append((S[i] >= L[i]) & (S[j] <= 0) & (sg * D[i] <= h) & (sg * D[j] <= h) if abs(th[i]) > 1e-9 else np.zeros(X.shape, bool))
+        final = np.any(rect, 0) | np.any(kite, 0); tau = np.full(X.shape, np.inf); base = 0.0
+        for i in range(n):
+            j = (i + 1) % n; q = np.sqrt(np.maximum(h * h - D[i] ** 2, 0)); a = S[i] - q
+            ok = final & (np.abs(D[i]) <= h) & (S[i] + q >= 0) & (a <= L[i] + ext[i]) & ((a <= L[i]) | kite[i] | rect[i] | rect[j])
+            tau = np.where(ok, np.minimum(tau, base + np.maximum(a, 0)), tau); base += L[i] + ext[i]
+        self.tau, self.total, self.final = tau, base, final
+
+    shown = StraightBorder.shown
+
+
 def borders(loops, R, W, H, ss, fill):
     loops = [np.asarray(l, np.float64) for l in loops if len(l) >= 3]
+    if STRAIGHT and ROUND:
+        return [StraightRoundBorder(l, R, None, W, H, ss, fill) for l in loops]
     if STRAIGHT:
         return [StraightBorder(l, R, None, W, H, ss, fill) for l in loops]
     if BAND:
@@ -427,7 +464,7 @@ def main():
     OUTWARD = args.mode == 'outward'
     PIVOT = OUTWARD and args.pivot == 'on'
     ROUND = args.mode == 'simple' and args.tip == 'round'
-    STRAIGHT = args.mode == 'simple' and args.tip == 'flat' and args.corner == 'straight'
+    STRAIGHT = args.mode == 'simple' and args.corner == 'straight'
     loops = lab.with_holes(lab.loops_of(args))
     W, H, ss, R = args.w, args.h, args.ss, args.size
     fill = fill_ss(loops, W, H, ss)
